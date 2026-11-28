@@ -1,6 +1,8 @@
 using OmniSharp.Extensions.LanguageServer.Protocol;
 using Reqnroll.IdeSupport.Common;
 using Reqnroll.IdeSupport.Common.Logging;
+using Reqnroll.IdeSupport.Common.ProjectSystem;
+using Reqnroll.IdeSupport.LSP.Server.Discovery.Roslyn;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
 using Reqnroll.IdeSupport.LSP.Server.Workspace;
@@ -21,6 +23,9 @@ public sealed record CsFileToReconcile(string FilePath, string Text);
 ///   <item>closed step-definition files on disk whose last-write time is newer than the
 ///   project's compiled output assembly — i.e. edited then saved without a rebuild.</item>
 /// </list>
+/// Both rules also cover <c>.cs</c> files the project consumes without owning — a binding class
+/// library's files, whose bindings the project's registry reports through its own connector run
+/// (see <see cref="BindingSourceConsumers"/>).
 /// It also supplies every binding source file of a project (<see cref="GetBindingSourceFiles"/>)
 /// for the source-level fallback that runs when the connector cannot discover bindings.
 /// </summary>
@@ -85,7 +90,7 @@ internal sealed class CsFileReconciliationSelector : IBindingSourceFileProvider
         if (assemblyWriteTimeUtc is null)
             return result;
 
-        foreach (var path in EnumerateProjectStepDefinitionFiles(project))
+        foreach (var path in EnumerateStaleCandidateFiles(project))
         {
             if (openByPath.ContainsKey(path))
                 continue; // already covered by its open buffer above
@@ -143,7 +148,33 @@ internal sealed class CsFileReconciliationSelector : IBindingSourceFileProvider
         return result;
     }
 
-    // Open, project-owned .cs buffers keyed by path, with their live text.
+    /// <summary>
+    /// The project's own step-definition files plus the source files of bindings its registry
+    /// reports from files it doesn't own (a referenced binding library). The project's compiled
+    /// output carries its view of those library bindings, so a library file written after that
+    /// output is just as stale for this project as one of its own files.
+    /// </summary>
+    private IEnumerable<string> EnumerateStaleCandidateFiles(LspReqnrollProject project)
+    {
+        var owned = EnumerateProjectStepDefinitionFiles(project);
+        var seen = new HashSet<string>(owned, StringComparer.OrdinalIgnoreCase);
+        foreach (var path in owned)
+            yield return path;
+
+        foreach (var path in BindingSourceConsumers.GetRegistrySourceFiles(project))
+        {
+            if (!path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (seen.Contains(path) || seen.Any(o => PathUtils.IsSamePath(o, path)))
+                continue;
+            if (!_fileSystem.File.Exists(path))
+                continue; // e.g. a PDB path baked in on another machine
+            seen.Add(path);
+            yield return path;
+        }
+    }
+
+    // Open .cs buffers the project owns or consumes, keyed by path, with their live text.
     private Dictionary<string, string> CollectOpenBuffers(LspReqnrollProject project)
     {
         var openByPath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -153,7 +184,8 @@ internal sealed class CsFileReconciliationSelector : IBindingSourceFileProvider
             if (!string.IsNullOrEmpty(path)
                 && path!.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrEmpty(entry.Text)
-                && _scopeManager.ResolveOwners(entry.Uri).Contains(project))
+                && (_scopeManager.ResolveOwners(entry.Uri).Contains(project)
+                    || BindingSourceConsumers.ReportsBindingsFrom(project, path)))
             {
                 openByPath[path] = entry.Text;
             }
