@@ -75,6 +75,15 @@ public sealed class LspServerHarness : IAsyncDisposable
     /// <summary>How many <c>reqnroll/reqnrollProjectDetected</c> notifications have arrived so far.</summary>
     public int ReqnrollProjectDetectedCount => Volatile.Read(ref _projectDetectedCount);
 
+    private readonly object _telemetryLock = new();
+    private readonly List<string> _telemetryEventNames = new();
+
+    /// <summary>The event names of the <c>telemetry/event</c> notifications received so far.</summary>
+    public IReadOnlyList<string> TelemetryEventNames
+    {
+        get { lock (_telemetryLock) return _telemetryEventNames.ToArray(); }
+    }
+
     private readonly object _logMessageLock = new();
     private readonly List<(int Type, string Message)> _logMessages = new();
     private TaskCompletionSource<int> _logMessageSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -294,6 +303,14 @@ public sealed class LspServerHarness : IAsyncDisposable
             options.OnNotification("reqnroll/reqnrollProjectDetected", () =>
             {
                 Interlocked.Increment(ref _projectDetectedCount);
+                return Task.CompletedTask;
+            });
+
+            // Sink for the server's telemetry events, recorded by name only.
+            options.OnNotification("telemetry/event", (JToken p) =>
+            {
+                lock (_telemetryLock)
+                    _telemetryEventNames.Add(p["eventName"]?.Value<string>() ?? string.Empty);
                 return Task.CompletedTask;
             });
 

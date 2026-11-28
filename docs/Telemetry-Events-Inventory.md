@@ -67,7 +67,7 @@ Every event, ordered by name. "From" says where the event originates: the LSP se
 | `Project.Discovery.Executed` | Server | A binding-discovery run completed (Roslyn or connector). | 2 |
 | `Project.FeatureFile.Added` | VS | A feature file was added through the add-item command. | 4 |
 | `Project.FeatureFile.Opened` | Server | A `.feature` file was opened (once per open-lifetime). | 3 |
-| `Project.Opened` | Server | A Reqnroll project was discovered in the workspace for the first time. | 3 |
+| `Project.Opened` | Server | A project in the workspace was first seen to use Reqnroll. | 3 |
 | `Project.ReqnrollConfig.Added` | VS | A `reqnroll.json` was added through the add-item command. | 4 |
 | `Project.TagIndex.FirstScanCompleted` | Server | A project's tag index was built for the first time (the cost of the first tag completion). | 3 |
 | `Project.TestRun.Completed` | Server | A test run reported by the bundled logger or reporter finished or dropped. | 3 |
@@ -149,6 +149,20 @@ subject only to the opt-outs below: `Error.*` (including `Error.UnhandledExcepti
 `Server.Process.Restarted` is held. `Lifecycle.Extension.Loaded` and `Lifecycle.Usage.Recorded` are
 not just held but computed only once the gate opens, so a day without a Reqnroll project is not
 counted as a day of use (§4).
+
+**Per-project gate.** Once the session gate is open, every project's events would flow, so the
+server also decides per project whether `Project.Opened` and the Roslyn `Project.Discovery.Executed`
+are sent ([`ProjectTelemetryRelevance`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Telemetry/ProjectTelemetryRelevance.cs)).
+A project counts when it uses Reqnroll (the same rule as above), owns at least one feature file
+according to its membership baseline, or has at least one step definition or hook in its binding
+registry; `ide.reqnroll.isReqnrollProject` overrides all three, in both directions. A project with no
+signal is *Unknown* until its baseline arrives and *No* after, and sends neither event either way.
+It is checked when first reported, after every binding-registry replacement or patch (the baseline
+arriving, a build, a Roslyn parse, a membership delta), and right before a Roslyn discovery event is
+reported. The connector `Project.Discovery.Executed` already runs only for Reqnroll test projects and
+is unchanged. The feature-file and binding signals do not open the session gate: a project with
+feature files but no Reqnroll package or `Reqnroll.dll` has its events allowed by the server, and the
+client holds them until another project opens the gate.
 
 The gate belongs to a server session, not to the IDE process. Each client resets it (closed again,
 anything still held dropped) whenever it starts a new server process: VS in
@@ -266,10 +280,10 @@ include URIs; the `Perf.Sample` telemetry payload never does.)
 | `ConnectorStatus` | `"Failed"` \| `"Skipped"` | Roslyn `connectorFallback` only: why the connector produced no bindings (failed, or no output assembly yet) |
 | `IsFailed` | bool | false (success, or the connector hash-noop) or true (failure: an unexpected exception, or the connector threw or reported failure) |
 | `HashMatched` | bool | Connector-only: true when the assembly hash was unchanged and the registry was kept (no-op run) |
-| `StepDefinitionCount` / `HookCount` | int | Connector success: counts in the swapped-in registry. Roslyn: counts in the first owning project's registry after the patch, so every variant that changes bindings carries them. (Step Argument Transformations are surfaced by the connector but not modeled by `ProjectBindingRegistry`, so deliberately not reported.) |
+| `StepDefinitionCount` / `HookCount` | int | Connector success: counts in the swapped-in registry. Roslyn: counts in the first reported owner's registry after the patch, so every variant that changes bindings carries them. (Step Argument Transformations are surfaced by the connector but not modeled by `ProjectBindingRegistry`, so deliberately not reported.) |
 | `ErrorMessage` | string | Connector failure from an unexpected exception: the exception message, scrubbed (quoted spans `<text>`, URLs `<url>`, paths `<path>`, capped at 128 characters). Not sent when the connector itself threw or reported failure (its raw error text is never forwarded) |
-| `ProjectCount` | int | Roslyn: how many owning projects the file was applied to |
-| `ProjectTargetFramework` | string? | Roslyn: first owner's TFM; Connector (all three outcomes): the project's TFM |
+| `ProjectCount` | int | Roslyn: how many of the projects the file was applied to count as Reqnroll projects under the per-project gate (§1); the event is not sent when none does |
+| `ProjectTargetFramework` | string? | Roslyn: the first reported owner's TFM; Connector (all three outcomes): the project's TFM |
 | `DurationMs` / `DurationBucket` | long / string | Connector (all three outcomes): wall time of the discovery run (excluding the debounce), and the same coarse bucket `Perf.Sample` uses (`<=10` … `>5000`) |
 | `ReqnrollVersion` | string | Connector success, or a failure the connector reported: the project's Reqnroll version reduced to `major.minor`; omitted when unknown |
 | `ConnectorType` | string | Connector success, or a failure the connector reported: which connector flavour ran |
@@ -484,12 +498,13 @@ how many scenarios a hook typically applies to.
 *Constant: `TelemetryEvents.ProjectOpened`*
 | | |
 |---|---|
-| **Emitter** | `LspWorkspaceScopeManager` (server) |
-| **When** | The *first* time a Reqnroll project is discovered in a workspace (not on VS's post-build `projectLoaded` re-sends); covers all three IDEs from one place, unlike the retired per-client `Project.FeatureFile.Opened` |
+| **Emitter** | `ProjectTelemetryRelevance` (server) |
+| **When** | Once per registered project, when it first counts as a Reqnroll project under the per-project gate (§1): at registration if it already uses Reqnroll, otherwise when its baseline shows a feature file, a build leaves `Reqnroll.dll` in its output folder, or a binding is found. Never for a project with no Reqnroll signal, and not on VS's post-build `projectLoaded` re-sends. A project unloaded and loaded again is reported again. Covers all three IDEs from one place, unlike the retired per-client `Project.FeatureFile.Opened`. Rider sends no package references, so a Rider project with no feature files is reported only after its first build |
 | **Properties** | `FeatureFileCount` (int?, `null` = membership baseline not yet arrived, not zero); `ProjectTargetFramework` (string, the full TFM moniker); `ProgrammingLanguage` (`CSharp`/`VB`/`FSharp`/`Other`, from the project-file extension — never the path). The Reqnroll version is *not* here: they are reported by the first `Project.Discovery.Executed` |
 
-**Analytics use.** Active-session project counts; per-solution feature-file scale. A *sessions*
-proxy: one event per project per server lifetime.
+**Analytics use.** Active-session Reqnroll project counts; per-solution feature-file scale. A *sessions*
+proxy: one event per Reqnroll project per server lifetime. Ordinary projects in the same solution are
+not counted (before this gate every reported project sent one).
 
 ### `Project.FeatureFile.Opened`
 

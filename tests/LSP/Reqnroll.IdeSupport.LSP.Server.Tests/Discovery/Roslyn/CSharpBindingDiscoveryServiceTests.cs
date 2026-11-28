@@ -447,6 +447,90 @@ namespace S
         project.Dispose();
     }
 
+    // ── Telemetry: only owners that use Reqnroll are reported ─────────────────────────
+
+    [Fact]
+    public async Task UpdateFromSourceAsync_sends_no_roslyn_event_when_no_owner_uses_Reqnroll()
+    {
+        var project = DiscoveryTestSupport.MakeProject(_ideScope, _root1);
+        var provider = new ConnectorBindingRegistryProvider(project, _logger);
+        project.Properties[typeof(ConnectorBindingRegistryProvider)] = provider;
+        _scopeManager.ResolveOwners(Arg.Any<DocumentUri>()).Returns(new[] { project });
+        var relevance = Substitute.For<IProjectTelemetryRelevance>();
+        relevance.Evaluate(project).Returns(ProjectTelemetryState.No);
+
+        var telemetry = Substitute.For<ILspTelemetryService>();
+        var sut = new CSharpBindingDiscoveryService(_scopeManager, _logger, _csharpFileTextCache, telemetry, relevance);
+        var csUri = DocumentUri.FromFileSystemPath(Path.Combine(_root1, "Class1.cs"));
+
+        await sut.UpdateFromSourceAsync(csUri, "class C {}", false, CancellationToken.None);
+
+        telemetry.DidNotReceive().SendEvent(
+            TelemetryEvents.ProjectDiscoveryExecuted, Arg.Any<Dictionary<string, object?>>());
+        provider.Dispose();
+        project.Dispose();
+    }
+
+    [Fact]
+    public async Task UpdateFromSourceAsync_reports_only_the_owners_that_use_Reqnroll()
+    {
+        var library = DiscoveryTestSupport.MakeProject(_ideScope, _root1, ".NETStandard,Version=v2.0");
+        var specs = DiscoveryTestSupport.MakeProject(_ideScope, _root2);
+        var libraryProvider = new ConnectorBindingRegistryProvider(library, _logger);
+        var specsProvider = new ConnectorBindingRegistryProvider(specs, _logger);
+        library.Properties[typeof(ConnectorBindingRegistryProvider)] = libraryProvider;
+        specs.Properties[typeof(ConnectorBindingRegistryProvider)] = specsProvider;
+        _scopeManager.ResolveOwners(Arg.Any<DocumentUri>()).Returns(new[] { library, specs });
+        var relevance = Substitute.For<IProjectTelemetryRelevance>();
+        relevance.Evaluate(library).Returns(ProjectTelemetryState.Unknown);
+        relevance.Evaluate(specs).Returns(ProjectTelemetryState.Yes);
+
+        var telemetry = Substitute.For<ILspTelemetryService>();
+        var sut = new CSharpBindingDiscoveryService(_scopeManager, _logger, _csharpFileTextCache, telemetry, relevance);
+        var csUri = DocumentUri.FromFileSystemPath(Path.Combine(_root1, "Shared.cs"));
+
+        await sut.UpdateFromSourceAsync(csUri, "class C {}", false, CancellationToken.None);
+
+        telemetry.Received(1).SendEvent(
+            TelemetryEvents.ProjectDiscoveryExecuted,
+            Arg.Is<Dictionary<string, object?>>(d =>
+                1.Equals(d["ProjectCount"]) &&
+                ".NETCoreApp,Version=v8.0".Equals(d["ProjectTargetFramework"])));
+        libraryProvider.Dispose();
+        specsProvider.Dispose();
+        library.Dispose();
+        specs.Dispose();
+    }
+
+    [Fact]
+    public async Task UpdateFromSourceAsync_reports_the_parse_that_finds_a_projects_first_binding()
+    {
+        // The owner has no Reqnroll signal until this parse adds a step definition to its registry,
+        // so both Project.Opened and this parse's discovery event must be sent.
+        var project = DiscoveryTestSupport.MakeProject(_ideScope, _root1);
+        var provider = new ConnectorBindingRegistryProvider(project, _logger);
+        project.Properties[typeof(ConnectorBindingRegistryProvider)] = provider;
+        _scopeManager.ResolveOwners(Arg.Any<DocumentUri>()).Returns(new[] { project });
+        var lookup = Substitute.For<IProjectFeatureFileLookup>();
+        lookup.HasFeatureFiles(Arg.Any<IProjectScope>()).Returns(false);
+
+        var telemetry = Substitute.For<ILspTelemetryService>();
+        var relevance = new ProjectTelemetryRelevance(
+            _scopeManager, Substitute.For<IReqnrollProjectDetector>(), lookup, _logger, telemetry);
+        _scopeManager.ProjectDiscovered += Raise.Event<Action<LspReqnrollProject>>(project);
+        relevance.Evaluate(project).Should().Be(ProjectTelemetryState.No);
+        var sut = new CSharpBindingDiscoveryService(_scopeManager, _logger, _csharpFileTextCache, telemetry, relevance);
+        var csUri = DocumentUri.FromFileSystemPath(Path.Combine(_root1, "Steps.cs"));
+
+        await sut.UpdateFromSourceAsync(csUri, StepDefinitionSource, false, CancellationToken.None);
+
+        telemetry.Received(1).SendEvent(TelemetryEvents.ProjectOpened, Arg.Any<Dictionary<string, object?>>());
+        telemetry.Received(1).SendEvent(
+            TelemetryEvents.ProjectDiscoveryExecuted, Arg.Any<Dictionary<string, object?>>());
+        provider.Dispose();
+        project.Dispose();
+    }
+
     // ── isOpen gated on HasSuccessfulConnectorRun ────────────────────
 
     [Fact]
