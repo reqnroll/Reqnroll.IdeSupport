@@ -174,6 +174,13 @@ understanding why it failed first.
 - Custom `reqnroll/*` protocol surface (params DTOs, method-name constants) lives under
   `Protocol/` — add new custom methods there rather than inline string literals.
 
+## Value types: class, record or record struct
+
+Choosing between a class, a `record` and a `readonly record struct` follows
+[design-decisions.md §9](../../docs/architecture/design-decisions.md): records only where two instances
+with equal members are the same thing. Bindings, matches, registries and tree nodes have identity and
+stay classes; path-aware or snapshot-aware equality is written by hand in a sealed class.
+
 ## Server logging and trace verbosity
 
 The server accepts three independent command-line flags, each defaulting to a quiet level so a
