@@ -7,6 +7,10 @@ smoke test, Marketplace publishing and the changelog-rendered change notes below
 `ilspycmd` on `lib/ReSharperHost/*.dll`) or against this repository; everything else is a design
 decision or an assumption that the spike in [§8](#8-work-breakdown) must confirm.
 
+**Re-checked live on Rider 2026.3.0.2 (2026-11-30):** step breakpoints bind and stop (an Outline step stops once per
+Examples row), Step Into Step Definition works, and a breakpoint on an Examples row is refused by the line filter,
+as designed ([§9](#9-verification-plan)). The notes below still name 2026.2.3.1, where each was first checked.
+
 > **Superseded in scope** by [Rider-Gherkin-PSI-Plan.md](Rider-Gherkin-PSI-Plan.md), which treats this
 > backend module as Phase 1 and replaces the frontend `TEXT` shim (§4) with a real frontend PSI.
 >
