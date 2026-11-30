@@ -212,7 +212,7 @@ side.
 
 ### 6.1 Today *(verified)*
 
-- `src/Rider/gradle.properties`: `riderSdkVersion = 2026.2.3.1` is the only Rider setting (range 262 to 262.*,
+- `src/Rider/gradle.properties`: `riderSdkVersion = 2026.3.0.2` is the only Rider setting (range 263 to 263.*,
   see §6.2). One universal `.zip` for all six server RIDs.
 - `.github/workflows/ci.yml`: `build-rider-plugin` (ubuntu) runs `./gradlew buildPlugin` and
   `verifyPlugin`; Gradle **never runs `dotnet` in CI** (server and test logger arrive as artifacts via
@@ -224,11 +224,11 @@ side.
 
 ### 6.2 Gradle
 
-- **One setting drives everything:** `riderSdkVersion` in `gradle.properties` (for example `2026.2.3.1`). Every
+- **One setting drives everything:** `riderSdkVersion` in `gradle.properties` (for example `2026.3.0.2`). Every
   build derives from it the Rider the Kotlin code compiles and tests against, the `runIde` sandbox, the one IDE
-  `verifyPlugin` checks (`current()`), the wave (`262`: two-digit year, then release number), `sinceBuild`
-  (`262`) and `untilBuild` (`262.*`). The build also passes it to `dotnet` as `-p:RiderSdkVersion` and adds
-  the wave to the plugin version (`<main>.<run>.262`). Nothing can disagree with
+  `verifyPlugin` checks (`current()`), the wave (`263`: two-digit year, then release number), `sinceBuild`
+  (`263`) and `untilBuild` (`263.*`). The build also passes it to `dotnet` as `-p:RiderSdkVersion` and adds
+  the wave to the plugin version (`<main>.<run>.263`). Nothing can disagree with
   the SDK the backend is built against, and the build needs one Rider download *(implemented and checked
   locally)*.
 - **The range is closed on purpose.** `platformVersion`, `pluginSinceBuild` and `pluginUntilBuild` are gone; the
@@ -319,8 +319,8 @@ CI, and `<incompatible-with>`.
   Rider release. Under the release policy this is required: with a closed `untilBuild`, users who upgrade Rider
   have no plugin until an upload covers the new release.
 - **A scheduled check** that flags or queues a build when a new Rider release (or EAP) is beyond the newest
-  `pluginUntilBuild`. Today `JetBrains.Rider.SDK 2026.3.0` is already on nuget.org while the range stops at
-  `262.*`.
+  `pluginUntilBuild`. 2026.3 shipped on nuget.org before the build moved to it (263 .. 263.*), which is the gap
+  this check would close.
 - **Name an owner and a response time** for updating the backend for each new Rider release. The supported
   window decision in [§10](#10-decisions-needed) is incomplete without it.
 - **Render change notes from the changelog**: add `org.jetbrains.changelog` and fill
@@ -337,8 +337,6 @@ CI, and `<incompatible-with>`.
 - **Following Rider's releases.** Uploads need a closed `untilBuild` (`<wave>.*`). Until an upload for a new
   Rider release ships, users of that release have no plugin. To avoid that, build against the EAP SDK (the
   `-rc` / EAP packages on nuget.org) and publish to a non-default Marketplace channel before the release.
-  - Note: today's plugin already stops at `262.*`, and `JetBrains.Rider.SDK 2026.3.0` is on nuget.org
-    *(verified)*, so a range bump is already due independently of this plan.
 - **Upload mechanics**: `publishPlugin` (IntelliJ Platform Gradle Plugin) with a Marketplace token secret, run
   only from the release pipeline; or the Marketplace upload API with the same zip.
 - **Alternative packaging, not recommended for the minimal version**: a separate companion plugin

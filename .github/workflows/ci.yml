@@ -819,7 +819,7 @@ jobs:
 
       # -PpluginVersion overrides gradle.properties' placeholder with the build version, so Rider
       # treats each CI build as an upgrade of the last. build.gradle.kts appends the
-      # Rider wave (2026.2.3.1 -> 262), which the next step expects.
+      # Rider wave (2026.3.0.2 -> 263), which the next step expects.
       - name: Build plugin
         run: >-
           ./gradlew buildPlugin
