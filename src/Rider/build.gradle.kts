@@ -17,7 +17,7 @@ group = providers.gradleProperty("pluginGroup").get()
 //
 // One setting, `riderSdkVersion` (gradle.properties), decides everything: the Rider the Kotlin code compiles
 // and tests against, the sandbox `runIde` starts, the only IDE verifyPlugin checks, the SDK the backend module
-// is compiled against, and the since/until range ("2026.2.3.1" -> wave 262, so 262 .. 262.*). The range is a
+// is compiled against, and the since/until range ("2026.3.0.2" -> wave 263, so 263 .. 263.*). The range is a
 // closed one-release range on purpose: the backend is binary-tied to its release, and an open upper bound
 // would let Rider install the plugin on a newer release nothing was built or tested against. Building against
 // one release also keeps the build to a single Rider download.
@@ -80,9 +80,11 @@ dependencies {
             useInstaller = false
         }
         // Platform modules the plugin compiles against that newer Rider releases ship as separate module jars,
-        // outside the default compile classpath: `Project.solution` (com.jetbrains.rider.projectView) and the
-        // spellchecker API. At run time both are part of the Rider product plugin, which plugin.xml depends on.
+        // outside the default compile classpath: `Project.solution` (com.jetbrains.rider.projectView), the
+        // debugger API (com.intellij.xdebugger, a product module since 2026.3) and the spellchecker API. At run time
+        // all three are part of the Rider product, which plugin.xml depends on.
         bundledModule("intellij.rider.rdclient.dotnet")
+        bundledModule("intellij.platform.debugger")
         bundledModule("intellij.spellchecker")
         // instrumentationTools() was a compatibility helper for the 1.x plugin, removed in 2.12.0 --
         // build/test/verify now pull the required instrumentation dependencies automatically.

@@ -3,6 +3,8 @@ package net.reqnroll.idesupport.rider.actions
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.RenameFile
+import org.eclipse.lsp4j.SnippetTextEdit
+import org.eclipse.lsp4j.StringValue
 import org.eclipse.lsp4j.TextDocumentEdit
 import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
@@ -21,11 +23,11 @@ class RenameWorkspaceEditApplierTest {
     fun `editsByUri groups documentChanges edits per uri`() {
         val featureEdit = TextDocumentEdit(
             VersionedTextDocumentIdentifier("file:///repo/Calculator.feature", null),
-            listOf(textEdit(3, 4, "the sum is {int}")),
+            listOf(Either.forLeft(textEdit(3, 4, "the sum is {int}"))),
         )
         val csEdit = TextDocumentEdit(
             VersionedTextDocumentIdentifier("file:///repo/CalculatorSteps.cs", null),
-            listOf(textEdit(10, 8, "the sum is {int}")),
+            listOf(Either.forLeft(textEdit(10, 8, "the sum is {int}"))),
         )
         val edit = WorkspaceEdit(
             listOf(Either.forLeft(featureEdit), Either.forLeft(csEdit)),
@@ -41,13 +43,27 @@ class RenameWorkspaceEditApplierTest {
     @Test
     fun `editsByUri flattens multiple documentChanges entries for the same uri`() {
         val uri = "file:///repo/Calculator.feature"
-        val first = TextDocumentEdit(VersionedTextDocumentIdentifier(uri, null), listOf(textEdit(1, 0, "a")))
-        val second = TextDocumentEdit(VersionedTextDocumentIdentifier(uri, null), listOf(textEdit(5, 0, "b")))
+        val first = TextDocumentEdit(VersionedTextDocumentIdentifier(uri, null), listOf(Either.forLeft(textEdit(1, 0, "a"))))
+        val second = TextDocumentEdit(VersionedTextDocumentIdentifier(uri, null), listOf(Either.forLeft(textEdit(5, 0, "b"))))
         val edit = WorkspaceEdit(listOf(Either.forLeft(first), Either.forLeft(second)))
 
         val result = RenameWorkspaceEditApplier.editsByUri(edit)
 
         assertEquals(2, result[uri]!!.size)
+    }
+
+    @Test
+    fun `editsByUri drops snippet edits and keeps plain text edits`() {
+        val uri = "file:///repo/Calculator.feature"
+        val snippet = SnippetTextEdit(Range(Position(2, 0), Position(2, 0)), StringValue().apply { kind = "snippet"; value = "\${1:x}" })
+        val documentEdit = TextDocumentEdit(
+            VersionedTextDocumentIdentifier(uri, null),
+            listOf(Either.forLeft(textEdit(1, 0, "a")), Either.forRight(snippet)),
+        )
+
+        val result = RenameWorkspaceEditApplier.editsByUri(WorkspaceEdit(listOf(Either.forLeft(documentEdit))))
+
+        assertEquals(listOf("a"), result[uri]!!.map { it.newText })
     }
 
     @Test
@@ -66,7 +82,7 @@ class RenameWorkspaceEditApplierTest {
     fun `editsByUri drops ResourceOperation entries and keeps TextDocumentEdit entries`() {
         val featureEdit = TextDocumentEdit(
             VersionedTextDocumentIdentifier("file:///repo/Calculator.feature", null),
-            listOf(textEdit(3, 4, "the sum is {int}")),
+            listOf(Either.forLeft(textEdit(3, 4, "the sum is {int}"))),
         )
         val renameOperation = RenameFile().apply {
             oldUri = "file:///repo/Old.feature"

@@ -8,7 +8,7 @@ class ReqnrollLspDiagnosticsSupportTest {
     private val support = ReqnrollLspDiagnosticsSupport()
 
     private fun tooltipFor(message: String): String =
-        support.getTooltip(Diagnostic().apply { this.message = message })
+        support.getTooltip(Diagnostic().apply { setMessage(message) })
 
     @Test
     fun `single-line message renders as one html line`() {
