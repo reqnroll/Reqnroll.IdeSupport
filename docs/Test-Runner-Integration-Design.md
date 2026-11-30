@@ -171,7 +171,7 @@ classDiagram
 | `ICSharpSyntaxTreeCache` | `src/LSP/…LSP.Core/Parsing/CSharp` | Shared parse cache with last-write-time freshness; also used by rename. |
 | `ResolveTestTargetsHandler`, `ResolveContainerTestTargetsHandler` | `src/LSP/…LSP.Server/Features/TestTargets` | The two LSP requests. |
 | `RunTestCodeLensService`, `ScenarioTestTargetService` | `src/VisualStudio/…Extension/RunTestCodeLens`, `…/TestTargets` | VS: symbol-tree walk and per-line resolution. |
-| `RunTestCodeLensTaggerProvider`, `RunTestCodeLensDataPoint`, `TestExplorerCommandIds` | `src/VisualStudio/…VSSDKIntegration/RunTestCodeLens` | VS: tag placement, lens details, Run/Debug/Show-in-Test-Explorer commands. |
+| `RunLensTagEntries`, `RunTestCodeLensDataPoint`, `TestExplorerCommandIds` | `src/VisualStudio/…VSSDKIntegration/RunTestCodeLens` | VS: tag placement (through the shared `FeatureCodeLensTaggerProvider`, one tag per line for the Run and hook lenses), lens details, Run/Debug/Show-in-Test-Explorer commands. |
 | `RunTestCodeVisionProvider`, `RunLensSupport`, `RunTestTargetCache`, `RunTestRunner`, `DotnetTestModeDetector`, `DotnetTestModeStrategy`, `RunOutcomeCollector`, `RunTestResultStore`, `FailedStepLocator`, `FailedStepGutterMarks` | `src/Rider/src/main/kotlin/…/testrunner` | Rider: lens, target memoization, `dotnet test` execution, mode detection, per-mode command line, outcome collection, results, failed-step mark. |
 
 ## 6. Generator naming rules
@@ -239,8 +239,8 @@ never sees the injected rows.
 - **Plain scenario:** exactly one target.
 - **Not yet built / no code-behind:** no targets.
 
-The code-behind is found next to the feature file, falling back to the `obj/` location Reqnroll 3.3.0+ uses
-when `GenerateFeatureFileCodeBehindInProjectDirectory` is false (hence the `projectFolder` parameter).
+The code-behind is found next to the feature file, falling back to the `obj/` location Reqnroll 3.3+ uses
+when `ReqnrollUseIntermediateOutputPathForCodeBehind` is true (hence the `projectFolder` parameter).
 
 **Row counting is positional.** The generator emits row attributes in `Examples:` document order, once per row,
 with no reordering, so the Nth row attribute is the Nth example row. The resolver counts row attributes from

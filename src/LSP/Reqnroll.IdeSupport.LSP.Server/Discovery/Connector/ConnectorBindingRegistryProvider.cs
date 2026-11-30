@@ -4,7 +4,9 @@ using Reqnroll.IdeSupport.LSP.Core.Bindings;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector.AssemblyReflection;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Roslyn;
+using Reqnroll.IdeSupport.LSP.Server.Logging;
 using Reqnroll.IdeSupport.LSP.Server.Performance;
+using Reqnroll.IdeSupport.LSP.Server.Pipeline;
 using Reqnroll.IdeSupport.Common.Telemetry;
 using Reqnroll.IdeSupport.LSP.Server.Telemetry;
 using Reqnroll.IdeSupport.LSP.Core.Discovery;
@@ -28,6 +30,12 @@ namespace Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
 /// is kept and an error is logged; the registry is never replaced with
 /// <see cref="ProjectBindingRegistry.Invalid"/> after it has been successfully populated once.
 /// </para>
+/// <para>
+/// When a run fails, or cannot run because the project has not been built yet, the provider falls
+/// back to source-level (Roslyn) discovery for every project binding file the registry has no
+/// bindings for, so the project is not left without bindings until each file is opened. Files the
+/// registry already covers keep their bindings, so a last-good connector result is never replaced.
+/// </para>
 /// </summary>
 public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider, IDisposable
 {
@@ -38,6 +46,8 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
     private readonly IIdeSupportLogger _logger;
     private readonly ILspTelemetryService? _telemetryService;
     private readonly IProjectFeatureFileLookup? _featureFileLookup;
+    private readonly IBindingSourceFileProvider? _sourceFileProvider;
+    private readonly IClientOutputLog? _clientOutputLog;
 
     // Last-good state.  Volatile so readers always see the latest write.
     private volatile ProjectBindingRegistry _current = ProjectBindingRegistry.Invalid;
@@ -60,6 +70,13 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
     private readonly object _cts_lock = new();
     private CancellationTokenSource? _cts;
 
+    // The assembly stamp (path + last-write time) the in-flight run was scheduled for, and that
+    // run's token; null when no run is pending or running. Guarded by _cts_lock. Lets TriggerRefresh
+    // recognise a no-change re-send (same assembly, run not finished) and not restart discovery.
+    private string? _inFlightStamp;
+    private CancellationToken _inFlightToken;
+    private readonly IFileSystemForIDE _fileSystem;
+
     // bool arg = isFullReplacement: true for connector runs, false for Roslyn per-file patches.
     private event EventHandler<bool>? _bindingRegistryChanged;
 
@@ -72,9 +89,10 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
     /// </summary>
     public ConnectorBindingRegistryProvider(
         LspReqnrollProject project, IIdeSupportLogger logger, IFileSystemForIDE? fileSystem = null,
-        ILspTelemetryService? telemetryService = null, IProjectFeatureFileLookup? featureFileLookup = null)
+        ILspTelemetryService? telemetryService = null, IProjectFeatureFileLookup? featureFileLookup = null,
+        IBindingSourceFileProvider? sourceFileProvider = null, IClientOutputLog? clientOutputLog = null)
         : this(project, CreateDefaultDiscoveryService(logger, fileSystem, featureFileLookup), logger, telemetryService,
-            featureFileLookup)
+            featureFileLookup, fileSystem, sourceFileProvider, clientOutputLog)
     {
     }
 
@@ -103,14 +121,28 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
     /// <summary>
     /// Creates a provider backed by a caller-supplied discovery service and telemetry service.
     /// </summary>
+    /// <param name="sourceFileProvider">
+    /// Supplies the project's binding source files for the source-level fallback after a failed or
+    /// not-yet-possible connector run; <see langword="null"/> disables the fallback.
+    /// </param>
+    /// <param name="clientOutputLog">
+    /// Where a failed connector run is reported to the user; <see langword="null"/> reports it in the
+    /// server log only.
+    /// </param>
     public ConnectorBindingRegistryProvider(
         LspReqnrollProject project,
         IConnectorDiscoveryService discoveryService,
         IIdeSupportLogger logger,
         ILspTelemetryService? telemetryService,
-        IProjectFeatureFileLookup? featureFileLookup = null)
+        IProjectFeatureFileLookup? featureFileLookup = null,
+        IFileSystemForIDE? fileSystem = null,
+        IBindingSourceFileProvider? sourceFileProvider = null,
+        IClientOutputLog? clientOutputLog = null)
     {
         _featureFileLookup = featureFileLookup;
+        _sourceFileProvider = sourceFileProvider;
+        _clientOutputLog = clientOutputLog;
+        _fileSystem       = fileSystem ?? new FileSystemForIDE();
         _project          = project;
         _logger           = logger;
         _discoveryService = discoveryService;
@@ -154,9 +186,17 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
     /// Schedules a debounced discovery run.  Any in-flight run is cancelled immediately;
     /// the new run starts after <c>500 ms</c> to absorb rapid successive triggers (e.g.
     /// several output files being written by a build).
+    /// <para>
+    /// A trigger is skipped when a run for the very same output assembly (same path and
+    /// last-write time) is still pending or running: the in-flight run will already see exactly what
+    /// this trigger would, so restarting it would only throw its work away (and the connector process
+    /// it launched cannot be cancelled). A rebuilt assembly has a new stamp and always restarts.
+    /// </para>
     /// </summary>
     public void TriggerRefresh()
     {
+        var stamp = TryGetAssemblyStamp();
+
         CancellationTokenSource? oldCts;
         var newCts = new CancellationTokenSource();
         // Captured immediately after construction, before newCts is published to _cts below --
@@ -169,8 +209,19 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
 
         lock (_cts_lock)
         {
+            if (stamp != null && stamp == _inFlightStamp)
+            {
+                _logger.LogVerbose(
+                    $"[{_project.ProjectName}] Discovery already in flight for the same assembly; " +
+                    "ignoring duplicate trigger.");
+                newCts.Dispose();
+                return;
+            }
+
             oldCts = _cts;
             _cts   = newCts;
+            _inFlightStamp = stamp;
+            _inFlightToken = token;
         }
 
         oldCts?.Cancel();
@@ -246,6 +297,125 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
         _bindingRegistryChanged?.Invoke(this, false);
     }
 
+    // ── Source-level fallback ────────────────────────────────────────────────
+
+    /// <summary>What one source-level fallback pass added to the registry.</summary>
+    private readonly record struct SourceFallbackResult(int AddedStepDefinitions, int AddedHooks, int ParsedFileCount)
+    {
+        public bool AddedAny => AddedStepDefinitions > 0 || AddedHooks > 0;
+    }
+
+    /// <summary>
+    /// Fills the registry from source after a connector run that produced no bindings
+    /// (<paramref name="status"/> is <see cref="ConnectorDiscoveryStatus.Failed"/> or
+    /// <see cref="ConnectorDiscoveryStatus.Skipped"/>): every project binding file the registry
+    /// has no bindings for yet is parsed with Roslyn and patched in. Files that already have
+    /// bindings -- from the last good connector run, or from an earlier source-level patch -- are
+    /// left alone. When anything was added, <see cref="BindingRegistryChanged"/> is raised as a full
+    /// replacement so every feature file of the project is matched against the new bindings.
+    /// </summary>
+    private async Task<SourceFallbackResult> ApplySourceFallbackAsync(ConnectorDiscoveryStatus status, CancellationToken ct)
+    {
+        if (_sourceFileProvider is null)
+            return default;
+
+        IReadOnlyList<CsFileToReconcile> files;
+        try
+        {
+            files = _sourceFileProvider.GetBindingSourceFiles(_project);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                $"[{_project.ProjectName}] Could not list binding source files for source-level discovery: {ex.Message}");
+            return default;
+        }
+
+        var before = _current;
+        var uncovered = files.Where(f => !before.HasAnyBindingFor(f.FilePath)).ToList();
+        if (uncovered.Count == 0)
+            return default;
+
+        foreach (var file in uncovered)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                // notify: false -- one full-replacement notification is raised below for the
+                // whole batch instead of one per file.
+                await ApplyRoslynFileUpdateAsync(
+                        FileDetails.FromPath(file.FilePath).WithCSharpContent(file.Text), notify: false)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(
+                    $"[{_project.ProjectName}] Source-level discovery failed for '{file.FilePath}': {ex.Message}");
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        var after = _current;
+        var result = new SourceFallbackResult(
+            after.StepDefinitions.Length - before.StepDefinitions.Length,
+            after.Hooks.Length - before.Hooks.Length,
+            uncovered.Count);
+        if (!result.AddedAny)
+            return result;
+
+        var reason = status == ConnectorDiscoveryStatus.Failed
+            ? "Binding discovery from the compiled assembly failed (see the warnings above)"
+            : "The project has not been built yet";
+        _logger.LogWarning(
+            $"[{_project.ProjectName}] {reason}; using {result.AddedStepDefinitions} step definition(s) and " +
+            $"{result.AddedHooks} hook(s) discovered from {result.ParsedFileCount} source file(s) instead. Bindings " +
+            "declared in referenced assemblies are not available until discovery from the compiled " +
+            "assembly succeeds.");
+
+        _telemetryService?.SendEvent(TelemetryEvents.ProjectDiscoveryExecuted, new()
+        {
+            ["DiscoverySource"] = "Roslyn",
+            ["TriggerContext"] = "connectorFallback",
+            ["IsFailed"] = false,
+            ["ConnectorStatus"] = status.ToString(),
+            ["ProjectTargetFramework"] = _project.TargetFrameworkMonikers,
+            [TelemetryProperties.StepDefinitionCount] = after.StepDefinitions.Length,
+            [TelemetryProperties.HookCount] = after.Hooks.Length,
+        });
+
+        _bindingRegistryChanged?.Invoke(this, true);
+        return result;
+    }
+
+    /// <summary>
+    /// Tells the user, in the IDE's Reqnroll output pane, that discovery from the compiled assembly
+    /// failed and which bindings the project has instead, so a step shown as undefined has a visible
+    /// explanation without opening the server log.
+    /// </summary>
+    internal static string FormatConnectorFailureMessage(
+        string projectName, string? failureReason, int addedStepDefinitions, int addedHooks,
+        ProjectBindingRegistry current)
+    {
+        var reason = string.IsNullOrWhiteSpace(failureReason) ? "." : $": {failureReason!.Trim()}";
+        var message = $"[{projectName}] Binding discovery from the compiled assembly failed{reason}";
+
+        string outcome;
+        if (addedStepDefinitions > 0 || addedHooks > 0)
+            outcome =
+                $"Using {addedStepDefinitions} step definition(s) and {addedHooks} hook(s) found in the " +
+                "project's source files instead. Bindings declared in referenced assemblies are not " +
+                "available until discovery from the compiled assembly succeeds.";
+        else if (current != ProjectBindingRegistry.Invalid && (current.StepDefinitions.Length > 0 || current.Hooks.Length > 0))
+            outcome =
+                $"Keeping the {current.StepDefinitions.Length} step definition(s) and {current.Hooks.Length} " +
+                "hook(s) found earlier.";
+        else
+            outcome = "No bindings were found in the project's source files either.";
+
+        return $"{message}{Environment.NewLine}{outcome} The language server log has the details.";
+    }
+
     // ── IDisposable ───────────────────────────────────────────────────────────
 
     /// <summary>Cancels and disposes the provider's background discovery loop.</summary>
@@ -262,9 +432,51 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
         _currentLock.Dispose();
     }
 
+    /// <summary>
+    /// The current output assembly's path and last-write time, or null when it does not exist (or
+    /// cannot be read), in which case nothing is deduplicated.
+    /// </summary>
+    private string? TryGetAssemblyStamp()
+    {
+        try
+        {
+            var path = _project.OutputAssemblyPath;
+            if (string.IsNullOrEmpty(path) || !_fileSystem.File.Exists(path))
+                return null;
+            return $"{path}@{_fileSystem.File.GetLastWriteTimeUtc(path).Ticks}";
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // Marks the run owning ct as finished so the next trigger for the same assembly may start one
+    // (e.g. after a failed run). A superseded run must not clear its successor's stamp.
+    private void ClearInFlight(CancellationToken ct)
+    {
+        lock (_cts_lock)
+        {
+            if (_inFlightToken == ct)
+                _inFlightStamp = null;
+        }
+    }
+
     // ── Discovery loop ────────────────────────────────────────────────────────
 
     private async Task RunDiscoveryAsync(CancellationToken ct)
+    {
+        try
+        {
+            await RunDiscoveryCoreAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            ClearInFlight(ct);
+        }
+    }
+
+    private async Task RunDiscoveryCoreAsync(CancellationToken ct)
     {
         // Times only the discovery run itself (not the debounce); declared outside the try so the
         // failure event can report it too.
@@ -284,14 +496,29 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
 
             ct.ThrowIfCancellationRequested();
 
+            // The connector has finished: from here the run's outcome (a swapped registry and
+            // advanced hash, or a hash match) answers any further trigger for this assembly, so it
+            // is no longer "in flight" -- and clearing it before the registry-changed event below
+            // means a trigger raised in response to that event is never mistaken for a duplicate.
+            // The Discovered case clears again after committing, so a trigger can't slip in between
+            // here and the _lastHash write and re-run against a stale hash.
+            if (outcome.Status != ConnectorDiscoveryStatus.Discovered)
+                ClearInFlight(ct);
+
             // Every non-Discovered status hands back the unchanged last-good registry and
             // hash, so the hash cannot tell these apart -- the status does. None of them swaps the
             // registry or advances _lastHash, so the next trigger retries exactly as before.
             switch (outcome.Status)
             {
+                case ConnectorDiscoveryStatus.NotReqnrollProject:
+                    // Nothing ran and no bindings are expected: no outcome to report, no fallback.
+                    return;
+
                 case ConnectorDiscoveryStatus.Skipped:
-                    // No assembly yet, or not a Reqnroll test project: nothing ran, so there is no
-                    // discovery outcome to report, and the first real run is still the project load.
+                    // No assembly yet: nothing ran, so there is no discovery outcome to report, and
+                    // the first real run is still the project load. Bindings can still come from
+                    // source.
+                    await ApplySourceFallbackAsync(outcome.Status, ct).ConfigureAwait(false);
                     return;
 
                 case ConnectorDiscoveryStatus.Failed:
@@ -310,6 +537,11 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
                     };
                     _discoveryService.LastRunTelemetry?.AddTo(failureProperties);
                     _telemetryService?.SendEvent(TelemetryEvents.ProjectDiscoveryExecuted, failureProperties);
+
+                    var fallback = await ApplySourceFallbackAsync(outcome.Status, ct).ConfigureAwait(false);
+                    _clientOutputLog?.Warning(FormatConnectorFailureMessage(
+                        _project.ProjectName, outcome.FailureReason, fallback.AddedStepDefinitions,
+                        fallback.AddedHooks, _current));
                     return;
             }
 
@@ -345,6 +577,8 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
             {
                 _currentLock.Release();
             }
+
+            ClearInFlight(ct);
 
             // Only reachable on a Discovered outcome, i.e. when RunDiscovery actually found and read
             // a compiled DLL (an unset OutputAssemblyPath or a not-yet-built file is Skipped, so this

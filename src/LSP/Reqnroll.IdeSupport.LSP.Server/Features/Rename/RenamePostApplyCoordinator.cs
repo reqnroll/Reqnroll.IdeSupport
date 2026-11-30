@@ -1,14 +1,19 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using OmniSharp.Extensions.LanguageServer.Protocol;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 using OmniSharp.Extensions.LanguageServer.Protocol.Server;
+using Reqnroll.IdeSupport.Common;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.Lsp;
+using Reqnroll.IdeSupport.LSP.Core.Documents;
 using Reqnroll.IdeSupport.LSP.Core.Matching;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Roslyn;
+using Reqnroll.IdeSupport.LSP.Server.Features.CodeLens;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
 using Reqnroll.IdeSupport.LSP.Server.Hosting;
 using Reqnroll.IdeSupport.LSP.Server.Performance;
+using Reqnroll.IdeSupport.LSP.Server.Tagging;
 
 namespace Reqnroll.IdeSupport.LSP.Server.Features.Rename;
 
@@ -36,10 +41,16 @@ namespace Reqnroll.IdeSupport.LSP.Server.Features.Rename;
 internal sealed class RenamePostApplyCoordinator
 {
     /// <summary>The server-side cache work a single rename implies, held until the client confirms.</summary>
+    /// <param name="ClosedFeatureTexts">
+    /// The post-rename text of each feature file that was closed when the rename was staged, keyed by
+    /// <c>DocumentUri.ToString()</c>. Missing for a file whose text could not be read or whose edits
+    /// did not fit it; that file is only invalidated.
+    /// </param>
     private sealed record PendingCommit(
-        WorkspaceEditBuilder Builder,
-        DocumentUri?         CsFileUri,
-        string?              NewCsText);
+        WorkspaceEditBuilder                Builder,
+        DocumentUri?                        CsFileUri,
+        string?                             NewCsText,
+        IReadOnlyDictionary<string, string> ClosedFeatureTexts);
 
     private readonly ILanguageServerFacade          _languageServer;
     private readonly ClientIdeContext               _clientIdeContext;
@@ -48,6 +59,9 @@ internal sealed class RenamePostApplyCoordinator
     private readonly ICSharpBindingDiscoveryService _csharpDiscoveryService;
     private readonly ICSharpFileTextCache           _csharpFileTextCache;
     private readonly IIdeSupportLogger              _logger;
+    private readonly IDocumentGenerations           _documentGenerations;
+    private readonly IGherkinDocumentTaggerService  _taggerService;
+    private readonly IFileSystemForIDE              _fileSystem;
     private readonly IOperationDurationRecorder     _recorder;
 
     // Keyed by the rename request's own document URI (DocumentUri.ToString(), matching how every
@@ -65,6 +79,9 @@ internal sealed class RenamePostApplyCoordinator
         ICSharpBindingDiscoveryService csharpDiscoveryService,
         ICSharpFileTextCache           csharpFileTextCache,
         IIdeSupportLogger              logger,
+        IDocumentGenerations           documentGenerations,
+        IGherkinDocumentTaggerService  taggerService,
+        IFileSystemForIDE              fileSystem,
         IOperationDurationRecorder?    recorder = null)
     {
         _recorder                = recorder ?? NullOperationDurationRecorder.Instance;
@@ -75,6 +92,9 @@ internal sealed class RenamePostApplyCoordinator
         _csharpDiscoveryService  = csharpDiscoveryService;
         _csharpFileTextCache     = csharpFileTextCache;
         _logger                  = logger;
+        _documentGenerations     = documentGenerations;
+        _taggerService           = taggerService;
+        _fileSystem              = fileSystem;
     }
 
     /// <summary>
@@ -88,7 +108,8 @@ internal sealed class RenamePostApplyCoordinator
         DocumentUri?         csFileUri,
         string?              newCsText)
     {
-        _pendingCommits[renameUri.ToString()] = new PendingCommit(builder, csFileUri, newCsText);
+        _pendingCommits[renameUri.ToString()] =
+            new PendingCommit(builder, csFileUri, newCsText, ComputeClosedFeatureTexts(builder));
         _logger.LogVerbose($"RenamePostApplyCoordinator: staged pending commit for '{renameUri}'");
     }
 
@@ -112,8 +133,20 @@ internal sealed class RenamePostApplyCoordinator
             return;
         }
 
-        InvalidateClosedFeatureCaches(pending.Builder);
+        // Bindings first: re-deriving the closed feature files matches their renamed steps against
+        // the registry, which must already hold the renamed binding or those steps come out undefined.
         await RefreshCSharpRegistryAsync(pending.CsFileUri, pending.NewCsText, cancellationToken);
+        var rewritten = await RefreshClosedFeatureFilesAsync(pending).ConfigureAwait(false);
+
+        // The registry refresh above asks the client to refresh its step usage lenses, but it does so
+        // before the closed files are re-derived from their post-rename text. Ask once more now that
+        // their usages are in the cache; nothing else follows these writes.
+        if (rewritten > 0)
+        {
+            await CodeLensRefreshRequester
+                .RequestRefreshAsync(_languageServer, _clientIdeContext, _logger, projectName: string.Empty, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -151,10 +184,11 @@ internal sealed class RenamePostApplyCoordinator
     /// </para>
     /// <para>
     /// Deliberately fire-and-forget: there is no caller left to await it, since the response has
-    /// already gone. A rejected push (locked/read-only file, or unsaved conflicting changes) cannot
-    /// therefore be reported to the user as a failed rename — it is
-    /// logged, and the staged cache updates are dropped so server state still matches reality,
-    /// which is the part that matters.
+    /// already gone. A rejected push (locked/read-only file, or unsaved conflicting changes) can
+    /// therefore not fail the rename request. Instead the staged cache updates are dropped, so server
+    /// state still matches the files, and the user is told with a
+    /// <c>reqnroll/renameNotApplied</c> notification, which the Visual Studio client shows in the
+    /// same dialog it uses for a rename the server refused.
     /// </para>
     /// </remarks>
     public void SchedulePostResponseApply(DocumentUri renameUri, WorkspaceEditBuilder builder)
@@ -183,19 +217,70 @@ internal sealed class RenamePostApplyCoordinator
 
         // CancellationToken.None, not the request's token: by the time this runs the request has
         // completed and OmniSharp has cancelled its token, which would abort the push immediately.
+        ApplyWorkspaceEditResponse? response;
         try
         {
-            var applied = await PushEditToVisualStudioAsync(builder, CancellationToken.None);
-            await CompletePendingCommitAsync(renameUri, applied, CancellationToken.None);
+            response = await PushEditToVisualStudioAsync(builder, CancellationToken.None);
         }
         catch (Exception ex)
         {
             _logger.LogError($"RenamePostApplyCoordinator: post-response workspace/applyEdit for '{renameUri}' failed: {ex}");
             await CompletePendingCommitAsync(renameUri, applied: false, CancellationToken.None);
+            ReportNotApplied(renameUri, BuildFailedMessage(ex.Message));
+            return;
+        }
+
+        var applied = response is { Applied: true };
+        if (!applied)
+            ReportNotApplied(renameUri, BuildRejectedMessage(response?.FailureReason));
+
+        // A failure here is the server's own cache commit, after VS has answered: the files are
+        // as VS left them, so it is logged rather than reported as a rename that did not happen.
+        try
+        {
+            await CompletePendingCommitAsync(renameUri, applied, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError($"RenamePostApplyCoordinator: committing the rename for '{renameUri}' after workspace/applyEdit (applied={applied}) failed: {ex}");
         }
     }
 
-    private async Task<bool> PushEditToVisualStudioAsync(WorkspaceEditBuilder builder, CancellationToken cancellationToken)
+    /// <summary>The message shown when Visual Studio answers the push with <c>applied: false</c>.</summary>
+    /// <remarks>
+    /// It does not claim that no file changed: whether Visual Studio applies a multi-file edit as a
+    /// whole or file by file is not known, so a rejection may follow a partial apply.
+    /// </remarks>
+    internal static string BuildRejectedMessage(string? failureReason)
+    {
+        var reason = string.IsNullOrWhiteSpace(failureReason) ? string.Empty : $" ({failureReason!.Trim()})";
+        return $"The step was not renamed: Visual Studio could not apply the edit{reason}. " +
+               "Check that the files it changes are not read-only or locked, then rename it again.";
+    }
+
+    /// <summary>The message shown when the push itself fails, with no answer from Visual Studio.</summary>
+    internal static string BuildFailedMessage(string errorMessage)
+        => $"The step was not renamed: the edit could not be sent to Visual Studio ({errorMessage}).";
+
+    /// <summary>
+    /// Tells Visual Studio the rename edit was not applied. Best effort: when the push failed because
+    /// the connection is gone, this fails too, and the failure has already been logged.
+    /// </summary>
+    private void ReportNotApplied(DocumentUri renameUri, string message)
+    {
+        try
+        {
+            _languageServer.SendNotification(
+                CustomLspMethodNames.ReqnrollRenameNotApplied,
+                new RenameNotAppliedParams { Uri = renameUri, Message = message });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning($"RenamePostApplyCoordinator: {CustomLspMethodNames.ReqnrollRenameNotApplied} for '{renameUri}' failed: {ex.Message}");
+        }
+    }
+
+    private async Task<ApplyWorkspaceEditResponse?> PushEditToVisualStudioAsync(WorkspaceEditBuilder builder, CancellationToken cancellationToken)
     {
         // VS never advertises changeAnnotationSupport (Phase 0), so builder's edits are
         // already plain TextEdit here — this push is unannotated DocumentChanges regardless.
@@ -225,14 +310,12 @@ internal sealed class RenamePostApplyCoordinator
         var response = await _languageServer.SendRequest(LspStandardMethodNames.WorkspaceApplyEdit, pushParams)
             .Returning<ApplyWorkspaceEditResponse>(cancellationToken);
 
-        if (response is not { Applied: true })
-        {
+        if (response is { Applied: true })
+            _logger.LogVerbose("RenamePostApplyCoordinator: VS applied workspace/applyEdit");
+        else
             _logger.LogWarning($"RenamePostApplyCoordinator: VS rejected workspace/applyEdit (reason: '{response?.FailureReason}') — not refreshing server caches");
-            return false;
-        }
 
-        _logger.LogVerbose("RenamePostApplyCoordinator: VS applied workspace/applyEdit");
-        return true;
+        return response;
     }
 
     /// <summary>
@@ -244,29 +327,97 @@ internal sealed class RenamePostApplyCoordinator
         => _documentBuffer.TryGet(uri, out var buffer) ? buffer?.Version : null;
 
     /// <summary>
-    /// Invalidates the match cache for CLOSED feature files that were modified by the rename.
-    /// When a feature file is closed at rename time, no didChange notification fires, so the
-    /// server's in-memory match cache would otherwise retain the old step text until the file is
-    /// re-opened and re-parsed. For OPEN files, applying the edit already triggers a real
-    /// textDocument/didChange, which reparses and correctly rebuilds the match cache through the
-    /// normal sync pipeline — invalidating here too would race with that rebuild. Losing that race
-    /// leaves the cache empty with nothing left to repopulate it, since the file's content isn't
-    /// changing again: confirmed live as inlay hints silently disappearing for the whole file
-    /// post-rename.
+    /// Computes the post-rename text of every feature file <paramref name="builder"/> edits that is
+    /// closed now, by applying the edits to the file's text on disk.
     /// </summary>
-    private void InvalidateClosedFeatureCaches(WorkspaceEditBuilder builder)
+    /// <remarks>
+    /// Done when the rename is staged, before the response reaches the client: the edits were built
+    /// against this same disk text, and the client hasn't applied them yet. At commit time the disk
+    /// can't be trusted either way. A client applies edits to a closed file in memory and may not
+    /// have saved them, so the disk can still hold the old text. Or it has saved them, and applying
+    /// the edits again would apply them twice.
+    /// </remarks>
+    private IReadOnlyDictionary<string, string> ComputeClosedFeatureTexts(WorkspaceEditBuilder builder)
     {
-        foreach (var changedUri in builder.TouchedUris)
+        var texts = new Dictionary<string, string>();
+        foreach (var (uri, edits) in builder.GetEditsByUri())
         {
-            var changedPath = changedUri.GetFileSystemPath();
-            if (!string.IsNullOrEmpty(changedPath) && changedPath.EndsWith(".feature", StringComparison.OrdinalIgnoreCase) &&
-                !_documentBuffer.TryGet(changedUri, out _))
+            var path = uri.GetFileSystemPath();
+            if (!IsFeatureFile(path) || _documentBuffer.TryGet(uri, out _))
+                continue;
+
+            string text;
+            try
             {
-                _matchService.InvalidateAllForDocument(changedUri.ToString());
+                text = _fileSystem.File.ReadAllText(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning($"RenamePostApplyCoordinator: could not read closed '{uri}' to stage its post-rename text: {ex.Message}");
+                continue;
+            }
+
+            var newText = TextEditApplier.Apply(text, edits);
+            if (newText is null)
+            {
+                _logger.LogWarning($"RenamePostApplyCoordinator: the rename's edits do not fit closed '{uri}' as it is on disk; it will only be invalidated.");
+                continue;
+            }
+
+            texts[uri.ToString()] = newText;
+        }
+        return texts;
+    }
+
+    /// <summary>
+    /// Brings the match cache of CLOSED feature files the rename modified up to date: invalidates
+    /// each one, then re-derives it from its staged post-rename text.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// When a feature file is closed at rename time, no didChange notification fires, so nothing
+    /// else re-derives it: invalidating alone would drop it from Find Usages, usage counts and later
+    /// renames until the next scan of its project.
+    /// </para>
+    /// <para>
+    /// OPEN files are skipped: applying the edit already triggers a real textDocument/didChange,
+    /// which reparses and rebuilds the match cache through the normal sync pipeline. Invalidating
+    /// here too would race with that rebuild, and losing that race leaves the cache empty with
+    /// nothing left to repopulate it, since the file's content isn't changing again (seen live as
+    /// inlay hints disappearing for the whole file after a rename).
+    /// </para>
+    /// </remarks>
+    private async Task<int> RefreshClosedFeatureFilesAsync(PendingCommit pending)
+    {
+        var rewritten = 0;
+        foreach (var changedUri in pending.Builder.TouchedUris)
+        {
+            if (!IsFeatureFile(changedUri.GetFileSystemPath()) || _documentBuffer.TryGet(changedUri, out _))
+                continue;
+
+            rewritten++;
+
+            // The rename changed this closed file's text, and no didChange will report it.
+            var generation = _documentGenerations.Bump(changedUri.ToString());
+            _matchService.InvalidateAllForDocument(changedUri.ToString());
+
+            if (pending.ClosedFeatureTexts.TryGetValue(changedUri.ToString(), out var newText))
+            {
+                // The staged text is exactly the content this bump records.
+                await _taggerService.ScanClosedFileForAllOwnersAsync(changedUri, newText, generation).ConfigureAwait(false);
+                _logger.LogVerbose($"RenamePostApplyCoordinator: re-derived closed '{changedUri}' from its post-rename text");
+            }
+            else
+            {
                 _logger.LogVerbose($"RenamePostApplyCoordinator: invalidated match cache for closed '{changedUri}'");
             }
         }
+
+        return rewritten;
     }
+
+    private static bool IsFeatureFile([NotNullWhen(true)] string? path)
+        => !string.IsNullOrEmpty(path) && path.EndsWith(".feature", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Self-refreshes the C# binding registry for the edited .cs file directly, rather than

@@ -69,10 +69,43 @@ export function findOwningProjectFile(
   return best;
 }
 
-/** Workspace scanning and MSBuild evaluation, injectable so tests needn't run `dotnet msbuild`. */
+/** Top-level project folders that hold build output: the SDK's default `bin/` and `obj/`. */
+const BUILD_OUTPUT_FOLDER_NAMES: ReadonlySet<string> = new Set(['bin', 'obj']);
+
+/**
+ * Whether `filePath` sits under its project's own `bin/` or `obj/` folder — the default build
+ * output locations, which the SDK's default item excludes keep out of the project's file set. A
+ * file created or deleted there (a generated `*.AssemblyInfo.cs`, a code-behind that Reqnroll
+ * writes under `obj/` when `ReqnrollUseIntermediateOutputPathForCodeBehind` is `true`) therefore
+ * can't change the project's membership, and re-evaluating the project for it would be wasted work.
+ *
+ * Deliberately narrow: only the first path segment below the project folder counts, so a
+ * `bin`/`obj` folder nested deeper in the source tree, or a code-behind written next to its
+ * `.feature` file (the default), is still treated as a membership change. Case-insensitive, like
+ * {@link findOwningProjectFile}. Pure function so it's directly testable without an Extension Host.
+ */
+export function isInProjectBuildOutput(filePath: string, projectFile: string): boolean {
+  const folder = path.dirname(projectFile) + path.sep;
+  if (!filePath.toLowerCase().startsWith(folder.toLowerCase())) return false;
+
+  const firstSegment = filePath.slice(folder.length).split(/[\\/]/, 1)[0];
+  return BUILD_OUTPUT_FOLDER_NAMES.has(firstSegment.toLowerCase());
+}
+
+/**
+ * Workspace scanning, file watching and MSBuild evaluation, injectable so tests needn't run
+ * `dotnet msbuild` or touch the real file system. Tests pass stand-ins here rather than
+ * overwriting the shared `vscode.workspace` members: the extension's own ProjectManager is
+ * constructed whenever its language client finishes starting, which can fall inside a test, and
+ * a manager built while `vscode.workspace` is stubbed keeps the stub watchers for good.
+ */
 export interface ProjectManagerDeps {
   findProjectFiles(): Promise<vscode.Uri[]>;
   evaluateProject(projectFile: string): Promise<ProjectProperties | null>;
+  createFileSystemWatcher(globPattern: string): vscode.FileSystemWatcher;
+  onDidChangeWorkspaceFolders(
+    listener: (event: vscode.WorkspaceFoldersChangeEvent) => unknown,
+  ): vscode.Disposable;
 }
 
 async function findWorkspaceProjectFiles(): Promise<vscode.Uri[]> {
@@ -92,6 +125,8 @@ async function findWorkspaceProjectFiles(): Promise<vscode.Uri[]> {
 const defaultDeps: ProjectManagerDeps = {
   findProjectFiles: findWorkspaceProjectFiles,
   evaluateProject,
+  createFileSystemWatcher: (globPattern) => vscode.workspace.createFileSystemWatcher(globPattern),
+  onDidChangeWorkspaceFolders: (listener) => vscode.workspace.onDidChangeWorkspaceFolders(listener),
 };
 
 /**
@@ -146,15 +181,16 @@ export class ProjectManager {
    */
   private readonly _registering = new Map<string, number>();
 
-  constructor(
-    client: LanguageClient,
-    private readonly _deps: ProjectManagerDeps = defaultDeps,
-  ) {
+  private readonly _deps: ProjectManagerDeps;
+
+  /** `deps` replaces any subset of the real workspace/MSBuild dependencies (tests only). */
+  constructor(client: LanguageClient, deps: Partial<ProjectManagerDeps> = {}) {
     this._client = client;
+    this._deps = { ...defaultDeps, ...deps };
 
     // Watch for project/solution file changes across all workspace folders. Their FileSystemWatcher.dispose()
     // (below) already tears down these listeners, so their per-listener Disposables aren't tracked separately.
-    this._watcher = vscode.workspace.createFileSystemWatcher('**/*.{csproj,slnx,sln}');
+    this._watcher = this._deps.createFileSystemWatcher('**/*.{csproj,slnx,sln}');
     this._watcher.onDidCreate((uri) => void this.onProjectCreated(uri));
     // Editing a .csproj (TFM, package references, Include/Remove globs, linked files) changes
     // what belongs to the project, so re-evaluate it through the same debounced resend path the
@@ -164,17 +200,17 @@ export class ProjectManager {
 
     // Re-evaluate a project's file membership when a .cs/.feature file is added or removed
     // under it, so the server's membership index doesn't go stale after the initial baseline
-    // (e.g. a new step-definition file, or a deleted/renamed .feature file).
-    this._fileWatcher = vscode.workspace.createFileSystemWatcher('**/*.{cs,feature}');
-    this._fileWatcher.onDidCreate((uri) => this.scheduleResend(uri));
-    this._fileWatcher.onDidDelete((uri) => this.scheduleResend(uri));
+    // (e.g. a new step-definition file, or a deleted/renamed .feature file). Files a build writes
+    // under the project's bin/ or obj/ are ignored: the SDK's default excludes keep them out of
+    // the membership set, so re-evaluating for them would only repeat the last result.
+    this._fileWatcher = this._deps.createFileSystemWatcher('**/*.{cs,feature}');
+    this._fileWatcher.onDidCreate((uri) => this.scheduleResendUnlessBuildOutput(uri));
+    this._fileWatcher.onDidDelete((uri) => this.scheduleResendUnlessBuildOutput(uri));
 
     // Re-run discovery when a workspace folder is added (e.g. a multi-root workspace gains a
     // folder with its own .csproj/.feature files), and drop projects under a removed folder.
     this._disposables.push(
-      vscode.workspace.onDidChangeWorkspaceFolders(
-        (event) => void this.onWorkspaceFoldersChanged(event),
-      ),
+      this._deps.onDidChangeWorkspaceFolders((event) => void this.onWorkspaceFoldersChanged(event)),
     );
 
     // A restarted server knows nothing the old one was told; re-prime it.
@@ -297,6 +333,21 @@ export class ProjectManager {
     const projectFile = findOwningProjectFile(uri.fsPath, this._knownProjects);
     if (!projectFile) return;
 
+    this.scheduleProjectResend(projectFile);
+  }
+
+  /**
+   * {@link scheduleResend} for a `.cs`/`.feature` file event, skipping files under the owning
+   * project's own `bin/` or `obj/` (see {@link isInProjectBuildOutput}).
+   */
+  private scheduleResendUnlessBuildOutput(uri: vscode.Uri): void {
+    const projectFile = findOwningProjectFile(uri.fsPath, this._knownProjects);
+    if (!projectFile || isInProjectBuildOutput(uri.fsPath, projectFile)) return;
+
+    this.scheduleProjectResend(projectFile);
+  }
+
+  private scheduleProjectResend(projectFile: string): void {
     this.clearResendTimer(projectFile);
 
     this._resendTimers.set(

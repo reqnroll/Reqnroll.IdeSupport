@@ -32,7 +32,7 @@ public sealed class LspServerHarness : IAsyncDisposable
     private TaskCompletionSource<int> _refreshSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private readonly object _pushLock = new();
-    private readonly List<(string Uri, int TokenCount)> _pushes = new();
+    private readonly List<(string Uri, int TokenCount, int? StartLine, int? EndLine)> _pushes = new();
     private TaskCompletionSource<int> _pushSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public ILanguageClient Client =>
@@ -58,7 +58,95 @@ public sealed class LspServerHarness : IAsyncDisposable
     /// <summary>The <c>reqnroll/semanticTokens</c> push notifications received so far (uri + token count).</summary>
     public IReadOnlyList<(string Uri, int TokenCount)> SemanticTokenPushes
     {
+        get { lock (_pushLock) return _pushes.Select(p => (p.Uri, p.TokenCount)).ToArray(); }
+    }
+
+    /// <summary>
+    /// The <c>reqnroll/semanticTokens</c> pushes received so far with the line range each one covers
+    /// (<c>StartLine</c> and <c>EndLine</c> are null for a push carrying the complete token set).
+    /// </summary>
+    public IReadOnlyList<(string Uri, int TokenCount, int? StartLine, int? EndLine)> SemanticTokenPushDetails
+    {
         get { lock (_pushLock) return _pushes.ToArray(); }
+    }
+
+    private readonly object _logMessageLock = new();
+    private readonly List<(int Type, string Message)> _logMessages = new();
+    private TaskCompletionSource<int> _logMessageSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>The <c>reqnroll/logMessage</c> notifications (for the IDE's Reqnroll output pane) received so far.</summary>
+    public IReadOnlyList<(int Type, string Message)> ReqnrollLogMessages
+    {
+        get { lock (_logMessageLock) return _logMessages.ToArray(); }
+    }
+
+    /// <summary>Waits until a <c>reqnroll/logMessage</c> matching <paramref name="match"/> has arrived.</summary>
+    public async Task<bool> WaitForReqnrollLogMessageAsync(Func<int, string, bool> match, int timeoutMs = 5000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (true)
+        {
+            Task signal;
+            lock (_logMessageLock)
+            {
+                if (_logMessages.Any(m => match(m.Type, m.Message)))
+                    return true;
+                signal = _logMessageSignal.Task;
+            }
+
+            var remaining = deadline - DateTime.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+                return false;
+            await Task.WhenAny(signal, Task.Delay(remaining)).ConfigureAwait(false);
+        }
+    }
+
+    private void RecordReqnrollLogMessage(int type, string message)
+    {
+        TaskCompletionSource<int> previous;
+        lock (_logMessageLock)
+        {
+            _logMessages.Add((type, message));
+            previous = _logMessageSignal;
+            _logMessageSignal = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        previous.TrySetResult(0);
+    }
+
+    private readonly object _clipboardLock = new();
+    private readonly List<string> _clipboardTexts = new();
+    private TaskCompletionSource<int> _clipboardSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>The texts of the <c>reqnroll/copyToClipboard</c> notifications received so far.</summary>
+    public IReadOnlyList<string> ClipboardTexts
+    {
+        get { lock (_clipboardLock) return _clipboardTexts.ToArray(); }
+    }
+
+    /// <summary>Waits until a <c>reqnroll/copyToClipboard</c> notification has arrived.</summary>
+    public async Task<bool> WaitForClipboardTextAsync(int timeoutMs = 5000)
+    {
+        Task signal;
+        lock (_clipboardLock)
+        {
+            if (_clipboardTexts.Count > 0)
+                return true;
+            signal = _clipboardSignal.Task;
+        }
+        await Task.WhenAny(signal, Task.Delay(timeoutMs)).ConfigureAwait(false);
+        lock (_clipboardLock) return _clipboardTexts.Count > 0;
+    }
+
+    private void RecordClipboardText(string text)
+    {
+        TaskCompletionSource<int> previous;
+        lock (_clipboardLock)
+        {
+            _clipboardTexts.Add(text);
+            previous = _clipboardSignal;
+            _clipboardSignal = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        previous.TrySetResult(0);
     }
 
     private readonly object _applyEditLock = new();
@@ -73,7 +161,15 @@ public sealed class LspServerHarness : IAsyncDisposable
     private readonly object _diagnosticsLock = new();
     private readonly Dictionary<string, PublishDiagnosticsParams> _diagnostics =
         new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _diagnosticsPublishCounts = new(StringComparer.OrdinalIgnoreCase);
     private TaskCompletionSource<int> _diagnosticsSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>How many <c>textDocument/publishDiagnostics</c> notifications have arrived for a URI so far.</summary>
+    public int PublishedDiagnosticsCountFor(DocumentUri uri)
+    {
+        lock (_diagnosticsLock)
+            return _diagnosticsPublishCounts.GetValueOrDefault(uri.ToString());
+    }
 
     /// <summary>
     /// The most recent <c>textDocument/publishDiagnostics</c> notification for a URI, or null if
@@ -166,7 +262,25 @@ public sealed class LspServerHarness : IAsyncDisposable
             {
                 var uri = p["uri"]?.Value<string>() ?? string.Empty;
                 var count = (p["data"] as JArray)?.Count / 5 ?? 0;
-                RecordPush(uri, count);
+                int? startLine = p["startLine"]?.Type == JTokenType.Integer ? p["startLine"]!.Value<int>() : null;
+                int? endLine = p["endLine"]?.Type == JTokenType.Integer ? p["endLine"]!.Value<int>() : null;
+                RecordPush(uri, count, startLine, endLine);
+                return Task.CompletedTask;
+            });
+
+            // Sink for the server's messages for the IDE's Reqnroll output pane.
+            options.OnNotification("reqnroll/logMessage", (JToken p) =>
+            {
+                RecordReqnrollLogMessage(
+                    p["type"]?.Value<int>() ?? 0,
+                    p["message"]?.Value<string>() ?? string.Empty);
+                return Task.CompletedTask;
+            });
+
+            // Sink for the server's request to put text on the IDE clipboard.
+            options.OnNotification("reqnroll/copyToClipboard", (JToken p) =>
+            {
+                RecordClipboardText(p["text"]?.Value<string>() ?? string.Empty);
                 return Task.CompletedTask;
             });
 
@@ -199,11 +313,11 @@ public sealed class LspServerHarness : IAsyncDisposable
         }
     }
 
-    private void RecordPush(string uri, int tokenCount)
+    private void RecordPush(string uri, int tokenCount, int? startLine, int? endLine)
     {
         lock (_pushLock)
         {
-            _pushes.Add((uri, tokenCount));
+            _pushes.Add((uri, tokenCount, startLine, endLine));
             var prev = _pushSignal;
             _pushSignal = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
             prev.TrySetResult(_pushes.Count);
@@ -226,6 +340,7 @@ public sealed class LspServerHarness : IAsyncDisposable
         lock (_diagnosticsLock)
         {
             _diagnostics[p.Uri.ToString()] = p;
+            _diagnosticsPublishCounts[p.Uri.ToString()] = _diagnosticsPublishCounts.GetValueOrDefault(p.Uri.ToString()) + 1;
             var prev = _diagnosticsSignal;
             _diagnosticsSignal = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
             prev.TrySetResult(_diagnostics.Count);
@@ -326,6 +441,31 @@ public sealed class LspServerHarness : IAsyncDisposable
             if (completed != wait)
             {
                 lock (_pushLock) return _pushes.Any(p => uriMatch(p.Uri));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Waits until at least <paramref name="minCount"/> <c>reqnroll/semanticTokens</c> pushes whose URI satisfies
+    /// <paramref name="uriMatch"/> have been received, or the timeout elapses. Returns true if that many arrived.
+    /// </summary>
+    public async Task<bool> WaitForPushCountAsync(Func<string, bool> uriMatch, int minCount, int timeoutMs = 5000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (true)
+        {
+            Task<int> wait;
+            lock (_pushLock)
+            {
+                if (_pushes.Count(p => uriMatch(p.Uri)) >= minCount) return true;
+                wait = _pushSignal.Task;
+            }
+            var remaining = (int)(deadline - DateTime.UtcNow).TotalMilliseconds;
+            if (remaining <= 0) return false;
+            var completed = await Task.WhenAny(wait, Task.Delay(remaining)).ConfigureAwait(false);
+            if (completed != wait)
+            {
+                lock (_pushLock) return _pushes.Count(p => uriMatch(p.Uri)) >= minCount;
             }
         }
     }

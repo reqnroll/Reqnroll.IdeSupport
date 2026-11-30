@@ -106,3 +106,75 @@ Effective gate per client in the final release (every term must allow transmissi
 
 Accepted cost: the clients differ in consent model, so the privacy docs (#1248) must state each client's behaviour.
 Related: #1239, #758, #851, #862, #583, #1194. See [telemetry.md](telemetry.md).
+
+## 8. Derived state carries the versions of its inputs; no CQRS restructuring
+
+**Chosen:** every piece of per-document derived state (match set, tags, semantic-token cache entry) records a stamp of the
+text, configuration and registry it was built from, and guarded stores drop a write older than what they hold.
+**Rejected:** restructuring the handlers as commands and queries; fixing each stale-write path with its own ordering code;
+comparing only the client's document version; an immutable snapshot of the whole match cache.
+
+Why:
+
+- The protocol and the MediatR pipeline already separate commands from queries. The actual defect was that the last
+  writer won rather than the newest, which versioned read models fix without moving any handler.
+- A per-path fix leaves the next writer free to reintroduce the race.
+- The client's version does not exist for closed files and restarts when a file is reopened, so the server owns a
+  per-document counter that outlives the open buffer.
+- A snapshot of the whole cache would only help readers that add up over many documents, and those already end in a
+  debounced code lens refresh.
+
+Accepted cost: a write that is wrongly dropped leaves an entry stale until something else re-derives it, so the rule is
+only safe while every content, registry and configuration change triggers a re-derivation. Closed files edited outside
+the editor are not observed, so they are still picked up only at the next registry replacement.
+See [derived-state-versioning.md](derived-state-versioning.md).
+
+## 9. Records only where value equality is the meaning
+
+**Chosen:** a type becomes a `record` or `readonly record struct` only when two instances with equal members should be
+treated as the same thing. Types with identity, and value types whose equality depends on the domain, stay classes with
+explicit equality.
+**Rejected:** converting every immutable class to a record for immutability, `with` and synthesized equality.
+
+The rules:
+
+- **Small keys and stamps:** `readonly record struct` of primitives or strings, such as `BindingId`, `DerivationStamp`,
+  `MatchSetKey` and `ProjectOwner`. When a string member is a path or URI, the key's equality must agree with every
+  lookup and sweep over the same collection: normalize the value when the key is built, or give the collection an
+  explicit comparer.
+- **Immutable values:** `sealed record`, but only when every member is immutable and compares by value. `ScopeSpec` is
+  the model. A member that is a collection, a delegate, `object`, a snapshot, a `SyntaxTree` or a `FileInfo` compares by
+  reference, so the record is not value-equal in the way it looks.
+- **Identity:** a class. This covers bindings, matches, registries, tree nodes and caches, such as
+  `ProjectStepDefinitionBinding` and `StepBindingMatch`. Sets, `Distinct` and the reverse indexes rely on reference
+  equality for these; a record would silently merge distinct instances that happen to be equal.
+- **Domain-specific equality:** a class whose `Equals(object)` and `GetHashCode` (and `IEquatable<T>`, if it has
+  one) are written together. For example, `SourceLocation` compares paths case-insensitively after normalizing them,
+  and `GherkinRange` compares its snapshot by reference. Seal such classes, so a subclass cannot break symmetry.
+- **No mutable state in a record.** A record that holds a mutable collection or a settable member is a class in
+  disguise: `with` shares the mutable parts between the copy and the original.
+- **Large content needs its own `ToString`.** A record that holds document text, a syntax tree or a child tree gets an
+  explicit `ToString`. A record meant as a base declares it `sealed override`, otherwise each derived record
+  synthesizes a new one that prints every member.
+- **Comparisons that mean "the same instance" say so.** Use `ReferenceEquals` rather than `==` on a record, including
+  the comparand of `ConcurrentDictionary.TryUpdate`, which uses the type's default equality.
+- **Prefer `init` to `set`** on a class that is filled by an object initializer, unless a serializer needs the setter.
+  Protocol DTOs and the connector's wire models keep their setters.
+
+Why:
+
+- Most immutable types here have identity, so synthesized value equality would change the meaning of `==`, sets and
+  `Distinct` without any compiler warning.
+- Synthesized equality compares members in declaration order with their own equality. That is wrong for paths, and slow
+  for types that hold whole documents.
+- The common failure mode for hand-written classes, an `Equals(T)` without `Equals(object)` and `GetHashCode`, is
+  avoided by writing all three together rather than by switching to records.
+
+Accepted cost: classes with explicit equality carry boilerplate that must be kept in step with their members, and are
+reviewed by hand rather than generated.
+
+Known exceptions, each tracked by a follow-up on #1313: `IdeSupportTag`, `ProjectBindingRegistry` and
+`DocumentBuffer` are records with identity semantics, `FileDetails` does not seal its `ToString`, and `GherkinRange`
+and `SourceLocation` are not sealed yet.
+
+Related: #1313, #1226.

@@ -3,13 +3,17 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 using OmniSharp.Extensions.LanguageServer.Protocol.Server;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.Telemetry;
+using Reqnroll.IdeSupport.LSP.Core.Documents;
 using Reqnroll.IdeSupport.LSP.Core.Matching;
 using Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin;
 using Reqnroll.IdeSupport.LSP.Core.Workspace;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Roslyn;
+using Reqnroll.IdeSupport.LSP.Server.Concurrency;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
+using Reqnroll.IdeSupport.LSP.Server.Features.SemanticTokens;
 using Reqnroll.IdeSupport.LSP.Server.Features.TextSync;
 using Reqnroll.IdeSupport.LSP.Server.Parsing;
+using Reqnroll.IdeSupport.LSP.Server.Pipeline;
 using Reqnroll.IdeSupport.LSP.Server.Tagging;
 using Reqnroll.IdeSupport.LSP.Server.Telemetry;
 using Reqnroll.IdeSupport.LSP.Server.Workspace;
@@ -30,6 +34,8 @@ public class TextDocumentSyncHandlerTests
     // Real implementation, not a mock: Handle now schedules its parse/discovery work through this
     // instead of awaiting it inline, so tests need the scheduled work to actually run.
     private readonly IParseCoordinator _parseCoordinator = new ParseCoordinator(Substitute.For<IIdeSupportLogger>());
+    private readonly IDocumentGenerations _documentGenerations = new DocumentGenerations();
+    private readonly IPublishedDiagnosticsCache _publishedDiagnostics = Substitute.For<IPublishedDiagnosticsCache>();
 
     private static readonly DocumentUri FeatureUri = DocumentUri.FromFileSystemPath("/workspace/test.feature");
     private static readonly DocumentUri CsUri = DocumentUri.FromFileSystemPath("/workspace/Steps.cs");
@@ -37,10 +43,13 @@ public class TextDocumentSyncHandlerTests
     private readonly ILspTelemetryService _telemetry = Substitute.For<ILspTelemetryService>();
     private readonly ILspWorkspaceScopeManager _scopeManager = Substitute.For<ILspWorkspaceScopeManager>();
 
-    private TextDocumentSyncHandler CreateSut() =>
+    private TextDocumentSyncHandler CreateSut(
+        IDocumentGenerations? documentGenerations = null, IPushedSemanticTokens? pushedSemanticTokens = null,
+        IOutputThrottle? outputThrottle = null) =>
         new(_bufferService, _taggerService, _bindingMatchService, _csharpDiscoveryService,
             _csharpFileTextCache, _reparser, _languageServer, _logger, _parseCoordinator,
-            scopeManager: _scopeManager, telemetryService: _telemetry);
+            documentGenerations ?? _documentGenerations, _publishedDiagnostics, scopeManager: _scopeManager, telemetryService: _telemetry,
+            pushedSemanticTokens: pushedSemanticTokens, outputThrottle: outputThrottle);
 
     private static DidOpenTextDocumentParams OpenParams(DocumentUri uri) => new()
     {
@@ -179,8 +188,8 @@ public class TextDocumentSyncHandlerTests
         await sut.Handle(request, CancellationToken.None);
 
         // Closing must repopulate the match cache from disk so Find Usages / Rename still see
-        // the (now closed) feature file.
-        await _taggerService.Received(1).RescanClosedFileAsync(FeatureUri);
+        // the (now closed) feature file, and refresh the usage lenses that counted its editor text.
+        await _reparser.Received(1).RescanClosedDocumentAsync(FeatureUri, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -201,6 +210,57 @@ public class TextDocumentSyncHandlerTests
             Arg.Is<PublishDiagnosticsParams>(p =>
                 p.Uri == FeatureUri &&
                 !p.Diagnostics.Any()));
+    }
+
+    [Fact]
+    public async Task Handle_DidClose_evicts_the_published_diagnostics_entry_after_removing_the_buffer()
+    {
+        _bufferService.Update(FeatureUri, 1, "Feature: X\n");
+
+        await CreateSut().Handle(
+            new DidCloseTextDocumentParams { TextDocument = new TextDocumentIdentifier { Uri = FeatureUri } },
+            CancellationToken.None);
+
+        _publishedDiagnostics.Received(1).Evict(FeatureUri);
+        _bufferService.TryGet(FeatureUri, out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Handle_DidOpen_resets_the_published_diagnostics_entry_even_for_an_already_open_document()
+    {
+        var sut = CreateSut();
+
+        await sut.Handle(OpenParams(FeatureUri), CancellationToken.None);
+        await WaitForScheduledWorkAsync(FeatureUri);
+        await sut.Handle(OpenParams(FeatureUri), CancellationToken.None);
+        await WaitForScheduledWorkAsync(FeatureUri);
+
+        _publishedDiagnostics.Received(2).Reset(FeatureUri);
+    }
+
+    [Fact]
+    public async Task Handle_DidClose_forgets_the_pushed_semantic_token_baseline_so_the_next_open_pushes_the_full_set()
+    {
+        _bufferService.Update(FeatureUri, 1, "Feature: X\n");
+        var pushedTokens = Substitute.For<IPushedSemanticTokens>();
+
+        var sut = CreateSut(pushedSemanticTokens: pushedTokens);
+        await sut.Handle(new DidCloseTextDocumentParams { TextDocument = new TextDocumentIdentifier { Uri = FeatureUri } }, CancellationToken.None);
+
+        pushedTokens.Received(1).Forget(FeatureUri.ToString());
+    }
+
+    [Fact]
+    public async Task Handle_DidClose_cancels_throttled_diagnostics_and_token_pushes_still_waiting_for_their_turn()
+    {
+        _bufferService.Update(FeatureUri, 1, "Feature: X\n");
+        var throttle = Substitute.For<IOutputThrottle>();
+
+        var sut = CreateSut(outputThrottle: throttle);
+        await sut.Handle(new DidCloseTextDocumentParams { TextDocument = new TextDocumentIdentifier { Uri = FeatureUri } }, CancellationToken.None);
+
+        throttle.Received(1).Cancel(OutputThrottleKeys.Diagnostics(FeatureUri));
+        throttle.Received(1).Cancel(OutputThrottleKeys.SemanticTokens(FeatureUri));
     }
 
     [Fact]
@@ -276,7 +336,7 @@ public class TextDocumentSyncHandlerTests
         _csharpFileTextCache.TryGet(CsUri, out _).Should().BeFalse();
         // Closing a .cs file must not invalidate feature match state; bindings are retained until rebuild.
         _bindingMatchService.DidNotReceiveWithAnyArgs().InvalidateAllForDocument(default!);
-        await _taggerService.DidNotReceiveWithAnyArgs().RescanClosedFileAsync(default!);
+        await _reparser.DidNotReceiveWithAnyArgs().RescanClosedDocumentAsync(default!, default);
         // The server clears any binding-validation diagnostics it pushed for the
         // file, the same clear-on-close convention used for .feature files.
         _languageServer.Received(1).SendNotification(
@@ -360,5 +420,109 @@ public class TextDocumentSyncHandlerTests
         await CreateSut().Handle(OpenParams(CsUri), CancellationToken.None);
 
         _telemetry.DidNotReceiveWithAnyArgs().SendEvent(default!, default!);
+    }
+
+    // ── Document generation ──────────────────────────────────────────────
+
+    private static DidChangeTextDocumentParams ChangeParams(DocumentUri uri, int version, string text) => new()
+    {
+        TextDocument = new OptionalVersionedTextDocumentIdentifier { Uri = uri, Version = version },
+        ContentChanges = new Container<TextDocumentContentChangeEvent>(new TextDocumentContentChangeEvent { Text = text })
+    };
+
+    private static DidCloseTextDocumentParams CloseParams(DocumentUri uri) => new()
+    {
+        TextDocument = new TextDocumentIdentifier { Uri = uri }
+    };
+
+    [Fact]
+    public async Task Handle_DidOpen_bumps_the_feature_documents_generation_once()
+    {
+        await CreateSut().Handle(OpenParams(FeatureUri), CancellationToken.None);
+        await WaitForScheduledWorkAsync(FeatureUri);
+
+        _documentGenerations.Current(FeatureUri.ToString()).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Handle_DidChange_bumps_the_feature_documents_generation_once()
+    {
+        _bufferService.Update(FeatureUri, 1, "Feature: Old\n");
+
+        await CreateSut().Handle(ChangeParams(FeatureUri, 2, "Feature: New\n"), CancellationToken.None);
+        await WaitForScheduledWorkAsync(FeatureUri);
+
+        _documentGenerations.Current(FeatureUri.ToString()).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task The_buffer_records_the_generation_each_open_and_change_bumped_to()
+    {
+        var sut = CreateSut();
+
+        await sut.Handle(OpenParams(FeatureUri), CancellationToken.None);
+        await WaitForScheduledWorkAsync(FeatureUri);
+        _bufferService.TryGet(FeatureUri, out var opened).Should().BeTrue();
+        opened!.Generation.Should().Be(1);
+
+        await sut.Handle(ChangeParams(FeatureUri, 2, "Feature: New\n"), CancellationToken.None);
+        await WaitForScheduledWorkAsync(FeatureUri);
+        _bufferService.TryGet(FeatureUri, out var changed).Should().BeTrue();
+        changed!.Generation.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Handle_DidClose_bumps_the_feature_documents_generation_and_it_survives_the_close()
+    {
+        var sut = CreateSut();
+        await sut.Handle(OpenParams(FeatureUri), CancellationToken.None);
+        await WaitForScheduledWorkAsync(FeatureUri);
+
+        await sut.Handle(CloseParams(FeatureUri), CancellationToken.None);
+
+        _documentGenerations.Current(FeatureUri.ToString()).Should().Be(2, "one bump for the open, one for the close");
+    }
+
+    [Fact]
+    public async Task Handle_DidChange_bumps_the_generation_before_the_buffer_takes_the_new_text()
+    {
+        _bufferService.Update(FeatureUri, 1, "Feature: Old\n");
+        int? versionAtBump = -1;
+        var generations = Substitute.For<IDocumentGenerations>();
+        generations.When(g => g.Bump(FeatureUri.ToString())).Do(_ =>
+            versionAtBump = _bufferService.TryGet(FeatureUri, out var b) ? b!.Version : null);
+
+        await CreateSut(generations).Handle(ChangeParams(FeatureUri, 2, "Feature: New\n"), CancellationToken.None);
+        await WaitForScheduledWorkAsync(FeatureUri);
+
+        versionAtBump.Should().Be(1, "a reader that takes the generation and then the text must never see a newer generation with older text");
+    }
+
+    [Fact]
+    public async Task Handle_DidClose_bumps_the_generation_before_the_buffer_is_removed()
+    {
+        _bufferService.Update(FeatureUri, 1, "Feature: X\n");
+        bool? openAtBump = null;
+        var generations = Substitute.For<IDocumentGenerations>();
+        generations.When(g => g.Bump(FeatureUri.ToString())).Do(_ =>
+            openAtBump = _bufferService.TryGet(FeatureUri, out DocumentBuffer? _));
+
+        await CreateSut(generations).Handle(CloseParams(FeatureUri), CancellationToken.None);
+
+        openAtBump.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task CSharp_open_change_and_close_do_not_bump_any_document_generation()
+    {
+        var generations = Substitute.For<IDocumentGenerations>();
+        var sut = CreateSut(generations);
+
+        await sut.Handle(OpenParams(CsUri), CancellationToken.None);
+        await sut.Handle(ChangeParams(CsUri, 2, "class C {}"), CancellationToken.None);
+        await WaitForScheduledWorkAsync(CsUri);
+        await sut.Handle(CloseParams(CsUri), CancellationToken.None);
+
+        generations.DidNotReceiveWithAnyArgs().Bump(default!);
     }
 }

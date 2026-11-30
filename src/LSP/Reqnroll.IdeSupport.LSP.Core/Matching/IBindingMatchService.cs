@@ -15,10 +15,17 @@ namespace Reqnroll.IdeSupport.LSP.Core.Matching;
 /// </remarks>
 public interface IBindingMatchService
 {
-    /// <summary>Stores (replacing any prior entry for the same <see cref="FeatureBindingMatchSet.Key"/>).
+    /// <summary>Stores (replacing any prior entry for the same <see cref="FeatureBindingMatchSet.Key"/>)
+    /// unless the write rule rejects the set's stamp, in which case the stored entry is left as it is.
     /// If the incoming key has a known <see cref="ProjectOwner"/>, evicts any
     /// <see cref="ProjectOwner.Unknown"/> placeholder for the same document.</summary>
-    void Store(FeatureBindingMatchSet matchSet);
+    /// <returns>
+    /// <see cref="StoreOutcome.Accepted"/> when the set was stored; otherwise why it was dropped. A caller
+    /// that gets a rejection must not run the work that depends on the set having been stored
+    /// (cache invalidations, notifications): whatever made the write stale also schedules a newer one.
+    /// </returns>
+    /// <param name="matchSet">The match set to store.</param>
+    StoreOutcome Store(FeatureBindingMatchSet matchSet);
 
     /// <summary>Returns the cached match set for the given key, or <see cref="FeatureBindingMatchSet.Empty"/>.</summary>
     bool TryGet(MatchSetKey key, out FeatureBindingMatchSet matchSet);
@@ -74,6 +81,9 @@ public interface IBindingMatchService
     /// sweep it's meant to be logged alongside. Not on any hot per-binding path.
     /// </summary>
     (int DocumentCount, int TotalStepCount) GetCacheStats();
+
+    /// <summary>Running totals of <see cref="Store"/> outcomes, for the same diagnostic log lines as <see cref="GetCacheStats"/>.</summary>
+    StoreStats GetStoreStats();
 
     /// <summary>
     /// Diagnostic: audits the invariant that the reverse index contains exactly the

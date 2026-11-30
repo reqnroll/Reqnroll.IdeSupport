@@ -8,12 +8,16 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Server.Capabilities;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.Telemetry;
 using Reqnroll.IdeSupport.Common.Lsp;
+using Reqnroll.IdeSupport.LSP.Core.Documents;
 using Reqnroll.IdeSupport.LSP.Core.Matching;
+using Reqnroll.IdeSupport.LSP.Server.Concurrency;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Roslyn;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
+using Reqnroll.IdeSupport.LSP.Server.Features.SemanticTokens;
 using Reqnroll.IdeSupport.LSP.Server.Parsing;
 using Reqnroll.IdeSupport.LSP.Server.Performance;
+using Reqnroll.IdeSupport.LSP.Server.Pipeline;
 using Reqnroll.IdeSupport.LSP.Server.Tagging;
 using Reqnroll.IdeSupport.LSP.Server.Telemetry;
 using Reqnroll.IdeSupport.LSP.Server.Workspace;
@@ -39,8 +43,12 @@ public class TextDocumentSyncHandler : TextDocumentSyncHandlerBase
     private readonly IIdeSupportLogger _logger;
     private readonly IOperationDurationRecorder _recorder;
     private readonly IParseCoordinator _parseCoordinator;
+    private readonly IDocumentGenerations _documentGenerations;
+    private readonly IPublishedDiagnosticsCache _publishedDiagnostics;
     private readonly ILspWorkspaceScopeManager? _scopeManager;
     private readonly ILspTelemetryService? _telemetryService;
+    private readonly IPushedSemanticTokens? _pushedSemanticTokens;
+    private readonly IOutputThrottle? _outputThrottle;
 
     private static readonly TextDocumentSelector _documentSelector = new(
         new TextDocumentFilter { Pattern = DocumentGlobPatterns.FeatureFilePattern },
@@ -60,9 +68,13 @@ public class TextDocumentSyncHandler : TextDocumentSyncHandlerBase
         ILanguageServerFacade languageServer,
         IIdeSupportLogger logger,
         IParseCoordinator parseCoordinator,
+        IDocumentGenerations documentGenerations,
+        IPublishedDiagnosticsCache publishedDiagnostics,
         IOperationDurationRecorder? recorder = null,
         ILspWorkspaceScopeManager? scopeManager = null,
-        ILspTelemetryService? telemetryService = null)
+        ILspTelemetryService? telemetryService = null,
+        IPushedSemanticTokens? pushedSemanticTokens = null,
+        IOutputThrottle? outputThrottle = null)
     {
         _documentBufferService = documentBufferService;
         _taggerService = taggerService;
@@ -73,9 +85,13 @@ public class TextDocumentSyncHandler : TextDocumentSyncHandlerBase
         _languageServer = languageServer;
         _logger = logger;
         _parseCoordinator = parseCoordinator;
+        _documentGenerations = documentGenerations;
+        _publishedDiagnostics = publishedDiagnostics;
         _recorder = recorder ?? NullOperationDurationRecorder.Instance;
         _scopeManager = scopeManager;
         _telemetryService = telemetryService;
+        _pushedSemanticTokens = pushedSemanticTokens;
+        _outputThrottle = outputThrottle;
     }
 
     /// <summary>Reports the language id (<c>"csharp"</c> or <c>"Gherkin"</c>) the server should associate with the given document URI.</summary>
@@ -106,8 +122,9 @@ public class TextDocumentSyncHandler : TextDocumentSyncHandlerBase
             _csharpFileTextCache.Update(uri, text);
             // Off the shared Serial dispatch lane -- the Roslyn parse this drives
             // (ConnectorBindingRegistryProvider.ApplyRoslynFileUpdateAsync's ReplaceBindings call)
-            // is real, non-trivial cost on a large step-definition file, and per-URI chaining in
-            // the coordinator still guarantees this file's own edits apply in order. The PERF
+            // is real, non-trivial cost on a large step-definition file, and the coordinator still
+            // runs this file's work one piece at a time, with the newest text always the last one
+            // applied (an edit that is still waiting is replaced by a newer one). The PERF
             // measurement moves inside the scheduled work so it still reflects actual parse
             // duration (Layer 4) rather than the now near-instant synchronous handler body.
             _parseCoordinator.Schedule(uri, ct =>
@@ -122,7 +139,15 @@ public class TextDocumentSyncHandler : TextDocumentSyncHandlerBase
         // The buffer service is the record of which feature documents are open (didClose removes
         // the entry), so a didOpen for a URI it already holds is not a new open-lifetime.
         var isNewOpen = !_documentBufferService.TryGet(uri, out _);
-        _documentBufferService.Update(uri, version, text);
+        // The editor buffer becomes the document's text. Bump before the buffer changes, so a
+        // derivation that started on the old text already finds a newer generation when it
+        // finishes and is treated as superseded; the re-derivation this change triggers replaces it.
+        // The buffer stores the generation with its text, so a reader never pairs them separately.
+        var generation = _documentGenerations.Bump(uri.ToString());
+        _documentBufferService.Update(uri, version, text, generation);
+        // Whatever the client holds for this URI is unknown after an open, so the next
+        // diagnostics push must go out even if it equals the last one sent.
+        _publishedDiagnostics.Reset(uri);
         if (isNewOpen)
             ReportFeatureFileOpened(uri);
 
@@ -165,7 +190,8 @@ public class TextDocumentSyncHandler : TextDocumentSyncHandlerBase
         }
 
         _logger.LogInfo($"Document changed: {uri} (version {version})");
-        _documentBufferService.Update(uri, version, text);
+        var generation = _documentGenerations.Bump(uri.ToString()); // before the buffer changes: see didOpen
+        _documentBufferService.Update(uri, version, text, generation);
 
         // Off the shared Serial dispatch lane -- see the matching didOpen comment.
         _parseCoordinator.Schedule(uri, async ct =>
@@ -215,7 +241,18 @@ public class TextDocumentSyncHandler : TextDocumentSyncHandlerBase
         }
 
         _logger.LogInfo($"Document closed: {uri}");
+        // A close switches the source of truth from the editor buffer to the file on disk, so it
+        // is a change of text even when the buffer matched the file.
+        _documentGenerations.Bump(uri.ToString());
         _documentBufferService.Remove(uri);
+        // After the buffer removal: a publish racing this close then sees the document as closed
+        // and cannot re-create the entry.
+        _publishedDiagnostics.Evict(uri);
+        // The next open pushes the full token set again rather than a delta against tokens kept from before the close.
+        _pushedSemanticTokens?.Forget(uri.ToString());
+        // A diagnostics publish or token push still waiting for its turn must not fire after the close has cleared them.
+        _outputThrottle?.Cancel(OutputThrottleKeys.Diagnostics(uri));
+        _outputThrottle?.Cancel(OutputThrottleKeys.SemanticTokens(uri));
         _bindingMatchService.InvalidateAllForDocument(uri.ToString());
 
         // Repopulate the match cache from disk so the file's usages remain discoverable by
@@ -223,7 +260,7 @@ public class TextDocumentSyncHandler : TextDocumentSyncHandlerBase
         // file would vanish from the cache until the next full registry replacement, so a rename
         // driven from a .cs file would silently skip closed feature files. Reading from disk also
         // makes the cached match set reflect the persisted content (e.g. if edits were discarded).
-        await _taggerService.RescanClosedFileAsync(uri).ConfigureAwait(false);
+        await _reparser.RescanClosedDocumentAsync(uri, cancellationToken).ConfigureAwait(false);
 
         // Clear any squiggles the IDE may have retained for this URI.
         // LSP spec: sending an empty diagnostics list for a URI clears all previously

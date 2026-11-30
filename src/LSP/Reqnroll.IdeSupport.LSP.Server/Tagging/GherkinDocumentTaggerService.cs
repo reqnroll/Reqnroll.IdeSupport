@@ -8,7 +8,6 @@ using Reqnroll.IdeSupport.LSP.Core.Matching;
 
 
 using Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin;
-using Reqnroll.IdeSupport.LSP.Server.Features.SemanticTokens;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
 using Reqnroll.IdeSupport.LSP.Server.Registry;
@@ -22,41 +21,44 @@ public class GherkinDocumentTaggerService : IGherkinDocumentTaggerService
 {
     private readonly IIdeSupportTagParser            _tagParser;
     private readonly IProjectBindingRegistryLookup _registryLookup;
-    private readonly ISemanticTokensService         _semanticTokenService;
     private readonly IBindingMatchService          _bindingMatchService;
     private readonly IIdeSupportLogger               _logger;
     private readonly IDocumentBufferService        _documentBufferService;
     private readonly ILspWorkspaceScopeManager     _scopeManager;
     private readonly IFileSystemForIDE             _fileSystem;
+    private readonly IDocumentGenerations          _documentGenerations;
+    private readonly IProjectConfigGenerations     _configGenerations;
 
     /// <summary>Creates the tagger service with its collaborating document, registry, and match-set dependencies.</summary>
     public GherkinDocumentTaggerService(
         IDocumentBufferService        documentBufferService,
         IIdeSupportTagParser            tagParser,
         IProjectBindingRegistryLookup registryLookup,
-        ISemanticTokensService         semanticTokenService,
         IBindingMatchService          bindingMatchService,
         ILspWorkspaceScopeManager     scopeManager,
         IIdeSupportLogger               logger,
-        IFileSystemForIDE             fileSystem)
+        IFileSystemForIDE             fileSystem,
+        IDocumentGenerations          documentGenerations,
+        IProjectConfigGenerations     configGenerations)
     {
         _documentBufferService = documentBufferService;
         _tagParser             = tagParser;
         _registryLookup        = registryLookup;
-        _semanticTokenService  = semanticTokenService;
         _bindingMatchService   = bindingMatchService;
         _scopeManager          = scopeManager;
         _logger                = logger;
         _fileSystem            = fileSystem;
+        _documentGenerations   = documentGenerations;
+        _configGenerations     = configGenerations;
     }
 
     /// <inheritdoc/>
     public Task<IReadOnlyCollection<IdeSupportTag>> ParseAsync(DocumentUri uri, int? version)
     {
-        if (!_documentBufferService.TryGet(uri, out var buffer))
+        if (!_documentBufferService.TryGet(uri, out var buffer) || buffer is null)
             return Task.FromResult<IReadOnlyCollection<IdeSupportTag>>(Array.Empty<IdeSupportTag>());
 
-        var snapshot = buffer?.ToGherkinTextSnapshot();
+        var snapshot = buffer.ToGherkinTextSnapshot();
 
         if (snapshot == null)
             return Task.FromResult<IReadOnlyCollection<IdeSupportTag>>(Array.Empty<IdeSupportTag>());
@@ -73,7 +75,23 @@ public class GherkinDocumentTaggerService : IGherkinDocumentTaggerService
         // gracefully skips step-matching in that case.
         var registry     = _registryLookup.GetRegistryForUri(uri);
         var primaryOwner = _scopeManager.ResolvePrimaryOwner(uri);
-        var tags         = _tagParser.Parse(snapshot, registry, ProjectFeatureLanguage.For(primaryOwner));
+
+        // If the primary owner is not yet known (no baseline received), the match set is stored
+        // with ProjectOwner.Unknown so diagnostics can still work during startup. Store evicts the
+        // Unknown entry once a project-keyed entry arrives for the same document.
+        var owner = primaryOwner is not null
+            ? new ProjectOwner(primaryOwner.ProjectFullName, primaryOwner.TargetFrameworkMoniker)
+            : ProjectOwner.Unknown;
+
+        // The stamp records each input's version as read before the input itself: the buffer's
+        // generation came with the snapshot, the configuration generation is read before the
+        // feature language, and the registry is the instance the tags are matched against.
+        var stamp = new DerivationStamp(
+            buffer.Generation,
+            primaryOwner is not null ? _configGenerations.Current(owner) : 0,
+            registry.Version);
+
+        var tags = _tagParser.Parse(snapshot, registry, ProjectFeatureLanguage.For(primaryOwner));
         _logger.LogInfo($"Parsed {tags.Count} tags from document {uri}");
 
         // Store the new tags first so semantic-token encoding (which re-reads them) and the
@@ -81,35 +99,24 @@ public class GherkinDocumentTaggerService : IGherkinDocumentTaggerService
         // The buffer may have been removed by didClose while the parse ran: the close
         // path has already invalidated and rescanned this document from disk, so drop the result
         // rather than overwrite that closed-file match set with one for a document no longer open.
-        if (!_documentBufferService.UpdateTags(uri, tags))
+        if (!_documentBufferService.UpdateTags(uri, stamp, tags))
         {
-            _logger.LogVerbose($"Document {uri} was closed during parsing; discarding parse result.");
+            _logger.LogVerbose($"Document {uri} was closed or changed during parsing; discarding parse result.");
             return Task.FromResult<IReadOnlyCollection<IdeSupportTag>>(Array.Empty<IdeSupportTag>());
         }
 
-        // Build the match set keyed by (uri, primaryOwner). If the primary owner is not yet
-        // known (no baseline received), store with ProjectOwner.Unknown so diagnostics can
-        // still work during startup. The Store call will evict the Unknown entry once a
-        // project-keyed entry arrives for the same document.
-        var owner = primaryOwner is not null
-            ? new ProjectOwner(primaryOwner.ProjectFullName, primaryOwner.TargetFrameworkMoniker)
-            : ProjectOwner.Unknown;
-
+        // Keyed by (uri, primaryOwner); see the owner resolution above.
         var matchSet = FeatureBindingMatchSet.FromTags(
-            uri.ToString(), snapshot.Version, registry.Version, tags, owner);
+            uri.ToString(), snapshot.Version, stamp, tags, owner);
+        // The store drops a derivation that is out of date and logs why; the tags above carry their own
+        // stamp, so the semantic token cache keys on it and needs no eviction here.
         _bindingMatchService.Store(matchSet);
-
-        // Evict the semantic token cache for this URI. The cache is keyed on (uri, documentVersion);
-        // it must be invalidated here because binding discovery can update the tags for a document
-        // whose version has not changed. Failure to evict would cause the client to receive
-        // stale (pre-binding) token data indefinitely.
-        _semanticTokenService.InvalidateCache(uri);
 
         return Task.FromResult(tags);
     }
 
     /// <inheritdoc/>
-    public Task ScanClosedFileAsync(DocumentUri uri, string text, LspReqnrollProject project)
+    public Task ScanClosedFileAsync(DocumentUri uri, string text, LspReqnrollProject project, long contentGeneration)
     {
         // Deterministic open-document guard. The handler that drives closed-file scans takes an
         // open-URI snapshot before this runs, but that snapshot is racy: a file (especially one
@@ -134,12 +141,19 @@ public class GherkinDocumentTaggerService : IGherkinDocumentTaggerService
             ? provider.Current
             : _registryLookup.GetRegistryForUri(uri);   // fallback: router (should not happen after baseline)
 
+        // The configuration generation is read before the feature language; see ParseAsync.
+        var owner = new ProjectOwner(project.ProjectFullName, project.TargetFrameworkMoniker);
+        var stamp = new DerivationStamp(contentGeneration, _configGenerations.Current(owner), registry.Version);
+
         var tags = _tagParser.Parse(snapshot, registry, ProjectFeatureLanguage.For(project));
 
-        var owner    = new ProjectOwner(project.ProjectFullName, project.TargetFrameworkMoniker);
         var matchSet = FeatureBindingMatchSet.FromTags(
-            uri.ToString(), documentVersion: null, registry.Version, tags, owner);
-        _bindingMatchService.Store(matchSet);
+            uri.ToString(), documentVersion: null, stamp, tags, owner);
+        if (_bindingMatchService.Store(matchSet) != StoreOutcome.Accepted)
+        {
+            _logger.LogVerbose($"ScanClosedFile: result for {uri} [{project.ProjectName}] was out of date; dropped.");
+            return Task.CompletedTask;
+        }
 
         _logger.LogVerbose($"ScanClosedFile: stored {matchSet.Steps.Count} step(s) for {uri} [{project.ProjectName}]");
         return Task.CompletedTask;
@@ -155,6 +169,9 @@ public class GherkinDocumentTaggerService : IGherkinDocumentTaggerService
             return;
         }
 
+        // Read before the text, so the stamp is never newer than the content it describes.
+        var contentGeneration = _documentGenerations.Current(uri.ToString());
+
         string text;
         try
         {
@@ -166,16 +183,22 @@ public class GherkinDocumentTaggerService : IGherkinDocumentTaggerService
             return;
         }
 
+        await ScanClosedFileForAllOwnersAsync(uri, text, contentGeneration).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task ScanClosedFileForAllOwnersAsync(DocumentUri uri, string text, long contentGeneration)
+    {
         // A feature file can be linked into more than one project; repopulate the match set for
         // each owner so (uri, project)-keyed lookups stay complete after the buffer is gone.
         var owners = _scopeManager.ResolveOwners(uri);
         if (owners.Count == 0)
         {
-            _logger.LogVerbose($"RescanClosedFile: '{uri}' has no owning project; skipping.");
+            _logger.LogVerbose($"ScanClosedFileForAllOwners: '{uri}' has no owning project; skipping.");
             return;
         }
 
         foreach (var project in owners)
-            await ScanClosedFileAsync(uri, text, project).ConfigureAwait(false);
+            await ScanClosedFileAsync(uri, text, project, contentGeneration).ConfigureAwait(false);
     }
 }
