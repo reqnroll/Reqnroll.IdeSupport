@@ -321,6 +321,9 @@ Reqnroll traces steps: the Feature's Background steps, then the enclosing Rule's
 plus the first line of each failed row's error) to each open editor's markup model. A Scenario Outline whose
 rows fail on different steps gets one mark per distinct step. Marks are in memory, replaced on re-run, and a
 file's marks are dropped on its first edit. A TRX-only fallback result has no step detail and gets no mark.
+In builds with the backend module, a run started from Rider's own test gutter marks gets the same marks: the
+backend sends Rider's results to the server, and `GutterRunOutcomes` applies changed outcomes on the
+`testOutcomes/changed` push (see the outcomes pipeline).
 
 ### 9.3 VS Code
 
@@ -388,7 +391,11 @@ has from its Gherkin parse.
    (`com.jetbrains.rider.unitTesting.*`) where the JVM frontend can only fire run/debug signals on sessions that
    the .NET backend (ReSharperHost) creates. A plugin cannot inject a test element from the JVM side. Native
    presence would need a separate C# ReSharper SDK backend plugin, a different project with its own build and
-   packaging, so Rider keeps its own execution.
+   packaging, so Rider keeps its own execution. *(The `.feature` breakpoints work added such a backend module,
+   which every plugin build bundles. Its `FeatureTestGutterStage` puts Rider's own test gutter
+   marks on Feature, Scenario and Examples-row lines, for the tests Rider already discovered in `.feature.cs`, so
+   runs and debug sessions go through the Unit Tests window; see Phase 10 of `docs/Rider-Gherkin-PSI-Plan.md`.
+   Rule lines, which have no test element, keep the plugin's own execution.)*
 8. **Visual Studio's glyph reflection is guarded.** The Test Explorer proxy types used to read outcomes are
    `internal`, so the bridge degrades to "no glyph" on any failure and Run/Debug (public API only) is unaffected.
    See the outcomes pipeline.
