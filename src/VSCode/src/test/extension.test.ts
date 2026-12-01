@@ -19,6 +19,7 @@ import './lsp/serverProcessTracker.test';
 import './lsp/serverCrashReport.test';
 import './lsp/serverRestart.test';
 import './lsp/serverLogMessages.test';
+import './lsp/serverClipboard.test';
 // Must precede `commands/stepCodeLens.test` and `commands/hookCodeLens.test` below (and, for the
 // same reason, everything else that could reach a real `activate()`): `getCodeLensRefreshEvent`
 // guards a module-level singleton that only its first caller in the whole process actually wires
@@ -27,6 +28,7 @@ import './lsp/codeLensRefresh.test';
 import './lsp/tagLinks.test';
 import './lsp/definitionNavigation.test';
 import './telemetry.test';
+import './reqnrollProjectGate.test';
 import './clientExceptionTelemetry.test';
 import './resolveServerPath.test';
 import './commands/renameStep.test';

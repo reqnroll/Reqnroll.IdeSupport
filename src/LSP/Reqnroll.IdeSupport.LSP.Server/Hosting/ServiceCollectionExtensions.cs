@@ -162,6 +162,12 @@ public static class ServiceCollectionExtensions
             // each feature file is resolved against only its own project's bindings.
             // Messages for the user's Reqnroll output pane in the IDE (reqnroll/logMessage).
             .AddSingleton<IClientOutputLog, ClientOutputLog>()
+            // Sends reqnroll/reqnrollProjectDetected once the first project that uses Reqnroll is
+            // seen; clients hold their non-error telemetry until then.
+            .AddSingleton<ReqnrollProjectPresenceNotifier>()
+            // Decides per project whether Project.Opened and the Roslyn Project.Discovery.Executed
+            // may be sent, and sends Project.Opened when a project first counts as Reqnroll.
+            .AddSingleton<IProjectTelemetryRelevance, ProjectTelemetryRelevance>()
             .AddSingleton<BindingRegistryProviderRouter>()
             .AddSingleton<IProjectBindingRegistryLookup>(sp => sp.GetRequiredService<BindingRegistryProviderRouter>())
             // Per-project tag index feeding tag completion: tags in use across the
@@ -281,6 +287,7 @@ public static class ServiceCollectionExtensions
             .AddSingleton<DocumentLinkHandler>()
             .AddSingleton<CommentToggleHandler>()
             .AddSingleton<DefineStepsTriggeredHandler>()
+            .AddSingleton<CopyStepDefinitionsHandler>()
             .AddSingleton<InsertKeywordTriggeredHandler>()
             .AddSingleton<RenameHandler>()
             .AddSingleton<RenameSessionManager>()

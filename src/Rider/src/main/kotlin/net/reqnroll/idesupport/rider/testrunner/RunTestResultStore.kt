@@ -1,6 +1,9 @@
 package net.reqnroll.idesupport.rider.testrunner
 
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.event.DocumentEvent
 import com.intellij.openapi.editor.event.DocumentListener
 import com.intellij.openapi.editor.EditorFactory
@@ -68,11 +71,18 @@ object RunTestResultStore {
         results.keys.removeIf { it.first == uri }
     }
 
-    /** Installs, once, an application-wide document listener that clears a file's results on edit. No-op without a running application (unit tests). */
+    /**
+     * Installs, once, an application-wide document listener that clears a file's results on edit. No-op without a
+     * running application (unit tests). The listener belongs to [EditHookOwner], which the platform disposes when
+     * the application exits or the plugin is unloaded.
+     */
     private fun ensureEditHook() {
         if (ApplicationManager.getApplication() == null || !editHookInstalled.compareAndSet(false, true)) return
+        var disposable: Disposable? = null
         try {
-            val disposable = Disposer.newDisposable("Reqnroll run results edit hook")
+            val owner = ApplicationManager.getApplication().service<EditHookOwner>()
+            disposable = Disposer.newDisposable(owner, "Reqnroll run results edit hook")
+            Disposer.register(disposable) { editHookInstalled.set(false) }
             EditorFactory.getInstance().eventMulticaster.addDocumentListener(object : DocumentListener {
                 override fun documentChanged(event: DocumentEvent) {
                     if (results.isEmpty()) return
@@ -81,8 +91,15 @@ object RunTestResultStore {
                 }
             }, disposable)
         } catch (ex: Exception) {
+            disposable?.let { Disposer.dispose(it) }
             editHookInstalled.set(false)
             ReqnrollDebugLogger.warn("RunTestResultStore: could not install the edit hook", ex)
         }
+    }
+
+    /** Parent of the edit hook, so the hook is disposed with the application or the plugin instead of leaking. */
+    @Service(Service.Level.APP)
+    internal class EditHookOwner : Disposable {
+        override fun dispose() = Unit
     }
 }
