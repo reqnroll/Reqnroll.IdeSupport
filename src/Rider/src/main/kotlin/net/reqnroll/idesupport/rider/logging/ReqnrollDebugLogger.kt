@@ -219,17 +219,25 @@ object ReqnrollDebugLogger {
      * [net.reqnroll.idesupport.rider.lsp.ReqnrollServerPathResolver]'s identical rationale for its own
      * `rid`/`isWindows` functions.
      *
-     * Returns the `logs` subfolder of the per-OS Reqnroll application directory, not that
-     * directory itself — this plugin has no non-log state to keep at the
-     * application-directory root, so unlike the .NET host side there is no separate
-     * `resolveApplicationDirectory` equivalent here; every caller wants the log location.
+     * Returns the `logs` subfolder of the per-OS Reqnroll application directory
+     * ([applicationDirectory]), which keeps log files apart from persisted state such as the
+     * telemetry installation id.
      */
-    internal fun logDirectory(osName: String, localAppData: String?, home: String): File {
+    internal fun logDirectory(osName: String, localAppData: String?, home: String): File =
+        File(applicationDirectory(osName, localAppData, home), "logs")
+
+    /**
+     * The per-OS Reqnroll application directory shared with the .NET side's
+     * `ReqnrollLogPaths.ResolveApplicationDirectory` and VS Code: `%LOCALAPPDATA%\Reqnroll` on Windows
+     * (the local, non-roaming profile), `~/Library/Logs/Reqnroll` on macOS and `~/.local/share/Reqnroll`
+     * elsewhere. Pure for the same testability reason as [logDirectory].
+     */
+    internal fun applicationDirectory(osName: String, localAppData: String?, home: String): File {
         val os = osName.lowercase()
         return when {
-            os.contains("win") -> File(localAppData ?: home, "Reqnroll/logs")
-            os.contains("mac") -> File(home, "Library/Logs/Reqnroll/logs")
-            else -> File(home, ".local/share/Reqnroll/logs")
+            os.contains("win") -> File(localAppData ?: home, "Reqnroll")
+            os.contains("mac") -> File(home, "Library/Logs/Reqnroll")
+            else -> File(home, ".local/share/Reqnroll")
         }
     }
 

@@ -4,7 +4,6 @@ import net.reqnroll.idesupport.rider.lsp.ReqnrollServerEvents
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.components.service
 import net.reqnroll.idesupport.rider.ReqnrollPlugin
-import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.ApplicationInfo
 import net.reqnroll.idesupport.rider.logging.ReqnrollDebugLogger
 import java.net.URI
@@ -13,7 +12,6 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.time.Instant
-import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
@@ -141,8 +139,6 @@ object RiderTelemetryTransmitter {
     internal const val USAGE_DAYS_PROPERTY = "UsageDays"
 
     internal const val IDE_CLIENT = "rider"
-
-    private const val INSTALLATION_ID_PROPERTY_KEY = "net.reqnroll.idesupport.telemetry.installationId"
 
     // Bounded timeouts: without them a black-holed endpoint leaves one pending request and
     // socket per event until the OS gives up.
@@ -339,18 +335,10 @@ object RiderTelemetryTransmitter {
     }
 
     /**
-     * The anonymous installation id sent as `ai.user.id`: a random GUID created on the first event that
-     * telemetry permits and kept in the application-level [PropertiesComponent]. That component is stored
-     * in the IDE's `other.xml`, which the platform never roams or syncs, so the id stays with this
-     * installation. Only called after the opt-out check in [transmit], so nothing is created while
-     * telemetry is off.
+     * The anonymous installation id sent as `ai.user.id` (see [InstallationIdStore]). Only called after the
+     * opt-out check in [transmitNow], so nothing is created while telemetry is off.
      */
-    private fun installationId(): String {
-        val store = PropertiesComponent.getInstance()
-        return store.getValue(INSTALLATION_ID_PROPERTY_KEY) ?: UUID.randomUUID().toString().also {
-            store.setValue(INSTALLATION_ID_PROPERTY_KEY, it)
-        }
-    }
+    private fun installationId(): String = InstallationIdStore.default.get()
 
     private fun ideVersion(): String = ApplicationInfo.getInstance().fullVersion
 

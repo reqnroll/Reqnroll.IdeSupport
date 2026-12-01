@@ -40,7 +40,7 @@ public static class ReqnrollLogPaths
     /// <summary>
     /// Resolves the Reqnroll <c>logs</c> directory for the current OS and prunes stale log files in
     /// it. This is <see cref="ResolveApplicationDirectory()"/> plus a <c>logs</c> segment, which keeps log
-    /// files apart from unrelated persisted state (test outcomes, the telemetry user id) in the
+    /// files apart from unrelated persisted state (test outcomes, the telemetry installation id) in the
     /// application directory.
     /// </summary>
     public static string ResolveLogDirectory()
