@@ -104,6 +104,11 @@ public interface ILspWorkspaceScopeManager
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Returns a snapshot of every project currently known across all workspace folders.
+    /// </summary>
+    IReadOnlyCollection<LspReqnrollProject> GetAllProjects();
+
+    /// <summary>
     /// Returns all projects that the membership index attributes <paramref name="uri"/> to.
     /// Returns an empty collection when no project has claimed the file.
     /// </summary>

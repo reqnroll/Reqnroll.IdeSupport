@@ -1,4 +1,4 @@
-using Nerdbank.Streams;
+﻿using Nerdbank.Streams;
 using Newtonsoft.Json.Linq;                                            // JToken (custom notification capture)
 using OmniSharp.Extensions.LanguageServer.Client;                      // LanguageClient factory + option extensions
 using OmniSharp.Extensions.LanguageServer.Protocol;                    // WorkspaceNames, DocumentUri
@@ -68,6 +68,20 @@ public sealed class LspServerHarness : IAsyncDisposable
     public IReadOnlyList<(string Uri, int TokenCount, int? StartLine, int? EndLine)> SemanticTokenPushDetails
     {
         get { lock (_pushLock) return _pushes.ToArray(); }
+    }
+
+    private int _projectDetectedCount;
+
+    /// <summary>How many <c>reqnroll/reqnrollProjectDetected</c> notifications have arrived so far.</summary>
+    public int ReqnrollProjectDetectedCount => Volatile.Read(ref _projectDetectedCount);
+
+    private readonly object _telemetryLock = new();
+    private readonly List<string> _telemetryEventNames = new();
+
+    /// <summary>The event names of the <c>telemetry/event</c> notifications received so far.</summary>
+    public IReadOnlyList<string> TelemetryEventNames
+    {
+        get { lock (_telemetryLock) return _telemetryEventNames.ToArray(); }
     }
 
     private readonly object _logMessageLock = new();
@@ -281,6 +295,22 @@ public sealed class LspServerHarness : IAsyncDisposable
             options.OnNotification("reqnroll/copyToClipboard", (JToken p) =>
             {
                 RecordClipboardText(p["text"]?.Value<string>() ?? string.Empty);
+                return Task.CompletedTask;
+            });
+
+            // Sink for the server's report that the workspace contains a project that uses Reqnroll.
+            // It has no params, so the handler takes none.
+            options.OnNotification("reqnroll/reqnrollProjectDetected", () =>
+            {
+                Interlocked.Increment(ref _projectDetectedCount);
+                return Task.CompletedTask;
+            });
+
+            // Sink for the server's telemetry events, recorded by name only.
+            options.OnNotification("telemetry/event", (JToken p) =>
+            {
+                lock (_telemetryLock)
+                    _telemetryEventNames.Add(p["eventName"]?.Value<string>() ?? string.Empty);
                 return Task.CompletedTask;
             });
 

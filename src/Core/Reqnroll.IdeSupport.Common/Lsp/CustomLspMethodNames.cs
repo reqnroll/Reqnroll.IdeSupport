@@ -53,6 +53,12 @@ public static class CustomLspMethodNames
     public const string ReqnrollSelectRenameTarget = "reqnroll/selectRenameTarget";
     /// <summary>Method name for the <c>reqnroll/renameApplied</c> notification.</summary>
     public const string ReqnrollRenameApplied = "reqnroll/renameApplied";
+    /// <summary>
+    /// Method name for the <c>reqnroll/renameNotApplied</c> notification: the server telling Visual
+    /// Studio that the rename edit it pushed with <c>workspace/applyEdit</c> was not applied, with a
+    /// message for the user.
+    /// </summary>
+    public const string ReqnrollRenameNotApplied = "reqnroll/renameNotApplied";
     /// <summary>Method name for the <c>reqnroll/refreshCodeLens</c> notification.</summary>
     public const string ReqnrollRefreshCodeLens = "reqnroll/refreshCodeLens";
     /// <summary>Method name for the <c>reqnroll/semanticTokens</c> push notification.</summary>
@@ -67,6 +73,12 @@ public static class CustomLspMethodNames
     /// standard <c>window/logMessage</c>, which clients route to a generic language-server channel.
     /// </summary>
     public const string ReqnrollLogMessage = "reqnroll/logMessage";
+    /// <summary>
+    /// Method name for the <c>reqnroll/reqnrollProjectDetected</c> notification: sent once per server
+    /// process, without parameters, when the first project that uses Reqnroll is seen. Clients hold
+    /// their telemetry until it arrives, except errors, server start failures, install and upgrade.
+    /// </summary>
+    public const string ReqnrollProjectDetected = "reqnroll/reqnrollProjectDetected";
     /// <summary>
     /// Method name for the <c>reqnroll/copyToClipboard</c> notification: <c>{ text }</c> for the client to
     /// place on the IDE clipboard. LSP has no clipboard API, and the server cannot write the clipboard
