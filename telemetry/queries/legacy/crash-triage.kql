@@ -21,8 +21,10 @@
 //
 // Columns
 // - ExitKind: derived from ExitCode/ExitSignal. ManagedException (0xE0434352, an exception no code caught; also
-//   out-of-memory), StackOverflow (0xC00000FD), AccessViolation (0xC0000005), FailFast (0x80131623), Killed (exit
-//   code 1, usually), a POSIX signal name (macOS/Linux), or Other/Unknown. Two kinds are not crashes:
+//   out-of-memory), StackOverflow (0xC00000FD), AccessViolation (0xC0000005), FailFast (0x80131623),
+//   DllInitFailed (0xC0000142, STATUS_DLL_INIT_FAILED: the process could not start, typically because it was
+//   launched while Windows was ending the session; the server never ran), Killed (exit code 1, usually), a
+//   POSIX signal name (macOS/Linux), or Other/Unknown. Two kinds are not crashes:
 //   HostTerminated (0x40010004, DBG_TERMINATE_PROCESS: the process was terminated from outside, which is
 //   consistent with the IDE or window closing; the cause is not verified) and CleanExit (exit code 0 without a
 //   requested shutdown). They are hidden by default (see includeNonCrashExits), except for a row that also has a
@@ -127,6 +129,7 @@ events
         ExitCode == -1073741571, "StackOverflow",
         ExitCode == -1073741819, "AccessViolation",
         ExitCode == -2146232797, "FailFast",
+        ExitCode == -1073741502, "DllInitFailed",
         ExitCode == 1073807364, "HostTerminated",
         ExitCode == 0, "CleanExit",
         ExitCode == 1, "Killed",
