@@ -269,12 +269,12 @@ class ReqnrollFeatureTagLinkController : EditorFactoryListener {
 
             if (NativeLspDocumentLinks.isFollowedByPlatform) {
                 // The platform's own document-link reference opens it; opening it here too opened it twice.
-                RiderTelemetryTransmitter.transmit(RiderTelemetryTransmitter.COMMAND_TAG_LINK, emptyMap())
+                editor.project?.let { RiderTelemetryTransmitter.transmit(it, RiderTelemetryTransmitter.COMMAND_TAG_LINK, emptyMap()) }
                 ReqnrollDebugLogger.verbose("ReqnrollFeatureTagLinkController: tag link '$target' left to the platform")
                 return
             }
             e.consume()
-            open(target)
+            open(editor, target)
         }
 
         /**
@@ -285,12 +285,12 @@ class ReqnrollFeatureTagLinkController : EditorFactoryListener {
         fun openTagLinkAt(editor: Editor, offset: Int): Boolean {
             val target = linkAt(editor, offset)?.target ?: return false
             if (!TagLinkSupport.isOpenableUrl(target)) return false
-            open(target)
+            open(editor, target)
             return true
         }
 
-        private fun open(target: String) {
-            RiderTelemetryTransmitter.transmit(RiderTelemetryTransmitter.COMMAND_TAG_LINK, emptyMap())
+        private fun open(editor: Editor, target: String) {
+            editor.project?.let { RiderTelemetryTransmitter.transmit(it, RiderTelemetryTransmitter.COMMAND_TAG_LINK, emptyMap()) }
             ReqnrollDebugLogger.verbose("ReqnrollFeatureTagLinkController: opening tag link '$target'")
             BrowserUtil.browse(target)
         }
