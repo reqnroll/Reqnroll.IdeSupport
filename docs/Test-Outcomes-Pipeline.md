@@ -182,6 +182,7 @@ classDiagram
     }
     class TestOutcomeFreshness {
         +IsFresh()
+        +WithoutStaleRows()
     }
     class TestOutcomeSessionBreadcrumb {
         +Write()
@@ -328,11 +329,16 @@ immediately. Running marks are keyed by a per-connection id (`<runId>/<seq>`) mi
 count, first failing step), `isRunning` and `isStale`.
 
 - **Stale:** found and flagged stale. Clients render no glyph rather than an out-of-date green.
+- **Stale rows:** when the method is not stale, rows recorded before the container was last built are left
+  out and the aggregate is recomputed over the rest. A row's display name carries its example values, so
+  after an Examples cell is edited and the outline re-run, the row under the old name would otherwise
+  stay listed beside the new one.
 - **Aged out:** reported as not found, because a run the store never saw may have happened since.
 
 **Persistence.** One JSON file shared by every IDE and server instance,
 `%LOCALAPPDATA%\Reqnroll\test-outcomes.json` (override: `REQNROLL_TEST_OUTCOMES_PATH`). Entries whose
-container was rebuilt are dropped on load, and entries older than 30 days on save. Saves merge with what is
+container was rebuilt are dropped on load, and entries older than 30 days on save. On both load and save,
+rows recorded before the container was last built are dropped from the entries that are kept. Saves merge with what is
 on disk (newest wins) and write via temp file and replace.
 
 ### 6.4 Client rendering

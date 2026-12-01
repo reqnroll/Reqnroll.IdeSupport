@@ -74,6 +74,27 @@ public class GetTestOutcomeHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task HandleAsync_omits_an_outline_row_recorded_before_the_last_build()
+    {
+        // An Examples cell was edited (3 -> 3.5) and the project rebuilt: the row under the old
+        // display name is from a run against the previous build and must not be listed.
+        var container = NewContainer();
+        var built = File.GetLastWriteTimeUtc(container);
+        var store = new TestOutcomeStore();
+        var handler = new GetTestOutcomeHandler(store, _logger);
+        store.Record(Result(container, "Outline", "Outline(2,Guitar pick,3,1)", TestOutcomeKind.Failed, null, "old"), nowUtc: built.AddMinutes(-30));
+        store.Record(Result(container, "Outline", "Outline(1,Guitar pick,1.50,0)", TestOutcomeKind.Passed, null), nowUtc: built.AddSeconds(1));
+        store.Record(Result(container, "Outline", "Outline(2,Guitar pick,3.5,1)", TestOutcomeKind.Passed, null), nowUtc: built.AddSeconds(1));
+
+        var response = await handler.HandleAsync(Params(container, "Outline"), CancellationToken.None);
+
+        response.Found.Should().BeTrue();
+        response.IsStale.Should().BeFalse();
+        response.Rows.Select(r => r.DisplayName).Should().Equal("Outline(1,Guitar pick,1.50,0)", "Outline(2,Guitar pick,3.5,1)");
+        response.Aggregate.Should().Be("Passed", "the old failure belonged to an example that no longer exists");
+    }
+
+    [Fact]
     public async Task HandleAsync_returns_not_found_for_a_method_the_store_never_heard_of()
     {
         var container = NewContainer();

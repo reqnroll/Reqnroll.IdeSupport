@@ -113,7 +113,7 @@ public sealed class TestOutcomePersistence
         {
             List<MethodOutcome> onDisk;
             lock (_gate) onDisk = ReadFile();
-            var fresh = onDisk.Where(IsFresh).ToList();
+            var fresh = onDisk.Where(IsFresh).Select(WithoutStaleRows).ToList();
             _logger.LogVerbose($"{nameof(TestOutcomePersistence)}: loaded {fresh.Count} fresh of {onDisk.Count} persisted method outcome(s) from {_filePath}");
             return fresh;
         }
@@ -144,6 +144,7 @@ public sealed class TestOutcomePersistence
 
                 var kept = merged.Values
                     .Where(m => now - m.LastUpdatedUtc <= MaxAge && IsFresh(m))
+                    .Select(WithoutStaleRows)
                     .OrderBy(m => m.Key.Source, StringComparer.OrdinalIgnoreCase).ThenBy(m => m.Key.TypeFullName, StringComparer.Ordinal).ThenBy(m => m.Key.MethodName, StringComparer.Ordinal)
                     .ToList();
 
@@ -160,6 +161,10 @@ public sealed class TestOutcomePersistence
     /// <summary>A persisted outcome is usable while its container still exists and hasn't been rebuilt since.</summary>
     internal bool IsFresh(MethodOutcome outcome)
         => TestOutcomeFreshness.IsFresh(outcome.Key.Source, outcome.LastUpdatedUtc, _sourceLastWriteUtc);
+
+    /// <summary>Drops rows recorded before the container's last build from an otherwise fresh entry.</summary>
+    private MethodOutcome WithoutStaleRows(MethodOutcome outcome)
+        => TestOutcomeFreshness.WithoutStaleRows(outcome, _sourceLastWriteUtc);
 
     // ---- file format (hand-mapped so the on-disk shape is explicit and independent of the record types) ----
 
