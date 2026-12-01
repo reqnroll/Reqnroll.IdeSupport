@@ -19,7 +19,10 @@ namespace Reqnroll.IdeSupport.LSP.Server.Discovery.Roslyn;
 /// parses the supplied source text with <see cref="StepDefinitionFileParser"/> (via
 /// <see cref="ProjectBindingRegistry.ReplaceBindings"/>), and patches each owning project's
 /// <see cref="ConnectorBindingRegistryProvider"/> so the change is reflected immediately
-/// without waiting for a build / connector run.
+/// without waiting for a build / connector run. Projects that consume the file's bindings
+/// without owning it (a test project referencing a binding class library — see
+/// <see cref="BindingSourceConsumers"/>) are patched as well, so their feature files match the
+/// live source rather than the stale compiled bindings.
 /// </summary>
 /// <remarks>
 /// Invariant I2 — if the membership index has received a baseline and the file is not in it,
@@ -32,18 +35,28 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
     private readonly IIdeSupportLogger _logger;
     private readonly ICSharpFileTextCache _csharpFileTextCache;
     private readonly ILspTelemetryService? _telemetryService;
+    private readonly IProjectTelemetryRelevance? _telemetryRelevance;
 
     /// <summary>Initializes a new instance of the <see cref="CSharpBindingDiscoveryService"/> class.</summary>
+    /// <param name="scopeManager">Resolves the projects that own a file.</param>
+    /// <param name="logger">Logger.</param>
+    /// <param name="csharpFileTextCache">Live text of open <c>.cs</c> buffers.</param>
+    /// <param name="telemetryService">Receives the Roslyn <c>Project.Discovery.Executed</c> event.</param>
+    /// <param name="telemetryRelevance">
+    /// Decides which owners the event may report on. When omitted, every owner counts.
+    /// </param>
     public CSharpBindingDiscoveryService(
         ILspWorkspaceScopeManager scopeManager,
         IIdeSupportLogger logger,
         ICSharpFileTextCache csharpFileTextCache,
-        ILspTelemetryService? telemetryService = null)
+        ILspTelemetryService? telemetryService = null,
+        IProjectTelemetryRelevance? telemetryRelevance = null)
     {
         _scopeManager = scopeManager;
         _logger = logger;
         _csharpFileTextCache = csharpFileTextCache;
         _telemetryService = telemetryService;
+        _telemetryRelevance = telemetryRelevance;
     }
 
     /// <summary>Resolves the project(s) that own <paramref name="uri"/> via the membership index, re-parses the given source text into each project's binding registry, and emits a discovery telemetry event.</summary>
@@ -88,8 +101,10 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
 
         cancellationToken.ThrowIfCancellationRequested();
 
+        var targets = WithConsumers(owners, filePath);
+
         var appliedToAnyProject = false;
-        foreach (var project in owners)
+        foreach (var project in targets)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -122,19 +137,32 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
         if (!appliedToAnyProject)
             return;
 
-        // Telemetry: Roslyn discovery event (membership index / telemetry design §2.3). 
+        // Telemetry: Roslyn discovery event (membership index / telemetry design §2.3), reported
+        // only for the patched projects (owners and their consumers) that use Reqnroll. Each one
+        // is re-checked after the patch, so the parse that finds a project's first binding is
+        // reported too.
+        var reportedProjects = targets
+            .Where(p => _telemetryRelevance is null || _telemetryRelevance.Evaluate(p) == ProjectTelemetryState.Yes)
+            .ToList();
+        if (reportedProjects.Count == 0)
+        {
+            _logger.LogVerbose(
+                $"[Roslyn] '{uri}': no patched project uses Reqnroll; not reporting discovery telemetry.");
+            return;
+        }
+
         var triggerContext = isOpen ? "csOpen" : "csEdit";
         var roslynProperties = new Dictionary<string, object?>
         {
             ["DiscoverySource"] = "Roslyn",
             ["TriggerContext"] = triggerContext,
             ["IsFailed"] = false,
-            ["ProjectCount"] = owners.Count,
-            ["ProjectTargetFramework"] = owners.FirstOrDefault()?.TargetFrameworkMonikers,
+            ["ProjectCount"] = reportedProjects.Count,
+            ["ProjectTargetFramework"] = reportedProjects[0].TargetFrameworkMonikers,
         };
         // Binding counts so every discovery variant carries them. Taken from the first
-        // owner's registry after the patch, matching how ProjectTargetFramework is chosen above.
-        if (owners.FirstOrDefault() is { } firstOwner
+        // reported project's registry after the patch, matching how ProjectTargetFramework is chosen above.
+        if (reportedProjects[0] is { } firstOwner
             && firstOwner.Properties.TryGetValue(typeof(ConnectorBindingRegistryProvider), out var ownerProvider)
             && ownerProvider is ConnectorBindingRegistryProvider { Current: var registry })
         {
@@ -156,7 +184,7 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
         await ApplyToProjectAsync(project, filePath, text, notify).ConfigureAwait(false);
     }
 
-    /// <summary>Clears all step-definition bindings previously discovered for <paramref name="uri"/> from every owning project's registry, e.g. when the file is deleted.</summary>
+    /// <summary>Clears all step-definition bindings previously discovered for <paramref name="uri"/> from every owning or consuming project's registry, e.g. when the file is deleted.</summary>
     public async Task RemoveFileAsync(DocumentUri uri, CancellationToken cancellationToken)
     {
         var owners = _scopeManager.ResolveOwners(uri);
@@ -172,11 +200,30 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        foreach (var project in owners)
+        foreach (var project in WithConsumers(owners, filePath))
         {
             cancellationToken.ThrowIfCancellationRequested();
             await ApplyToProjectAsync(project, filePath, string.Empty).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Returns <paramref name="owners"/> followed by every project that consumes
+    /// <paramref name="filePath"/>'s bindings without owning the file. Consumers are resolved
+    /// before any patch is applied, so the set reflects the registries as they were before
+    /// this edit.
+    /// </summary>
+    private IReadOnlyList<LspReqnrollProject> WithConsumers(
+        IReadOnlyCollection<LspReqnrollProject> owners, string filePath)
+    {
+        var consumers = BindingSourceConsumers.Find(_scopeManager, filePath, owners);
+        if (consumers.Count == 0)
+            return owners.ToList();
+
+        _logger.LogVerbose(
+            $"[Roslyn] '{Path.GetFileName(filePath)}' is also consumed by " +
+            $"{string.Join(", ", consumers.Select(p => $"'{p.ProjectName}'"))}; patching those registries too.");
+        return [.. owners, .. consumers];
     }
 
     /// <summary>True when <paramref name="project"/> has a connector provider that has already completed a successful discovery run. See <see cref="ConnectorBindingRegistryProvider.HasSuccessfulConnectorRun"/>'s remarks. When true, <paramref name="provider"/> is the provider found, so callers can inspect its current registry.</summary>

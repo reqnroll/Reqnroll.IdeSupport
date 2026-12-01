@@ -191,6 +191,9 @@ object RenameWorkspaceEditApplier {
      * to the server (unlike VS Code, which explicitly enables `documentChanges`, or VS, which the
      * server special-cases to the legacy shape via `IdeBehaviours.AppliesRenameResponseEditNatively`).
      *
+     * Only plain `TextEdit`s are kept. A `SnippetTextEdit` (LSP 3.18) is dropped: the language server implements
+     * LSP 3.17 and never sends one, and its snippet text is not literal text that could be applied as is.
+     *
      * `internal` so it's unit-testable with plain LSP4J POJOs, without a platform `Document` fixture.
      */
     internal fun editsByUri(edit: WorkspaceEdit): Map<String, List<TextEdit>> {
@@ -199,7 +202,10 @@ object RenameWorkspaceEditApplier {
             return documentChanges
                 .filter { it.isLeft }
                 .map { it.left }
-                .groupBy({ it.textDocument.uri }, { it.edits })
+                .groupBy(
+                    { it.textDocument.uri },
+                    { documentEdit -> documentEdit.edits.filter { it.isLeft }.map { it.left } },
+                )
                 .mapValues { (_, editLists) -> editLists.flatten() }
         }
 

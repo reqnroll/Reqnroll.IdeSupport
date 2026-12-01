@@ -31,6 +31,7 @@ Every event, ordered by name. "From" says where the event originates: the LSP se
 
 | Event | From | Meaning | Section |
 |---|---|---|---|
+| `CodeAction.CopyStepDefinitions.Executed` | Server | The user picked the "Copy step definition(s) to clipboard" quick fix. | 3 |
 | `CodeAction.DefineSteps.Executed` | Server | The user picked the "Define step(s)" quick fix. | 3 |
 | `CodeAction.DefineSteps.Offered` | Server | The "Define step(s)" quick fix was offered for undefined steps. | 3 |
 | `CodeAction.InsertKeyword.Executed` | Server | The user picked an "Insert keyword" quick fix. | 3 |
@@ -46,9 +47,9 @@ Every event, ordered by name. "From" says where the event originates: the LSP se
 | `Command.TagLink` | All clients | The user followed a clickable tag link. | 5 |
 | `Error.UnhandledException` | Server, VS Code, Rider | An exception was caught and reported. | 6 |
 | `Error.VsWellKnownIdsMismatch` | VS | The start-up self-check found a hard-coded Visual Studio command identifier that no longer matches. | 6 |
-| `Lifecycle.Extension.Installed` | All clients | First activation after installation. | 4 |
-| `Lifecycle.Extension.Loaded` | All clients | The extension activated. | 4 |
-| `Lifecycle.Extension.Upgraded` | All clients | First activation after a version change. | 4 |
+| `Lifecycle.Extension.Installed` | All clients | First activation after installation (sent whether or not a Reqnroll project is seen). | 4 |
+| `Lifecycle.Extension.Loaded` | All clients | The first Reqnroll project was detected in this IDE process. | 4 |
+| `Lifecycle.Extension.Upgraded` | All clients | First activation after a version change (sent whether or not a Reqnroll project is seen). | 4 |
 | `Lifecycle.Link.Clicked` | VS | A link in the welcome or upgrade dialog was opened. | 4 |
 | `Lifecycle.UpgradeDialog.Dismissed` | VS | The upgrade dialog was closed. | 4 |
 | `Lifecycle.Usage.Recorded` | All clients | Daily-use heartbeat; `UsageDays` is the running count of days used. | 4 |
@@ -66,7 +67,7 @@ Every event, ordered by name. "From" says where the event originates: the LSP se
 | `Project.Discovery.Executed` | Server | A binding-discovery run completed (Roslyn or connector). | 2 |
 | `Project.FeatureFile.Added` | VS | A feature file was added through the add-item command. | 4 |
 | `Project.FeatureFile.Opened` | Server | A `.feature` file was opened (once per open-lifetime). | 3 |
-| `Project.Opened` | Server | A Reqnroll project was discovered in the workspace for the first time. | 3 |
+| `Project.Opened` | Server | A project in the workspace was first seen to use Reqnroll. | 3 |
 | `Project.ReqnrollConfig.Added` | VS | A `reqnroll.json` was added through the add-item command. | 4 |
 | `Project.TagIndex.FirstScanCompleted` | Server | A project's tag index was built for the first time (the cost of the first tag completion). | 3 |
 | `Project.TestRun.Completed` | Server | A test run reported by the bundled logger or reporter finished or dropped. | 3 |
@@ -129,6 +130,51 @@ turn sending on or off. The `prod` selection is tied to the build kind: a VS `De
 requests; only a Release/packaged build can report to prod. `REQNROLL_DEBUG_TELEMETRY_CONNECTION_STRING` is purely an optional
 redirect to your own resource.
 
+**Reqnroll-project gate.** No IDE sends telemetry for a solution or workspace without Reqnroll,
+other than errors. The language server sends `reqnroll/reqnrollProjectDetected` (no params, once per
+server process; [`ReqnrollProjectPresenceNotifier`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Workspace/ReqnrollProjectPresenceNotifier.cs))
+when the first project that uses Reqnroll is reported: one that `ReqnrollProjectDetector` recognises
+by a Reqnroll package reference, a `Reqnroll.dll` next to its output assembly, or
+`ide.reqnroll.isReqnrollProject` in its `reqnroll.json`, with or without feature files. A project is
+checked when it is first reported and after every binding-registry replacement, which is what finds a
+Rider project once it is built. Until then each host's single send point holds every event, its own
+and the ones the server relays: VS's `TelemetryTransmitter.TransmitEvent` and Rider's
+`RiderTelemetryTransmitter.transmit` through `ReqnrollProjectTelemetryGate`, VS Code's
+`sendTelemetryEvent` through `reqnrollProjectGate.ts`. When the notification arrives the held events
+are sent in order (VS and Rider keep the time each was raised; VS Code stamps the send time), at most
+200 of them; the rest, and anything still held when the IDE closes, are dropped. Never held, and
+subject only to the opt-outs below: `Error.*` (including `Error.UnhandledException` and
+`Error.VsWellKnownIdsMismatch`), `Lifecycle.Extension.Installed`, `Lifecycle.Extension.Upgraded`,
+`Server.Process.StartFailed`, `Server.Process.ExitedUnexpectedly` and `Server.Process.ConnectionLost`.
+`Server.Process.Restarted` is held. `Lifecycle.Extension.Loaded` and `Lifecycle.Usage.Recorded` are
+not just held but computed only once the gate opens, so a day without a Reqnroll project is not
+counted as a day of use (§4).
+
+**Per-project gate.** Once the session gate is open, every project's events would flow, so the
+server also decides per project whether `Project.Opened` and the Roslyn `Project.Discovery.Executed`
+are sent ([`ProjectTelemetryRelevance`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Telemetry/ProjectTelemetryRelevance.cs)).
+A project counts when it uses Reqnroll (the same rule as above), owns at least one feature file
+according to its membership baseline, or has at least one step definition or hook in its binding
+registry; `ide.reqnroll.isReqnrollProject` overrides all three, in both directions. A project with no
+signal is *Unknown* until its baseline arrives and *No* after, and sends neither event either way.
+It is checked when first reported, after every binding-registry replacement or patch (the baseline
+arriving, a build, a Roslyn parse, a membership delta), and right before a Roslyn discovery event is
+reported. The connector `Project.Discovery.Executed` already runs only for Reqnroll test projects and
+is unchanged. The feature-file and binding signals do not open the session gate: a project with
+feature files but no Reqnroll package or `Reqnroll.dll` has its events allowed by the server, and the
+client holds them until another project opens the gate.
+
+The gate belongs to a server session, not to the IDE process. Each client resets it (closed again,
+anything still held dropped) whenever it starts a new server process: VS in
+`LspServerConnectionService.StartAsync`, VS Code when the language client enters `Starting`, Rider in
+`ReqnrollServerEvents.serverStarting`. Every server checks its own projects and reports again, so after
+a Reqnroll solution is closed and one without Reqnroll is opened (VS starts a new server on a solution
+swap), the second solution sends nothing but the never-held events. Rider keeps one gate per open
+solution (`ReqnrollServerEvents.telemetryGate`, used by `RiderTelemetryTransmitter.transmit(project, ...)`),
+because one Rider process can have several solutions open in different windows, each with its own
+server. `Lifecycle.Extension.Loaded` and the first daily heartbeat still fire at most once per IDE
+process (VS Code: per extension host), on the first gate that opens.
+
 Gate: `REQNROLL_TELEMETRY_ENABLED` (unset or `1` = on, anything else = off) is the cross-IDE
 kill switch, honored by all three hosts (VS via `EnableTelemetryChecker`, Rider in
 `RiderTelemetryTransmitter.transmit`, VS Code in its transmitter). VS Code *additionally* honors
@@ -177,6 +223,7 @@ cross-IDE queries (`where customDimensions.IdeClient == "vscode"`) work uniforml
 | `SessionId` | Server | GUID per server process (not user-identifying; links an event stream to one server run). The client chooses it and passes it as `--server-session-id <guid>` so its own lifecycle events can carry the same value as `ServerSessionId` (see `Server.Process.*`); a server started without one, or with a value that is not a GUID, generates a random one. VS, VS Code and Rider pass it (a fresh one per start) |
 | `ClientSessionId` | Each client generates one random GUID per IDE process (`ClientSession` in Common, `clientSession.ts`, Rider's `ClientSession`), stamps it on every event it transmits, and passes it to the server as `--client-session-id <guid>`; the server (`IdentityStampingLspTelemetryService`) stamps it on every server event, ignoring a value that is not a GUID | not user-identifying. Unlike `SessionId` it exists before the server does and survives a server restart, so one `ClientSessionId` can span several `SessionId`s; join a client-origin `Error.UnhandledException` to `Server.Session.Started` on it for the IDE, OS and versions |
 | `Ide` / `IdeVersion` / `ExtensionVersion` | Each host, on every event it transmits (VS, VS Code and Rider) | human-readable IDE product name, IDE product version (**the single source of the IDE version**), extension version |
+| Installation id (wire name `ai.user.id`) | Each host's transmitter, on every event it transmits | an anonymous GUID per installation, not per person: it groups one installation's events to approximate the number of installations and follow upgrades. The wire name is fixed by Application Insights (`user_Id` on the resource, `UserId` in the workspace `AppEvents` table, which the `telemetry/queries` use). VS: `FileInstallationIdStore`, a random GUID in `%LOCALAPPDATA%\Reqnroll\installationid` (the local profile, so it does not roam to other machines), created when the first permitted event is sent. Rider: `InstallationIdStore`, a random GUID in `rider-installationid` in the same Reqnroll application directory (`%LOCALAPPDATA%\Reqnroll` on Windows, `~/Library/Logs/Reqnroll` on macOS, `~/.local/share/Reqnroll` elsewhere), created on the first permitted event. It is not kept in Rider's own settings, because on Windows those are under the roaming `%APPDATA%` and are separate for each Rider version. VS Code: `vscode.env.machineId`, chosen by `@vscode/extension-telemetry` (which also sends it as the authenticated user id); the extension stores nothing. No id is created or sent while telemetry is off. VS no longer sends the id as `ai.user.accountId` |
 
 **Event names.** Names follow `Category.Thing.Action`: PascalCase segments separated by dots. A category that implies the action stays two-part (`Command.X` means executed, `Lookup.X` resolved, `Perf.Sample`, `Error.X` occurred), and a category that is itself the thing is `Category.Action` (`Project.Opened`). The event overview above lists every event and what each category means. Each catalog constant is its event name with the dots removed (`Project.Creation.Started` is `TelemetryEvents.ProjectCreationStarted`; the VS Code and Rider mirrors follow the same rule in their own case style), and `TelemetryEventCatalogTests` enforces it. Sections below are titled by event name and give the constant in their first line.
 
@@ -234,10 +281,10 @@ include URIs; the `Perf.Sample` telemetry payload never does.)
 | `ConnectorStatus` | `"Failed"` \| `"Skipped"` | Roslyn `connectorFallback` only: why the connector produced no bindings (failed, or no output assembly yet) |
 | `IsFailed` | bool | false (success, or the connector hash-noop) or true (failure: an unexpected exception, or the connector threw or reported failure) |
 | `HashMatched` | bool | Connector-only: true when the assembly hash was unchanged and the registry was kept (no-op run) |
-| `StepDefinitionCount` / `HookCount` | int | Connector success: counts in the swapped-in registry. Roslyn: counts in the first owning project's registry after the patch, so every variant that changes bindings carries them. (Step Argument Transformations are surfaced by the connector but not modeled by `ProjectBindingRegistry`, so deliberately not reported.) |
+| `StepDefinitionCount` / `HookCount` | int | Connector success: counts in the swapped-in registry. Roslyn: counts in the first reported owner's registry after the patch, so every variant that changes bindings carries them. (Step Argument Transformations are surfaced by the connector but not modeled by `ProjectBindingRegistry`, so deliberately not reported.) |
 | `ErrorMessage` | string | Connector failure from an unexpected exception: the exception message, scrubbed (quoted spans `<text>`, URLs `<url>`, paths `<path>`, capped at 128 characters). Not sent when the connector itself threw or reported failure (its raw error text is never forwarded) |
-| `ProjectCount` | int | Roslyn: how many owning projects the file was applied to |
-| `ProjectTargetFramework` | string? | Roslyn: first owner's TFM; Connector (all three outcomes): the project's TFM |
+| `ProjectCount` | int | Roslyn: how many of the projects the file was applied to count as Reqnroll projects under the per-project gate (§1); the event is not sent when none does |
+| `ProjectTargetFramework` | string? | Roslyn: the first reported owner's TFM; Connector (all three outcomes): the project's TFM |
 | `DurationMs` / `DurationBucket` | long / string | Connector (all three outcomes): wall time of the discovery run (excluding the debounce), and the same coarse bucket `Perf.Sample` uses (`<=10` … `>5000`) |
 | `ReqnrollVersion` | string | Connector success, or a failure the connector reported: the project's Reqnroll version reduced to `major.minor`; omitted when unknown |
 | `ConnectorType` | string | Connector success, or a failure the connector reported: which connector flavour ran |
@@ -335,6 +382,17 @@ VS and Rider may request code actions on every caret move, so this is not a coun
 | **Properties** | none |
 
 **Analytics use.** Acceptance rate = `CodeAction.DefineSteps.Executed` / `CodeAction.DefineSteps.Offered` (offers are inflated by caret-move polling; compare trends, not absolutes). The same handler reveals the edited file in VS Code via `window/showDocument`, because a code action has one command slot.
+
+### `CodeAction.CopyStepDefinitions.Executed`
+
+*Constant: `TelemetryEvents.CodeActionCopyStepDefinitionsExecuted`*
+| | |
+|---|---|
+| **Emitter** | `CopyStepDefinitionsHandler` |
+| **When** | A client runs the `reqnroll.copyStepDefinitions` command of a "Copy step definition(s) to clipboard" code action, i.e. the user picked it. Each "Define step(s)" group offers one such action next to its file-editing ones. It is not counted in `CodeAction.DefineSteps.Offered`'s `ActionsOffered` |
+| **Properties** | none |
+
+**Analytics use.** How often users copy a skeleton rather than let the quick fix edit a file: compare with `CodeAction.DefineSteps.Executed`.
 
 ### `CodeAction.InsertKeyword.Offered`
 
@@ -441,12 +499,13 @@ how many scenarios a hook typically applies to.
 *Constant: `TelemetryEvents.ProjectOpened`*
 | | |
 |---|---|
-| **Emitter** | `LspWorkspaceScopeManager` (server) |
-| **When** | The *first* time a Reqnroll project is discovered in a workspace (not on VS's post-build `projectLoaded` re-sends); covers all three IDEs from one place, unlike the retired per-client `Project.FeatureFile.Opened` |
+| **Emitter** | `ProjectTelemetryRelevance` (server) |
+| **When** | Once per registered project, when it first counts as a Reqnroll project under the per-project gate (§1): at registration if it already uses Reqnroll, otherwise when its baseline shows a feature file, a build leaves `Reqnroll.dll` in its output folder, or a binding is found. Never for a project with no Reqnroll signal, and not on VS's post-build `projectLoaded` re-sends. A project unloaded and loaded again is reported again. Covers all three IDEs from one place, unlike the retired per-client `Project.FeatureFile.Opened`. Rider sends no package references, so a Rider project with no feature files is reported only after its first build |
 | **Properties** | `FeatureFileCount` (int?, `null` = membership baseline not yet arrived, not zero); `ProjectTargetFramework` (string, the full TFM moniker); `ProgrammingLanguage` (`CSharp`/`VB`/`FSharp`/`Other`, from the project-file extension — never the path). The Reqnroll version is *not* here: they are reported by the first `Project.Discovery.Executed` |
 
-**Analytics use.** Active-session project counts; per-solution feature-file scale. A *sessions*
-proxy: one event per project per server lifetime.
+**Analytics use.** Active-session Reqnroll project counts; per-solution feature-file scale. A *sessions*
+proxy: one event per Reqnroll project per server lifetime. Ordinary projects in the same solution are
+not counted (before this gate every reported project sent one).
 
 ### `Project.FeatureFile.Opened`
 
@@ -564,12 +623,23 @@ events are all emitted by `VSSDKIntegration/Telemetry/TelemetryService.cs` (`Mon
 `ITelemetryTransmitter`. Events that fire before the LSP server starts (install, upgrade) can
 only originate here.
 
+Every IDE splits its lifecycle reporting in two. At startup (VS: `WelcomeService.OnIdeScopeActivityStarted`,
+which also shows the welcome or upgrade dialog; VS Code: `reportExtensionInstallOrUpgrade` at activation;
+Rider: `reportInstallOrUpgrade` at the first project startup) it records a new install or version and
+sends `Lifecycle.Extension.Installed` or `Lifecycle.Extension.Upgraded` straight away, whether or not the
+solution uses Reqnroll: the Reqnroll-project gate (§1) never holds them. `Lifecycle.Extension.Loaded` and
+`Lifecycle.Usage.Recorded` are computed only once the language server reports a project that uses
+Reqnroll (VS: `WelcomeService.OnReqnrollProjectDetected`; VS Code: `reportExtensionUse`; Rider:
+`reportUse`), so a day on which no Reqnroll project is seen is not counted in `UsageDays`. The VS dialog
+events (`Lifecycle.WelcomeDialog.Dismissed`, `Lifecycle.UpgradeDialog.Dismissed`, `Lifecycle.Link.Clicked`)
+are held by the gate like other events.
+
 | Event | Emitter / when | Properties |
 |---|---|---|
-| `Lifecycle.Extension.Loaded` | `MonitorOpenProjectSystem` — on extension activation in an IDE scope | — |
+| `Lifecycle.Extension.Loaded` | `MonitorOpenProjectSystem` — once per VS process, when the first Reqnroll project is detected | — |
 | `Lifecycle.Extension.Installed` | `MonitorExtensionInstalled` — first activation after installation | — |
 | `Lifecycle.Extension.Upgraded` | `MonitorExtensionUpgraded` — first activation after version change | `OldExtensionVersion` |
-| `Lifecycle.Usage.Recorded` | `MonitorExtensionDaysOfUsage` — daily-active-use heartbeat (`WelcomeService`, right after incrementing `UsageDays`); the running day count is the `UsageDays` property | `UsageDays` |
+| `Lifecycle.Usage.Recorded` | `MonitorExtensionDaysOfUsage` — daily-active-use heartbeat (`WelcomeService.OnReqnrollProjectDetected`, right after incrementing `UsageDays`); the running day count is the `UsageDays` property | `UsageDays` |
 | `Project.FeatureFile.Added` | `MonitorCommandAddFeatureFile` — feature file added via command/wizard | project settings¹ |
 | `Project.ReqnrollConfig.Added` | `MonitorCommandAddReqnrollConfigFile` — `reqnroll.json` added via command/wizard | project settings¹ |
 | `Project.Creation.Started` | `MonitorProjectTemplateWizardStarted` — "add new Reqnroll project" wizard opens | — |
@@ -587,10 +657,10 @@ IDEs expose the same install -> upgrade funnel and daily-use retention signal di
 
 | Event | Fires | Properties |
 |---|---|---|
-| `Lifecycle.Extension.Loaded` | every activation (VS Code: extension activation; Rider: first project startup of an IDE process) | — |
-| `Lifecycle.Extension.Installed` | first activation with no stored lifecycle state | — |
-| `Lifecycle.Extension.Upgraded` | stored version is lower than the running version (a downgrade sends nothing) | `OldExtensionVersion` |
-| `Lifecycle.Usage.Recorded` | first activation of each new local calendar day after install (not on the install day) | `UsageDays` — running count of such days |
+| `Lifecycle.Extension.Loaded` | once per extension host (VS Code) or IDE process (Rider), when the first Reqnroll project is detected | — |
+| `Lifecycle.Extension.Installed` | first activation with no stored lifecycle state (whether or not a Reqnroll project is seen) | — |
+| `Lifecycle.Extension.Upgraded` | at activation, stored version is lower than the running version (a downgrade sends nothing; whether or not a Reqnroll project is seen) | `OldExtensionVersion` |
+| `Lifecycle.Usage.Recorded` | first Reqnroll project detected on each new local calendar day after install (not on the install day) | `UsageDays` — running count of such days |
 
 Client state: VS Code keeps `{ installedVersion, lastUsedDate, usageDays }` under the `globalState` key
 `reqnroll.telemetry.lifecycle` (`src/VSCode/src/extensionLifecycleTelemetry.ts`); Rider keeps the same
@@ -598,7 +668,7 @@ three values in the application-level `PropertiesComponent` under `net.reqnroll.
 (`ExtensionLifecycleTelemetry.kt`). The decision logic is a pure function/class per IDE, ported from VS's
 `WelcomeService`, and unit-tested. A client with no stored lifecycle state reports
 `Lifecycle.Extension.Installed` on its first activation even if the extension was installed earlier; filter by `ExtensionVersion` when
-counting true new installs. `ai.user.id` remains per IDE, so one person using two IDEs counts as two users.
+counting true new installs. The installation id (`ai.user.id`) is per IDE installation, so one person using two IDEs, or one IDE on two machines, counts as two installations.
 `Server.Session.Started` (from all IDEs) is available as a cross-check.
 
 **Project-level information comes from the server.** Reqnroll version, TFM, language and counts are reported by `Project.Opened`, `Project.Discovery.Executed` and `Project.Characteristics.Reported`, identically for all IDEs; the VS host sends no separate project-loaded event. The Reqnroll version is reported on discovery, not duplicated on `Project.Opened`. `LegacySpecFlow` and `SingleFileGeneratorUsed` are not available server-side (the connector does not expose them), so they exist only on the VS `Project.FeatureFile.Added` and `Project.ReqnrollConfig.Added` events (see ¹), as per-event rather than per-project-open signals.
@@ -642,8 +712,8 @@ server's lookup volume.
 | | |
 |---|---|
 | **Emitter** | Each IDE client, because a dead server cannot report itself. VS: `LspServerConnectionService` (reported through `ServerLifecycleReporter`, which holds events until the host's transmitter is resolved); VS Code: `ServerLifecycleTelemetry` (`src/VSCode/src/lsp/serverLifecycleTelemetry.ts`, from the language client's state changes and a rejected `start()`); Rider: `ReqnrollServerLifecycleTelemetry` (from `LspServerManagerListener` state changes). Three copies of the same names, per the catalog's mirror rule |
-| **When** | `Server.Process.StartFailed`: the server could not be launched, or ended/failed its handshake before ever running. `Server.Process.ExitedUnexpectedly`: a running server stopped without the client asking it to and its process is known to have ended (VS: process exited with no `shutdown`/`exit` handshake and the client not disposing; Rider and VS Code: the connection stopped and, after waiting up to 2 s for the process, an `ExitCode`, an `ExitSignal` or a parsed crash report shows it ended). `Server.Process.ConnectionLost` (Rider and VS Code only): the same stop when the 2 s wait ends with no exit code, exit signal or crash report. Rider's and VS Code's LSP stacks report the stop without checking the process, so the server may still be alive; this is a lost or stalled connection, not a crash, and it is not a row in `crash-triage.kql`. VS never sends it, because it only reports once the process has exited. `Server.Process.Restarted`: the client starts the server again after one of those, or after a clean end (VS: a new session, e.g. a solution swap; Rider: a restart after a normal shutdown) |
-| **Properties** | `Reason` — a closed enum, never free text: `ExecutableNotFound` (VS only), `StartFailed`, `ProcessExited`, `ConnectionLost` (Rider and VS Code: on `ConnectionLost`, and on the `Restarted` that follows it). Rider and VS Code hold the `Restarted` that follows a stop after `Running` until that stop has been classified (at most the 2 s wait), so `Restarted` is sent right after its `ExitedUnexpectedly` or `ConnectionLost` event and carries the same `Reason`, `SessionEnded` (a new start after the previous session ended cleanly: VS relaunch, Rider/VS Code restart after a normal shutdown; whether the user or the IDE initiated it is not observable, so they are not distinguished). `AttemptNumber` — 1-based start attempt in this IDE session (1 = the initial start). VS, VS Code and Rider: `ServerSessionId` — the `--server-session-id` the client gave that process, equal to the `SessionId` on its server events (on `ExitedUnexpectedly`, on `ConnectionLost` (Rider and VS Code) and on a `StartFailed` after launch; join on `SessionId == ServerSessionId`). `ExitCode` — the process exit code as a signed 32-bit integer (VS Code converts Windows' unsigned value so both IDEs agree), only on `ExitedUnexpectedly` and only when the process had already exited when the client reported it. Common Windows values: `-532462766` (`0xE0434352`, unhandled managed exception, including out-of-memory), `-1073741571` (`0xC00000FD`, stack overflow), `-1073741819` (`0xC0000005`, access violation), `-2146232797` (`0x80131623`, `Environment.FailFast`), `1` (usually killed), `1073807364` (`0x40010004`, `DBG_TERMINATE_PROCESS`) and `0`. The last two are not crashes: `0x40010004` means the process was terminated from outside (consistent with the IDE or window closing, with the cause not verified) and `0` is a clean exit without a requested shutdown; both are reported by every client, mostly as IDE teardown. `crash-triage.kql` derives `ExitKind` from these codes (`HostTerminated` for `0x40010004`, `CleanExit` for `0`, the crash kinds above for the rest, `Other` for any other code) and hides the first two by default unless the row also has a crash report or a next-start fatal record; `server-exit-summary.kql` counts every `ExitKind`. `ExitSignal` — VS Code on macOS/Linux, the signal that ended the process (e.g. `SIGABRT`, which is how an unhandled .NET exception ends there) instead of `ExitCode`. `UptimeMs` — whole milliseconds from process start to exit (or to the report, for a process still exiting or still alive, as on `ConnectionLost`; VS Code measures from the start request). VS, VS Code (`serverCrashReport.ts`) and Rider (`ServerCrashReport.kt`), ports of the same parser, and only on `ExitedUnexpectedly` when the .NET runtime printed a crash report to the server's stderr (parsed by `CrashReportParser`, nothing raw is sent): `CrashKind` — closed enum `UnhandledException`, `StackOverflow` (frames only, no exception), `FatalError` (e.g. an access violation), `FailFast` (`Environment.FailFast` or a runtime abort); `ExceptionType`, `Message`, `StackFrames` — the outermost exception, with the same scrubbing and frame contract as `Error.UnhandledException` (frames come from text, so the product test is on the namespace only); `InnerExceptionType`, `InnerMessage`, `InnerStackFrames` — the innermost exception, and `InnerExceptionCount` — how many are nested, only when there is an inner exception. Both wait up to 2 s after the exit for the rest of stderr; a report not received in time is missing. VS Code only reads the stderr of a server that reached `Running`. VS only, on `ExitedUnexpectedly`, what the server was doing (`ServerActivityTracker`, an interceptor on both pipelines): `InFlightRequestCount` — requests sent to the server (VS's own and the extension's `reqnroll/*` ones) with no response yet; `InFlightMethods` — up to 5 distinct methods of those, newest first, comma-separated; `LastRequestMethod` and `LastRequestAgeMs` — the last request and how long before the report it was sent (method names only, anything that is not a plain method name is sent as `other`; responses dropped for an abandoned VS session leave their request counted, bounded at 256); `PeakWorkingSetMb` and `PrivateMemoryMb` — the server's memory at the last sample, taken on traffic at most every 30 s because it cannot be read after the exit |
+| **When** | `Server.Process.StartFailed`: the server could not be launched, or ended/failed its handshake before ever running. `Server.Process.ExitedUnexpectedly`: a running server stopped without the client asking it to and its process is known to have ended (VS: process exited with no `shutdown`/`exit` handshake and the client not disposing; Rider and VS Code: the connection stopped and, after waiting up to 2 s for the process, an `ExitCode`, an `ExitSignal` or a parsed crash report shows it ended). `Server.Process.ConnectionLost` (Rider and VS Code only): the same stop when the 2 s wait ends with no exit code, exit signal or crash report. Rider's and VS Code's LSP stacks report the stop without checking the process, so the server may still be alive; this is a lost or stalled connection, not a crash, and it is not a row in `crash-triage.kql`. VS never sends it, because it only reports once the process has exited. `Server.Process.Restarted`: the client starts the server again after one of those, or after a clean end (VS: a new session, e.g. a solution swap; Rider: a restart after a normal shutdown). VS waits before relaunching after a server that was terminated from outside (exit code `0x40010004`, 3 s from the exit) or after Windows announced that the session is ending (30 s), and sends `Restarted` only once the relaunch goes ahead; a relaunch abandoned because Visual Studio shut down meanwhile sends none |
+| **Properties** | `Reason` — a closed enum, never free text: `ExecutableNotFound` (VS only), `StartFailed`, `ProcessExited`, `ConnectionLost` (Rider and VS Code: on `ConnectionLost`, and on the `Restarted` that follows it). Rider and VS Code hold the `Restarted` that follows a stop after `Running` until that stop has been classified (at most the 2 s wait), so `Restarted` is sent right after its `ExitedUnexpectedly` or `ConnectionLost` event and carries the same `Reason`, `SessionEnded` (a new start after the previous session ended cleanly: VS relaunch, Rider/VS Code restart after a normal shutdown; whether the user or the IDE initiated it is not observable, so they are not distinguished). `AttemptNumber` — 1-based start attempt in this IDE session (1 = the initial start). VS, VS Code and Rider: `ServerSessionId` — the `--server-session-id` the client gave that process, equal to the `SessionId` on its server events (on `ExitedUnexpectedly`, on `ConnectionLost` (Rider and VS Code) and on a `StartFailed` after launch; join on `SessionId == ServerSessionId`). `ExitCode` — the process exit code as a signed 32-bit integer (VS Code converts Windows' unsigned value so both IDEs agree), only on `ExitedUnexpectedly` and only when the process had already exited when the client reported it. Common Windows values: `-532462766` (`0xE0434352`, unhandled managed exception, including out-of-memory), `-1073741571` (`0xC00000FD`, stack overflow), `-1073741819` (`0xC0000005`, access violation), `-2146232797` (`0x80131623`, `Environment.FailFast`), `-1073741502` (`0xC0000142`, `STATUS_DLL_INIT_FAILED`: the process could not start, typically because it was launched while Windows was ending the session), `1` (usually killed), `1073807364` (`0x40010004`, `DBG_TERMINATE_PROCESS`) and `0`. The last two are not crashes: `0x40010004` means the process was terminated from outside (consistent with the IDE or window closing, with the cause not verified) and `0` is a clean exit without a requested shutdown; both are reported by every client, mostly as IDE teardown. `crash-triage.kql` derives `ExitKind` from these codes (`HostTerminated` for `0x40010004`, `CleanExit` for `0`, `DllInitFailed` for `0xC0000142`, the crash kinds above for the rest, `Other` for any other code) and hides the first two by default unless the row also has a crash report or a next-start fatal record; `server-exit-summary.kql` counts every `ExitKind`. `ExitSignal` — VS Code on macOS/Linux, the signal that ended the process (e.g. `SIGABRT`, which is how an unhandled .NET exception ends there) instead of `ExitCode`. `UptimeMs` — whole milliseconds from process start to exit (or to the report, for a process still exiting or still alive, as on `ConnectionLost`; VS Code measures from the start request). VS, VS Code (`serverCrashReport.ts`) and Rider (`ServerCrashReport.kt`), ports of the same parser, and only on `ExitedUnexpectedly` when the .NET runtime printed a crash report to the server's stderr (parsed by `CrashReportParser`, nothing raw is sent): `CrashKind` — closed enum `UnhandledException`, `StackOverflow` (frames only, no exception), `FatalError` (e.g. an access violation), `FailFast` (`Environment.FailFast` or a runtime abort); `ExceptionType`, `Message`, `StackFrames` — the outermost exception, with the same scrubbing and frame contract as `Error.UnhandledException` (frames come from text, so the product test is on the namespace only); `InnerExceptionType`, `InnerMessage`, `InnerStackFrames` — the innermost exception, and `InnerExceptionCount` — how many are nested, only when there is an inner exception. Both wait up to 2 s after the exit for the rest of stderr; a report not received in time is missing. VS Code only reads the stderr of a server that reached `Running`. VS only, on `ExitedUnexpectedly`, what the server was doing (`ServerActivityTracker`, an interceptor on both pipelines): `InFlightRequestCount` — requests sent to the server (VS's own and the extension's `reqnroll/*` ones) with no response yet; `InFlightMethods` — up to 5 distinct methods of those, newest first, comma-separated; `LastRequestMethod` and `LastRequestAgeMs` — the last request and how long before the report it was sent (method names only, anything that is not a plain method name is sent as `other`; responses dropped for an abandoned VS session leave their request counted, bounded at 256); `PeakWorkingSetMb` and `PrivateMemoryMb` — the server's memory at the last sample, taken on traffic at most every 30 s because it cannot be read after the exit |
 
 Client-side exception capture is separate. A crash in the VS host process itself, or an IDE
 killed outright, cannot be reported by anything and shows up only as a `Server.Session.Started` with no
@@ -806,7 +876,7 @@ abrupt process death is accepted but detectable via `Sequence`.
 | Go-to-step-definition: lookups vs navigations | `Lookup.FindStepDefinitions` (server; all IDEs) vs `Command.GoToStepDefinition` (client; Visual Studio, Rider and VS Code's picker command - F12/Ctrl+click in VS Code is not distinguishable from hover) |
 | Run CodeLens: resolves vs actual runs | `Lookup.ResolveTestTargets` / `Lookup.ResolveContainerTestTargets` (lookups) + `Project.TestRun.Completed` (completions) |
 | Crash/error rates | `Error.UnhandledException` (server; VS Code/Rider client code with `ExceptionOrigin = "Client"`) + VS `ExceptionTelemetry` |
-| Adoption lifecycle | All IDEs: `Lifecycle.Extension.Loaded`, `Lifecycle.Extension.Installed`, `Lifecycle.Extension.Upgraded`, `Lifecycle.Usage.Recorded`; VS only: wizard events; `Server.Session.Started` by distinct `ai.user.id` as a cross-check |
+| Adoption lifecycle | All IDEs: `Lifecycle.Extension.Loaded`, `Lifecycle.Extension.Installed`, `Lifecycle.Extension.Upgraded`, `Lifecycle.Usage.Recorded`; VS only: wizard events; `Server.Session.Started` by distinct installation id (`ai.user.id`) as a cross-check |
 | Server health: start failures, crashes, restarts, time-to-ready | `Server.Process.StartFailed`, `Server.Process.ExitedUnexpectedly`, `Server.Process.ConnectionLost`, `Server.Process.Restarted` (clients); `Server.Session.Started` (`StartupMs`); Started without Ended per `SessionId` |
 | Project size snapshot (steps, hooks per type, binding classes, feature files) | `Project.Characteristics.Reported` |
 | Field performance (P95/P99) | `Perf.Sample` |

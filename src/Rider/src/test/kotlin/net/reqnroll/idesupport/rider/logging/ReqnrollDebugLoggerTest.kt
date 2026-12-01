@@ -94,11 +94,88 @@ class ReqnrollDebugLoggerTest {
     // exception-swallowed either way, so this doesn't risk failing the test on a read-only CI
     // filesystem.
 
+    /** Records live entries in [entries] and replayed history in [replayed]. */
     private class RecordingSink : ReqnrollConsoleSink {
         val entries = mutableListOf<Triple<String, String, Throwable?>>()
-        override fun accept(level: String, message: String, throwable: Throwable?) {
-            entries.add(Triple(level, message, throwable))
+        val replayed = mutableListOf<ReqnrollConsoleEntry>()
+        override fun accept(entry: ReqnrollConsoleEntry, isReplay: Boolean) {
+            if (isReplay) {
+                replayed.add(entry)
+            } else {
+                entries.add(Triple(entry.level, entry.message, entry.throwable))
+            }
         }
+    }
+
+    @Test
+    fun `addConsoleSink replays earlier Info-and-above entries oldest first, excluding Verbose`() {
+        ReqnrollDebugLogger.clearConsoleHistoryForTests()
+        ReqnrollDebugLogger.info("started")
+        ReqnrollDebugLogger.verbose("chatter")
+        ReqnrollDebugLogger.warn("careful")
+
+        val sink = RecordingSink()
+        ReqnrollDebugLogger.addConsoleSink(sink)
+        try {
+            ReqnrollDebugLogger.info("live")
+        } finally {
+            ReqnrollDebugLogger.removeConsoleSink(sink)
+        }
+
+        assertEquals(listOf("Info" to "started", "Warning" to "careful"), sink.replayed.map { it.level to it.message })
+        assertEquals(listOf(Triple<String, String, Throwable?>("Info", "live", null)), sink.entries)
+    }
+
+    @Test
+    fun `replayed entries keep the timestamp they were logged at`() {
+        ReqnrollDebugLogger.clearConsoleHistoryForTests()
+        val before = Instant.now()
+        ReqnrollDebugLogger.info("stamped")
+        val after = Instant.now()
+
+        val sink = RecordingSink()
+        ReqnrollDebugLogger.addConsoleSink(sink)
+        ReqnrollDebugLogger.removeConsoleSink(sink)
+
+        val timestamp = sink.replayed.single().timestamp
+        assertTrue(!timestamp.isBefore(before) && !timestamp.isAfter(after), "$timestamp not in [$before, $after]")
+    }
+
+    @Test
+    fun `replay history keeps only the most recent CONSOLE_HISTORY_CAPACITY entries`() {
+        ReqnrollDebugLogger.clearConsoleHistoryForTests()
+        val total = ReqnrollDebugLogger.CONSOLE_HISTORY_CAPACITY + 3
+        for (i in 0 until total) {
+            ReqnrollDebugLogger.info("entry $i")
+        }
+
+        val sink = RecordingSink()
+        ReqnrollDebugLogger.addConsoleSink(sink)
+        ReqnrollDebugLogger.removeConsoleSink(sink)
+
+        assertEquals(ReqnrollDebugLogger.CONSOLE_HISTORY_CAPACITY, sink.replayed.size)
+        assertEquals("entry 3", sink.replayed.first().message)
+        assertEquals("entry ${total - 1}", sink.replayed.last().message)
+    }
+
+    @Test
+    fun `a throwing sink during replay does not stop it from being registered`() {
+        ReqnrollDebugLogger.clearConsoleHistoryForTests()
+        ReqnrollDebugLogger.info("old")
+        val live = mutableListOf<String>()
+        val sink = ReqnrollConsoleSink { entry, isReplay ->
+            if (isReplay) throw IllegalStateException("replay failure")
+            live.add(entry.message)
+        }
+
+        ReqnrollDebugLogger.addConsoleSink(sink)
+        try {
+            ReqnrollDebugLogger.info("new")
+        } finally {
+            ReqnrollDebugLogger.removeConsoleSink(sink)
+        }
+
+        assertEquals(listOf("new"), live)
     }
 
     @Test
