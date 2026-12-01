@@ -8,7 +8,7 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
 plugins {
     kotlin("jvm") version "2.4.21"
-    id("org.jetbrains.intellij.platform") version "2.19.0"
+    id("org.jetbrains.intellij.platform") version "2.20.1"
 }
 
 group = providers.gradleProperty("pluginGroup").get()
@@ -102,7 +102,7 @@ dependencies {
     // `Gherkin` NuGet package the language server uses (src/Core and src/LSP csproj files), so the editor and
     // the server agree on the grammar and on every dialect's keywords. Its `messages` and `jspecify`
     // dependencies come along transitively.
-    implementation("io.cucumber:gherkin:39.1.0")
+    implementation("io.cucumber:gherkin:43.0.0")
 
     // Plain JUnit5 (kotlin.test assertions on the JUnit5 engine) for pure-logic unit tests that
     // don't need an IntelliJ Platform fixture — see src/test/kotlin.
