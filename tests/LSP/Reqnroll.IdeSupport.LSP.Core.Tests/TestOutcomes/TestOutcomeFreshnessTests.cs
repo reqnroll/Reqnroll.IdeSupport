@@ -1,3 +1,4 @@
+using Reqnroll.IdeSupport.Common.TestOutcomes;
 using Reqnroll.IdeSupport.LSP.Core.TestOutcomes;
 
 namespace Reqnroll.IdeSupport.LSP.Core.Tests.TestOutcomes;
@@ -50,4 +51,48 @@ public class TestOutcomeFreshnessTests : IDisposable
     [Fact]
     public void DefaultSourceLastWriteUtc_never_throws_for_a_missing_file()
         => TestOutcomeFreshness.DefaultSourceLastWriteUtc(@"C:\does\not\exist.dll").Should().BeNull();
+
+    private static readonly DateTime Built = new(2026, 12, 1, 16, 0, 0, DateTimeKind.Utc);
+
+    private static MethodOutcome Outline(params (string Display, TestOutcomeKind Kind, DateTime Recorded)[] rows)
+    {
+        var key = TestOutcomeKey.From(@"C:\repo\Specs.dll", "Ns.Feature", "Outline()", "Ns.Feature.Outline")!;
+        var rowOutcomes = rows.Select(r => new RowOutcome(r.Display, r.Kind, 1, null, null, null, false, "run", r.Recorded, Array.Empty<StepTraceEntry>())).ToList();
+        return new MethodOutcome(key, TestOutcomeStore.Aggregate(rowOutcomes), rowOutcomes, rows.Max(r => r.Recorded));
+    }
+
+    [Fact]
+    public void WithoutStaleRows_drops_a_row_recorded_before_the_last_build_and_recomputes_the_aggregate()
+    {
+        // The old row's display name carries example values that were edited since; it failed back then.
+        var outcome = Outline(
+            ("Outline(1,a,1.50)", TestOutcomeKind.Passed, Built.AddMinutes(5)),
+            ("Outline(2,a,3)", TestOutcomeKind.Failed, Built.AddHours(-18)),
+            ("Outline(2,a,3.5)", TestOutcomeKind.Passed, Built.AddMinutes(5)));
+
+        var result = TestOutcomeFreshness.WithoutStaleRows(outcome, _ => Built);
+
+        result.Rows.Select(r => r.DisplayName).Should().Equal("Outline(1,a,1.50)", "Outline(2,a,3.5)");
+        result.Aggregate.Should().Be(TestOutcomeKind.Passed, "the failure belonged to an example that no longer exists");
+        result.LastUpdatedUtc.Should().Be(outcome.LastUpdatedUtc);
+    }
+
+    [Fact]
+    public void WithoutStaleRows_keeps_rows_recorded_at_or_after_the_last_build()
+    {
+        var outcome = Outline(
+            ("Outline(1)", TestOutcomeKind.Passed, Built),
+            ("Outline(2)", TestOutcomeKind.Failed, Built.AddMinutes(1)));
+
+        TestOutcomeFreshness.WithoutStaleRows(outcome, _ => Built).Should().BeSameAs(outcome);
+    }
+
+    [Fact]
+    public void WithoutStaleRows_leaves_a_wholly_stale_or_undeterminable_outcome_to_IsFresh()
+    {
+        var outcome = Outline(("Outline(1)", TestOutcomeKind.Passed, Built.AddMinutes(-1)));
+
+        TestOutcomeFreshness.WithoutStaleRows(outcome, _ => Built).Should().BeSameAs(outcome, "with no fresh row the method itself is stale, which IsFresh reports");
+        TestOutcomeFreshness.WithoutStaleRows(outcome, _ => null).Should().BeSameAs(outcome);
+    }
 }
