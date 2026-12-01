@@ -282,6 +282,10 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
             .FirstOrDefault();
     }
 
+    /// <summary>Returns a snapshot of every project currently known across all workspace folders.</summary>
+    public IReadOnlyCollection<LspReqnrollProject> GetAllProjects()
+        => _scopes.Values.SelectMany(s => s.Projects).ToList();
+
     /// <summary>Finds the project whose compiled output assembly path matches <paramref name="assemblyPath"/>, if any.</summary>
     public LspReqnrollProject? GetProjectByOutputPath(string assemblyPath)
     {
