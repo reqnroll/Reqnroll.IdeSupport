@@ -26,10 +26,19 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// notification (see <see cref="IRefreshDebouncer"/>'s remarks), which would mean every
 /// notification scheduled its own independent refresh instead of debouncing.
 /// </remarks>
-public class CodeLensRefreshHandler : INotificationHandler<MatchCacheChangedNotification>
+public class CodeLensRefreshHandler :
+    INotificationHandler<MatchCacheChangedNotification>,
+    INotificationHandler<ClosedFileMatchCacheChangedNotification>
 {
     private static readonly TimeSpan DebounceDelay = TimeSpan.FromMilliseconds(500);
+
+    // Visual Studio blanks every lens in the file while it fetches them again, so a refresh after each pause in typing
+    // makes the lenses flicker out for as long as someone keeps editing. Waiting for a longer pause keeps them on
+    // screen until the edits stop.
+    private static readonly TimeSpan CustomRefreshDebounceDelay = TimeSpan.FromSeconds(2);
     private const string DebounceKey = nameof(CodeLensRefreshHandler);
+
+    private TimeSpan RefreshDelay => _clientIde.Behaviours.UsesCustomCodeLensRefresh ? CustomRefreshDebounceDelay : DebounceDelay;
 
     private readonly ILanguageServerFacade _languageServer;
     private readonly ClientIdeContext _clientIde;
@@ -57,7 +66,16 @@ public class CodeLensRefreshHandler : INotificationHandler<MatchCacheChangedNoti
     {
         _logger.LogVerbose($"MatchCacheChanged: scheduling code lens refresh for {notification.Uri} v{notification.Version}");
 
-        _debouncer.Schedule(DebounceKey, DebounceDelay, SendRefreshAsync);
+        _debouncer.Schedule(DebounceKey, RefreshDelay, SendRefreshAsync);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Handles an internal <see cref="ClosedFileMatchCacheChangedNotification"/> the same way: a closed file's usages changed, so the lenses over the step definitions it uses are stale.</summary>
+    public Task Handle(ClosedFileMatchCacheChangedNotification notification, CancellationToken cancellationToken)
+    {
+        _logger.LogVerbose($"ClosedFileMatchCacheChanged: scheduling code lens refresh for {notification.Uri}");
+
+        _debouncer.Schedule(DebounceKey, RefreshDelay, SendRefreshAsync);
         return Task.CompletedTask;
     }
 

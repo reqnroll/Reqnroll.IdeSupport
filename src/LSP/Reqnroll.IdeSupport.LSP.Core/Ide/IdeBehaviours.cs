@@ -77,4 +77,20 @@ public sealed record IdeBehaviours
     /// F12 before the client has initialized all use it, so this flag must only gate telemetry.
     /// </summary>
     public bool NavigatesStepsViaFindStepDefinitions { get; init; }
+
+    /// <summary>
+    /// The client handles the server's <c>publishDiagnostics</c> and token pushes on its UI thread, so
+    /// producing both after every keystroke in a very large document makes typing stutter. While edits keep
+    /// arriving, the server runs each of those outputs at most once per interval (the first one after a
+    /// pause immediately, the last change always delivered). Opt-in: only measured in Visual Studio.
+    /// </summary>
+    public bool ThrottlesOutputWhileEditing { get; init; }
+
+    /// <summary>
+    /// The client ignores the order of the code actions in a <c>textDocument/codeAction</c> response
+    /// and sorts them by its own <c>_vs_priority</c> field first, then alphabetically by title
+    /// (ignoring case). The server sets that field so the action it prefers comes first and the
+    /// "Copy … to clipboard" actions come last, instead of leaving the order to the titles.
+    /// </summary>
+    public bool SortsCodeActionsByPriorityThenTitle { get; init; }
 }

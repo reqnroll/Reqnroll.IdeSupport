@@ -1,13 +1,19 @@
 # Rider: a PSI for `.feature` files — implementation and rework plan
 
 Status: **in progress.** Phases 1–6 are committed on `feature/453-rider-gherkin-psi` and checked live in Rider
-2026.2.3.1 (see each phase's status). Phase 10 option A has a working spike on a local branch. Not started:
-Phases 8, 9 and 10's production code, and the release infrastructure for the backend build (CI, smoke test,
-publishing). Phase 7 is dropped under the release policy in [§4.1](#41-release-policy-newest-rider-only). This
+2026.2.3.1 (see each phase's status). Phase 10 option A is built on `feature/453-rider-test-gutter` and checked
+live with MSTest only (see its status). Every build bundles the backend, and a CI job builds and unit-tests it
+([Phase 1](#6-phases)). Not started: Phases 8 and 9, and the rest of the release infrastructure (the per-release
+smoke test, publishing with EAP builds, changelog-rendered change notes). Phase 7 is dropped under the release policy in [§4.1](#41-release-policy-newest-rider-only). This
 supersedes the scope of
 [Rider-Feature-Breakpoints-Plan.md](Rider-Feature-Breakpoints-Plan.md). That plan's backend module is
 kept unchanged as [Phase 1](#6-phases); its frontend half (§4, the `TEXT` registration) becomes a
 temporary shim that [Phase 4](#6-phases) removes.
+
+**Re-checked live on Rider 2026.3.0.2 (2026-11-30)** after the build moved to 2026.3: `.feature` breakpoints
+bind and stop, including an Outline step once per Examples row; Step Into Step Definition; the first tag-link
+Ctrl+click opens one tab; native folding; and the Phase 10 gutter marks and failed-step marks after a gutter run.
+The per-phase notes below still name 2026.2.3.1, where each was first checked.
 
 Facts marked *(verified)* were checked against this repository or the Rider 2026.2.3.1 binaries.
 Everything else is a design decision or an assumption listed in [§9](#9-not-verified).
@@ -294,7 +300,7 @@ Sizes are rough estimates in working days and have not been validated.
 | **8** | **Rename and navigation**: `renameHandler`; navigation investigation with go/no-go | Rename Step appears under Refactor and honours keymaps; navigation decision recorded | 2 + spike |
 | **9** | **Cleanup and docs**: remove dead workarounds, including the controllers behind the `NativeLsp*` version gates and the gates themselves ([§4.1](#41-release-policy-newest-rider-only)); update `client-rider.md` §7 and §8 (and its compatibility paragraph), `ide-clients.md`, `outline-and-folding.md`, Open Questions D3, feature pages, CHANGELOG | Doc comments no longer say "no PSI"; no code path or doc depends on a Rider older than the current release | 2–3 |
 | **10** | **Run and Debug through Rider's Unit Tests** (backend build; replaces the earlier "Debug launch" track). See [Phase 10 design](#phase-10-run-and-debug-through-riders-unit-tests). Decided: option A, a daemon stage that adds Rider's own test highlighting (by reflection) on scenarios | Each scenario has Rider's native Run/Debug gutter mark with outcome icons. Runs show in the Unit Tests window. Debug stops on `.feature` breakpoints. Scenarios the backend cannot map keep the inline `dotnet test` lens | 5–8 + spike |
-|  | *Status: production code built and unit-tested on `feature/453-rider-test-gutter` (Feature, scenario and outline-row marks; Rule lines keep the lens; Run lens hidden elsewhere when the backend is installed). Not yet run live. See [Production](#phase-10-run-and-debug-through-riders-unit-tests).* | | |
+|  | *Status: production code built and unit-tested on `feature/453-rider-test-gutter` (Feature, scenario and outline-row marks; Rule lines keep the lens; Run lens hidden elsewhere when the backend is installed). Checked live on Rider 2026.2.3.1 with MSTest only: marks with pass/fail status, outline-row marks after the first run, code-behind under `obj`, and failed-step marks after a gutter run. Not checked live: NUnit, xUnit, MTP projects, Debug stopping on a `.feature` breakpoint, and multi-target projects. See [Production](#phase-10-run-and-debug-through-riders-unit-tests).* | | |
 
 Phases 3, 5, 6 and 8 are independent of each other once Phase 2 is in, so they can be reviewed as
 separate PRs in any order. Phase 2 is the only large risk: it changes the language of every `.feature`
@@ -441,7 +447,7 @@ a `[DaemonStage]` of our own runs on `.feature` files and adds Rider's own `Unit
   - Whether the early unresponsiveness recurs.
 
 **Production (2026-11-13, branch `feature/453-rider-test-gutter`, stacked on the PSI branch).** Built and
-unit-tested; **not yet run in a live Rider.**
+unit-tested; checked live with MSTest only (dated notes below).
 - **Finding the code-behind** follows Reqnroll's MSBuild rule (`CodeBehindPaths`, SDK-free and unit-tested): next
   to the feature by default, or under `$(IntermediateOutputPath)` with `..` steps of the feature's folder turned
   into `_` when the project sets `ReqnrollUseIntermediateOutputPathForCodeBehind` (Reqnroll 3.3+). Both

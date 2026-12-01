@@ -19,7 +19,10 @@ namespace Reqnroll.IdeSupport.LSP.Server.Discovery.Roslyn;
 /// parses the supplied source text with <see cref="StepDefinitionFileParser"/> (via
 /// <see cref="ProjectBindingRegistry.ReplaceBindings"/>), and patches each owning project's
 /// <see cref="ConnectorBindingRegistryProvider"/> so the change is reflected immediately
-/// without waiting for a build / connector run.
+/// without waiting for a build / connector run. Projects that consume the file's bindings
+/// without owning it (a test project referencing a binding class library — see
+/// <see cref="BindingSourceConsumers"/>) are patched as well, so their feature files match the
+/// live source rather than the stale compiled bindings.
 /// </summary>
 /// <remarks>
 /// Invariant I2 — if the membership index has received a baseline and the file is not in it,
@@ -50,14 +53,14 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
     public async Task UpdateFromSourceAsync(DocumentUri uri, string text, bool isOpen, CancellationToken cancellationToken)
     {
         // Staleness short-circuit, mirroring GherkinDocumentTaggerService.ParseAsync's
-        // version-mismatch guard for the .feature path: IParseCoordinator chains every scheduled
-        // didOpen/didChange rather than cancelling superseded ones (its own contract requires
-        // that -- see its remarks), so on rapid typing several of these can be queued at once. If
+        // version-mismatch guard for the .feature path: IParseCoordinator keeps at most one piece
+        // of work waiting per file, but the call that is already running cannot be cancelled, and
+        // one that was waiting when the text changed again may still be the one that starts. If
         // the live-text cache no longer holds the exact text this call was scheduled with, a
-        // later edit already landed and updated it first, and that later call -- chained to run
-        // after this one -- will do the real (and only relevant) parse. Reparsing this superseded
-        // text here would just be a full Roslyn parse + registry patch for a result nothing will
-        // ever observe. Every caller of this method updates the cache with its own text before
+        // later edit already landed and updated it first, and that later call -- which replaces
+        // this one's slot or runs after it -- will do the real (and only relevant) parse.
+        // Reparsing this superseded text here would just be a full Roslyn parse + registry patch
+        // for a result nothing will ever observe. Every caller of this method updates the cache with its own text before
         // calling in (TextDocumentSyncHandler synchronously, RenamePostApplyCoordinator
         // explicitly), so a mismatch here can only mean a newer write already happened; no cache
         // entry at all (TryGet returns false) means nothing to compare against, so proceed.
@@ -88,8 +91,10 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
 
         cancellationToken.ThrowIfCancellationRequested();
 
+        var targets = WithConsumers(owners, filePath);
+
         var appliedToAnyProject = false;
-        foreach (var project in owners)
+        foreach (var project in targets)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -129,7 +134,7 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
             ["DiscoverySource"] = "Roslyn",
             ["TriggerContext"] = triggerContext,
             ["IsFailed"] = false,
-            ["ProjectCount"] = owners.Count,
+            ["ProjectCount"] = targets.Count,
             ["ProjectTargetFramework"] = owners.FirstOrDefault()?.TargetFrameworkMonikers,
         };
         // Binding counts so every discovery variant carries them. Taken from the first
@@ -156,7 +161,7 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
         await ApplyToProjectAsync(project, filePath, text, notify).ConfigureAwait(false);
     }
 
-    /// <summary>Clears all step-definition bindings previously discovered for <paramref name="uri"/> from every owning project's registry, e.g. when the file is deleted.</summary>
+    /// <summary>Clears all step-definition bindings previously discovered for <paramref name="uri"/> from every owning or consuming project's registry, e.g. when the file is deleted.</summary>
     public async Task RemoveFileAsync(DocumentUri uri, CancellationToken cancellationToken)
     {
         var owners = _scopeManager.ResolveOwners(uri);
@@ -172,11 +177,30 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        foreach (var project in owners)
+        foreach (var project in WithConsumers(owners, filePath))
         {
             cancellationToken.ThrowIfCancellationRequested();
             await ApplyToProjectAsync(project, filePath, string.Empty).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Returns <paramref name="owners"/> followed by every project that consumes
+    /// <paramref name="filePath"/>'s bindings without owning the file. Consumers are resolved
+    /// before any patch is applied, so the set reflects the registries as they were before
+    /// this edit.
+    /// </summary>
+    private IReadOnlyList<LspReqnrollProject> WithConsumers(
+        IReadOnlyCollection<LspReqnrollProject> owners, string filePath)
+    {
+        var consumers = BindingSourceConsumers.Find(_scopeManager, filePath, owners);
+        if (consumers.Count == 0)
+            return owners.ToList();
+
+        _logger.LogVerbose(
+            $"[Roslyn] '{Path.GetFileName(filePath)}' is also consumed by " +
+            $"{string.Join(", ", consumers.Select(p => $"'{p.ProjectName}'"))}; patching those registries too.");
+        return [.. owners, .. consumers];
     }
 
     /// <summary>True when <paramref name="project"/> has a connector provider that has already completed a successful discovery run. See <see cref="ConnectorBindingRegistryProvider.HasSuccessfulConnectorRun"/>'s remarks. When true, <paramref name="provider"/> is the provider found, so callers can inspect its current registry.</summary>

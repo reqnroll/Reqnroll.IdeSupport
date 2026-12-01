@@ -102,8 +102,8 @@ produced, so Gradle never invokes `dotnet`. Key tasks: `buildPlugin`, `verifyPlu
 the substring "rider", which the Verifier rejects), `runIde`, `test`. Test logger and MTP reporter bundles are handled
 the same way (`publishTestLogger`).
 
-**Compatibility.** One Rider release, set by `riderSdkVersion` in `gradle.properties` (2026.2.3.1, so builds 262 to
-262.*). The Kotlin code is compiled and tested against it and `verifyPlugin` checks only it; the backend module, which
+**Compatibility.** One Rider release, set by `riderSdkVersion` in `gradle.properties` (2026.3.0.2, so builds 263 to
+263.*). The Kotlin code is compiled and tested against it and `verifyPlugin` checks only it; the backend module, which
 every build bundles, is compiled against the same release's SDK.
 
 **Extension points used:** `platform.lsp.serverSupportProvider`, `fileType`, three `postStartupActivity` sync

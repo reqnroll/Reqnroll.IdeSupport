@@ -7,6 +7,14 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.CopyOnWriteArrayList
 
+/** One `Info`-or-above [ReqnrollDebugLogger] entry, as handed to a [ReqnrollConsoleSink]. */
+data class ReqnrollConsoleEntry(
+    val timestamp: Instant,
+    val level: String,
+    val message: String,
+    val throwable: Throwable?,
+)
+
 /**
  * Receives every [ReqnrollDebugLogger] entry at `Info` level or above — implemented by the
  * "Reqnroll" console tool window's panel (see
@@ -14,9 +22,12 @@ import java.util.concurrent.CopyOnWriteArrayList
  * [ReqnrollDebugLogger.addConsoleSink]/[ReqnrollDebugLogger.removeConsoleSink] as it's created and
  * disposed. `Verbose` entries (see [ReqnrollDebugLogger.verbose]) never reach a sink — see that
  * method's doc comment for why the console threshold is fixed rather than configurable.
+ *
+ * `isReplay` is true for entries logged before the sink registered, which
+ * [ReqnrollDebugLogger.addConsoleSink] delivers first from its bounded history; false for live entries.
  */
 fun interface ReqnrollConsoleSink {
-    fun accept(level: String, message: String, throwable: Throwable?)
+    fun accept(entry: ReqnrollConsoleEntry, isReplay: Boolean)
 }
 
 /**
@@ -50,6 +61,16 @@ object ReqnrollDebugLogger {
     private val fileDateFormatter = DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC)
     private val logFile: File by lazy { resolveLogFile() }
     private val consoleSinks = CopyOnWriteArrayList<ReqnrollConsoleSink>()
+
+    /**
+     * How many of the most recent `Info`-or-above entries are kept for replay. The platform creates
+     * a tool window's content only when it is first shown, so without this history the console would
+     * miss everything logged at startup (server launch, client connection) and usually stay empty.
+     */
+    internal const val CONSOLE_HISTORY_CAPACITY = 500
+
+    /** Guarded by this object's monitor, like [log] and [addConsoleSink]. */
+    private val consoleHistory = ArrayDeque<ReqnrollConsoleEntry>(CONSOLE_HISTORY_CAPACITY)
 
     /** The effective file-log threshold, sourced from the `REQNROLLVS_DEBUG` environment variable. */
     private val fileLogThreshold: String by lazy { resolveFileLogThreshold(System.getenv("REQNROLLVS_DEBUG")) }
@@ -114,8 +135,16 @@ object ReqnrollDebugLogger {
      */
     fun verbose(message: String, throwable: Throwable? = null) = log("Verbose", message, throwable)
 
-    /** Registers a sink to receive every future `Info`-or-above entry. Not retroactive. */
+    /**
+     * Registers a sink: it first receives the retained history (up to [CONSOLE_HISTORY_CAPACITY]
+     * of the most recent `Info`-or-above entries, oldest first, with `isReplay = true`), then every
+     * future entry. Synchronized with [log] so no entry is missed or delivered twice in between.
+     */
+    @Synchronized
     fun addConsoleSink(sink: ReqnrollConsoleSink) {
+        for (entry in consoleHistory) {
+            deliver(sink, entry, isReplay = true)
+        }
         consoleSinks.add(sink)
     }
 
@@ -133,10 +162,11 @@ object ReqnrollDebugLogger {
     @Synchronized
     private fun log(level: String, message: String, throwable: Throwable?) {
         if (!shouldLog(level, fileLogThreshold)) return
+        val timestamp = Instant.now()
         try {
             logFile.parentFile?.mkdirs()
             val line = buildString {
-                append(formatLine(Instant.now(), level, message))
+                append(formatLine(timestamp, level, message))
                 if (throwable != null) {
                     append("\n    : ").append(throwable.stackTraceToString().trimEnd().prependIndent("    "))
                 }
@@ -148,14 +178,27 @@ object ReqnrollDebugLogger {
         }
 
         if (level != "Verbose") {
+            val entry = ReqnrollConsoleEntry(timestamp, level, message, throwable)
+            if (consoleHistory.size == CONSOLE_HISTORY_CAPACITY) consoleHistory.removeFirst()
+            consoleHistory.addLast(entry)
             for (sink in consoleSinks) {
-                try {
-                    sink.accept(level, message, throwable)
-                } catch (_: Exception) {
-                    // A misbehaving/disposed sink must never break logging for the rest.
-                }
+                deliver(sink, entry, isReplay = false)
             }
         }
+    }
+
+    private fun deliver(sink: ReqnrollConsoleSink, entry: ReqnrollConsoleEntry, isReplay: Boolean) {
+        try {
+            sink.accept(entry, isReplay)
+        } catch (_: Exception) {
+            // A misbehaving/disposed sink must never break logging for the rest.
+        }
+    }
+
+    /** Empties the replay history so a test starts from a known state. */
+    @Synchronized
+    internal fun clearConsoleHistoryForTests() {
+        consoleHistory.clear()
     }
 
     private fun resolveLogFile(): File {

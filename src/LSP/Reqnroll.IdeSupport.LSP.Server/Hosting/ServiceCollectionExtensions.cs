@@ -13,6 +13,7 @@ using Reqnroll.IdeSupport.LSP.Core.DocumentOutline;
 using Reqnroll.IdeSupport.LSP.Core.FindUnusedStepDefinitions;
 using Reqnroll.IdeSupport.LSP.Core.Folding;
 using Reqnroll.IdeSupport.LSP.Core.Formatting;
+using Reqnroll.IdeSupport.LSP.Core.Documents;
 using Reqnroll.IdeSupport.LSP.Core.InlayHints;
 
 
@@ -23,6 +24,7 @@ using Reqnroll.IdeSupport.LSP.Core.Rename;
 using Reqnroll.IdeSupport.LSP.Core.Scaffolding;
 using Reqnroll.IdeSupport.LSP.Core.TestOutcomes;
 using Reqnroll.IdeSupport.LSP.Core.TestTargets;
+using Reqnroll.IdeSupport.LSP.Core.Workspace;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Roslyn;
 using Reqnroll.IdeSupport.LSP.Server.Features.CodeActions;
@@ -158,6 +160,8 @@ public static class ServiceCollectionExtensions
             // per project and routes binding-registry lookups to the correct per-project instance
             // via IProjectBindingRegistryLookup.GetRegistryForUri. Registries are NOT merged —
             // each feature file is resolved against only its own project's bindings.
+            // Messages for the user's Reqnroll output pane in the IDE (reqnroll/logMessage).
+            .AddSingleton<IClientOutputLog, ClientOutputLog>()
             .AddSingleton<BindingRegistryProviderRouter>()
             .AddSingleton<IProjectBindingRegistryLookup>(sp => sp.GetRequiredService<BindingRegistryProviderRouter>())
             // Per-project tag index feeding tag completion: tags in use across the
@@ -177,6 +181,11 @@ public static class ServiceCollectionExtensions
             // see IRefreshDebouncer's remarks for why a transient handler's own instance field
             // can't debounce anything.
             .AddSingleton<IRefreshDebouncer, RefreshDebouncer>()
+            // Per-document rate limit for the outputs Visual Studio processes on its UI thread (diagnostics and
+            // token pushes). A singleton for the same reason as the debouncer above.
+            .AddSingleton<IOutputThrottle, OutputThrottle>()
+            // Keeps one refresh request of each kind outstanding at most, so a slow client is not buried under them.
+            .AddSingleton<IRefreshGate, RefreshGate>()
             // Gets didOpen/didChange's own reparse off the shared Serial dispatch lane while
             // preserving correctness for pull handlers with no refresh capability —
             // see IParseCoordinator's remarks. Singleton for the same reason as
@@ -203,10 +212,18 @@ public static class ServiceCollectionExtensions
             // so the cache survives across requests and is shared by the tagger (writer) and
             // the Go to Definition / diagnostics consumers (readers).
             .AddSingleton<IBindingMatchService, BindingMatchService>()
+            // Per-document and per-project input generations: record which text and which
+            // configuration derived state was built from. Singletons because a generation must
+            // outlive the document's open lifetime and be shared by every handler that bumps it.
+            .AddSingleton<IDocumentGenerations, DocumentGenerations>()
+            .AddSingleton<IProjectConfigGenerations, ProjectConfigGenerations>()
             .AddSingleton<IGherkinDocumentTaggerService, GherkinDocumentTaggerService>()
             .AddSingleton<IFeatureDocumentReparser, FeatureDocumentReparser>()
             .AddSingleton<ISemanticTokensService, SemanticTokensService>()
+            // The baseline each push is diffed against must outlive the transient push handler.
+            .AddSingleton<IPushedSemanticTokens, PushedSemanticTokens>()
             .AddSingleton<IDiagnosticsAggregator, DiagnosticsAggregator>()
+            .AddSingleton<IPublishedDiagnosticsCache, PublishedDiagnosticsCache>()
             .AddSingleton<ICSharpDiagnosticsAggregator, CSharpDiagnosticsAggregator>()
             .AddSingleton<ICSharpDiagnosticsPublisher, CSharpDiagnosticsPublisher>()
             .AddSingleton<IFoldingRangeService, FoldingRangeService>()
@@ -264,6 +281,7 @@ public static class ServiceCollectionExtensions
             .AddSingleton<DocumentLinkHandler>()
             .AddSingleton<CommentToggleHandler>()
             .AddSingleton<DefineStepsTriggeredHandler>()
+            .AddSingleton<CopyStepDefinitionsHandler>()
             .AddSingleton<InsertKeywordTriggeredHandler>()
             .AddSingleton<RenameHandler>()
             .AddSingleton<RenameSessionManager>()

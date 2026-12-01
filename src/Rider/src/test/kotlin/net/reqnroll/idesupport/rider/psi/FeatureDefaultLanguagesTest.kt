@@ -70,6 +70,16 @@ class FeatureDefaultLanguagesTest {
     }
 
     @Test
+    fun `a VB or F# project file below the C# project does not stop the search`() {
+        val dir = project("App", "reqnroll.json" to """{ "language": { "feature": "fr" } }""")
+        val nested = dir.resolve("Tools").also { it.createDirectories() }
+        nested.resolve("Tools.vbproj").writeText("<Project />")
+        nested.resolve("Tools.fsproj").writeText("<Project />")
+
+        assertEquals("fr", FeatureDefaultLanguages.languageForPath(featureIn(nested)))
+    }
+
+    @Test
     fun `falls back to English for a missing language setting or malformed json`() {
         val withoutLanguage = project("A", "reqnroll.json" to """{ "bindingCulture": { "name": "en-US" } }""")
         val malformed = project("B", "reqnroll.json" to "{ not json")

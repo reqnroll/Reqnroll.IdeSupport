@@ -4,7 +4,7 @@
   <PropertyGroup>
     <!-- Rider SDK package version this build targets; overridden per supported Rider version with
          -p:RiderSdkVersion=... (see src/Rider/CONTRIBUTING.md). -->
-    <RiderSdkVersion Condition="'$(RiderSdkVersion)' == ''">2026.2.3.1</RiderSdkVersion>
+    <RiderSdkVersion Condition="'$(RiderSdkVersion)' == ''">2026.3.0.2</RiderSdkVersion>
     <LangVersion>latest</LangVersion>
     <!-- Annotations only: sources shared with the outcome reporters carry nullable annotations. -->
     <Nullable>annotations</Nullable>

@@ -6,7 +6,10 @@ import com.intellij.openapi.editor.Document
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.TextRange
 import net.reqnroll.idesupport.rider.codevision.StepUsagesCodeVisionProvider
+import net.reqnroll.idesupport.rider.lsp.LspRequestResult
 import net.reqnroll.idesupport.rider.lsp.ReqnrollRequestSender
+import net.reqnroll.idesupport.rider.lsp.map
+import net.reqnroll.idesupport.rider.lsp.valueOrNull
 import net.reqnroll.idesupport.rider.lsp.protocol.ScenarioTestTargetItem
 import org.eclipse.lsp4j.DocumentSymbol
 import org.eclipse.lsp4j.SymbolKind
@@ -87,7 +90,7 @@ internal object RunLensSupport {
         rulesOnly: Boolean = false,
     ): List<Pair<TextRange, CodeVisionEntry>> {
         val uri = localPathToLspUri(filePath)
-        val symbols = ReqnrollRequestSender.documentSymbol(project, uri) ?: return emptyList()
+        val symbols = ReqnrollRequestSender.documentSymbol(project, uri).valueOrNull() ?: return emptyList()
         val scenarioSymbols = if (rulesOnly) emptyList() else collectMethodSymbols(symbols)
         val containerSymbols = collectContainerSymbols(symbols, rulesOnly)
         if (scenarioSymbols.isEmpty() && containerSymbols.isEmpty()) return emptyList()
@@ -124,11 +127,12 @@ internal object RunLensSupport {
             // identity can never collide with a scenario's `detail|name` at the same line.
             val identity = "container:${symbol.kind}|${symbol.name}"
             val targets = RunTestTargetCache.getOrResolve(uri, startLine, identity) {
-                ReqnrollRequestSender.resolveContainerTestTargets(
+                val response = ReqnrollRequestSender.resolveContainerTestTargets(
                     project, uri,
                     range.start.line, range.start.character,
                     range.end.line, range.end.character,
-                )?.let { it.targets.orEmpty() }
+                )
+                cacheableTargets(response.map { it?.targets })
             }
             if (targets.isEmpty()) continue
 
@@ -152,13 +156,22 @@ internal object RunLensSupport {
         val startLine = selectionRange.start.line
         val identity = "${symbol.detail}|${symbol.name}"
         return RunTestTargetCache.getOrResolve(uri, startLine, identity) {
-            ReqnrollRequestSender.resolveTestTargets(
+            val response = ReqnrollRequestSender.resolveTestTargets(
                 project, uri,
                 selectionRange.start.line, selectionRange.start.character,
                 selectionRange.end.line, selectionRange.end.character,
-            )?.let { it.targets.orEmpty() }
+            )
+            cacheableTargets(response.map { it?.targets })
         }
     }
+
+    /**
+     * The targets to cache from a resolve request: the answer's targets (none for a `null` answer), or `null` when
+     * the request failed, so a server error, timeout or missing server is never cached as "no tests" and the next
+     * lens pass asks again. `internal` for testability.
+     */
+    internal fun cacheableTargets(result: LspRequestResult<List<ScenarioTestTargetItem>>): List<ScenarioTestTargetItem>? =
+        (result as? LspRequestResult.Success)?.let { it.value.orEmpty() }
 
     /**
      * Builds the CodeVision entry for one resolved scenario — or, with [isContainer], the

@@ -2,6 +2,8 @@ using System.Diagnostics;
 using OmniSharp.Extensions.LanguageServer.Protocol;
 using Reqnroll.IdeSupport.Common;
 using Reqnroll.IdeSupport.Common.Logging;
+using Reqnroll.IdeSupport.LSP.Core.Bindings;
+using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
 using Reqnroll.IdeSupport.LSP.Server.Pipeline;
 using Reqnroll.IdeSupport.LSP.Server.Tests.Discovery;
@@ -212,5 +214,99 @@ public class CsFileReconciliationSelectorTests : IDisposable
         result.Should().ContainSingle();
         result[0].Text.Should().Be("// unsaved buffer edit");
         project.Dispose();
+    }
+
+    // ── Files the project consumes from a referenced binding library ──────────
+
+    private const string LibraryStepSource = @"
+namespace Lib
+{
+    [Reqnroll.Binding]
+    public class Steps
+    {
+        [Reqnroll.When(""the basket is prepared"")]
+        public void Method() { }
+    }
+}";
+
+    /// <summary>
+    /// Creates a library folder holding Steps.cs (with the given write time) and seeds
+    /// <paramref name="project"/>'s registry with that file's binding, as the project's own
+    /// connector run would after referencing the library.
+    /// </summary>
+    private async Task<(string LibraryFile, ConnectorBindingRegistryProvider Provider)> ConsumeLibraryFileAsync(
+        LspReqnrollProject project, DateTime libraryFileWriteUtc)
+    {
+        var libraryFolder = Path.Combine(_projectFolder, "..", Path.GetFileName(_projectFolder) + "_Lib");
+        Directory.CreateDirectory(libraryFolder);
+        _extraFolders.Add(libraryFolder);
+        var libraryFile = Path.GetFullPath(Path.Combine(libraryFolder, "Steps.cs"));
+        File.WriteAllText(libraryFile, LibraryStepSource);
+        File.SetLastWriteTimeUtc(libraryFile, libraryFileWriteUtc);
+
+        var provider = new ConnectorBindingRegistryProvider(project, _logger);
+        project.Properties[typeof(ConnectorBindingRegistryProvider)] = provider;
+        await provider.ApplyRoslynFileUpdateAsync(
+            FileDetails.FromPath(libraryFile).WithCSharpContent(LibraryStepSource), notify: false);
+        return (libraryFile, provider);
+    }
+
+    private readonly List<string> _extraFolders = [];
+
+    private void CleanUpExtraFolders()
+    {
+        foreach (var folder in _extraFolders)
+            try { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); } catch (Exception ex) { Debug.WriteLine(ex.Message); }
+    }
+
+    [Fact]
+    public async Task Collect_includes_an_open_buffer_of_a_library_file_the_project_consumes()
+    {
+        var project = MakeProjectWithBuiltAssembly(DateTime.UtcNow.AddHours(-1));
+        IndexBindingFiles(project);
+        var (libraryFile, provider) = await ConsumeLibraryFileAsync(project, DateTime.UtcNow.AddHours(-2));
+        _csharpFileTextCache.Update(DocumentUri.FromFileSystemPath(libraryFile), "// unsaved library edit");
+        // The library project owns the file, not this one.
+        _scopeManager.ResolveOwners(DocumentUri.FromFileSystemPath(libraryFile))
+            .Returns(Array.Empty<LspReqnrollProject>());
+
+        var result = CreateSut().Collect(project);
+
+        result.Should().ContainSingle(f => PathEq(f.FilePath, libraryFile) && f.Text == "// unsaved library edit");
+        provider.Dispose();
+        project.Dispose();
+        CleanUpExtraFolders();
+    }
+
+    [Fact]
+    public async Task Collect_includes_a_consumed_library_file_saved_after_the_project_was_built()
+    {
+        var buildTime = DateTime.UtcNow.AddHours(-1);
+        var project = MakeProjectWithBuiltAssembly(buildTime);
+        IndexBindingFiles(project);
+        var (libraryFile, provider) = await ConsumeLibraryFileAsync(project, buildTime.AddMinutes(5));
+
+        var result = CreateSut().Collect(project);
+
+        result.Should().ContainSingle(f => PathEq(f.FilePath, libraryFile) && f.Text == LibraryStepSource);
+        provider.Dispose();
+        project.Dispose();
+        CleanUpExtraFolders();
+    }
+
+    [Fact]
+    public async Task Collect_excludes_a_consumed_library_file_unchanged_since_the_project_was_built()
+    {
+        var buildTime = DateTime.UtcNow.AddHours(-1);
+        var project = MakeProjectWithBuiltAssembly(buildTime);
+        IndexBindingFiles(project);
+        var (_, provider) = await ConsumeLibraryFileAsync(project, buildTime.AddMinutes(-5));
+
+        var result = CreateSut().Collect(project);
+
+        result.Should().BeEmpty();
+        provider.Dispose();
+        project.Dispose();
+        CleanUpExtraFolders();
     }
 }

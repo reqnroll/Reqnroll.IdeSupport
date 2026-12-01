@@ -37,8 +37,10 @@ public final class GherkinSyntaxWalker {
         Walker walker = new Walker(text, sink);
         try {
             new Parser<Object>(walker).parse(new TokenScanner(text), matcherFor(defaultLanguage), "");
-        } catch (RuntimeException expected) {
-            // Syntax errors and an unexpected end of file surface here; what was built before is kept.
+        } catch (ParserException | RuntimeException expected) {
+            // Syntax errors, an unknown "# language:" header and an unexpected end of file surface here as
+            // ParserException; anything else the library throws is a RuntimeException. Either way, what was
+            // built before is kept.
         }
         walker.closeOpenRules();
     }

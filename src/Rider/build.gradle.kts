@@ -8,7 +8,7 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
 plugins {
     kotlin("jvm") version "2.4.21"
-    id("org.jetbrains.intellij.platform") version "2.19.0"
+    id("org.jetbrains.intellij.platform") version "2.20.1"
 }
 
 group = providers.gradleProperty("pluginGroup").get()
@@ -17,7 +17,7 @@ group = providers.gradleProperty("pluginGroup").get()
 //
 // One setting, `riderSdkVersion` (gradle.properties), decides everything: the Rider the Kotlin code compiles
 // and tests against, the sandbox `runIde` starts, the only IDE verifyPlugin checks, the SDK the backend module
-// is compiled against, and the since/until range ("2026.2.3.1" -> wave 262, so 262 .. 262.*). The range is a
+// is compiled against, and the since/until range ("2026.3.0.2" -> wave 263, so 263 .. 263.*). The range is a
 // closed one-release range on purpose: the backend is binary-tied to its release, and an open upper bound
 // would let Rider install the plugin on a newer release nothing was built or tested against. Building against
 // one release also keeps the build to a single Rider download.
@@ -80,9 +80,11 @@ dependencies {
             useInstaller = false
         }
         // Platform modules the plugin compiles against that newer Rider releases ship as separate module jars,
-        // outside the default compile classpath: `Project.solution` (com.jetbrains.rider.projectView) and the
-        // spellchecker API. At run time both are part of the Rider product plugin, which plugin.xml depends on.
+        // outside the default compile classpath: `Project.solution` (com.jetbrains.rider.projectView), the
+        // debugger API (com.intellij.xdebugger, a product module since 2026.3) and the spellchecker API. At run time
+        // all three are part of the Rider product, which plugin.xml depends on.
         bundledModule("intellij.rider.rdclient.dotnet")
+        bundledModule("intellij.platform.debugger")
         bundledModule("intellij.spellchecker")
         // instrumentationTools() was a compatibility helper for the 1.x plugin, removed in 2.12.0 --
         // build/test/verify now pull the required instrumentation dependencies automatically.
@@ -100,7 +102,7 @@ dependencies {
     // `Gherkin` NuGet package the language server uses (src/Core and src/LSP csproj files), so the editor and
     // the server agree on the grammar and on every dialect's keywords. Its `messages` and `jspecify`
     // dependencies come along transitively.
-    implementation("io.cucumber:gherkin:39.1.0")
+    implementation("io.cucumber:gherkin:43.0.0")
 
     // Plain JUnit5 (kotlin.test assertions on the JUnit5 engine) for pure-logic unit tests that
     // don't need an IntelliJ Platform fixture — see src/test/kotlin.

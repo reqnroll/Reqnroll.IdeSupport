@@ -593,4 +593,117 @@ namespace S
 
         telemetry.DidNotReceiveWithAnyArgs().SendEvent(default!, default!);
     }
+
+    // ── Projects that consume a binding library's file without owning it ──────
+
+    private static string StepSource(string expression) => $@"
+namespace Lib
+{{
+    [Reqnroll.Binding]
+    public class Steps
+    {{
+        [Reqnroll.When(""{expression}"")]
+        public void Method() {{ }}
+    }}
+}}";
+
+    private (LspReqnrollProject Project, ConnectorBindingRegistryProvider Provider) MakeProjectWithProvider(string root)
+    {
+        var project = DiscoveryTestSupport.MakeProject(_ideScope, root);
+        var provider = new ConnectorBindingRegistryProvider(project, _logger);
+        project.Properties[typeof(ConnectorBindingRegistryProvider)] = provider;
+        return (project, provider);
+    }
+
+    private static string[] Expressions(ConnectorBindingRegistryProvider provider)
+        => provider.Current.StepDefinitions.Select(sd => sd.Regex.ToString()).ToArray();
+
+    [Fact]
+    public async Task UpdateFromSourceAsync_patches_a_project_that_consumes_the_file_without_owning_it()
+    {
+        // Library project owns Steps.cs; the test project references the library, so its own
+        // registry already reports the library file's binding (as a connector run would).
+        var (library, libraryProvider) = MakeProjectWithProvider(_root1);
+        var (specs, specsProvider) = MakeProjectWithProvider(_root2);
+        var libraryFile = Path.Combine(_root1, "Steps.cs");
+        var csUri = DocumentUri.FromFileSystemPath(libraryFile);
+        var sut = CreateSut();
+        await sut.UpdateFromSourceForProjectAsync(library, libraryFile, StepSource("the basket is prepared"), CancellationToken.None);
+        await sut.UpdateFromSourceForProjectAsync(specs, libraryFile, StepSource("the basket is prepared"), CancellationToken.None);
+
+        _scopeManager.ResolveOwners(Arg.Any<DocumentUri>()).Returns(new[] { library });
+        _scopeManager.GetAllProjects().Returns(new[] { library, specs });
+
+        var specsChanged = false;
+        specsProvider.BindingRegistryChanged += (_, _) => specsChanged = true;
+
+        await sut.UpdateFromSourceAsync(csUri, StepSource("the basket was prepared"), false, CancellationToken.None);
+
+        specsChanged.Should().BeTrue("the consuming project must be notified so its open feature files reparse");
+        Expressions(specsProvider).Should().ContainSingle().Which.Should().Contain("the basket was prepared");
+        Expressions(libraryProvider).Should().ContainSingle().Which.Should().Contain("the basket was prepared");
+
+        libraryProvider.Dispose();
+        specsProvider.Dispose();
+        library.Dispose();
+        specs.Dispose();
+    }
+
+    [Fact]
+    public async Task UpdateFromSourceAsync_leaves_a_project_with_its_own_copy_of_the_same_binding_untouched()
+    {
+        // A sibling project declares an identical binding in its own file: same content,
+        // different physical path, so it is not a consumer of the edited file.
+        var (owner, ownerProvider) = MakeProjectWithProvider(_root1);
+        var (sibling, siblingProvider) = MakeProjectWithProvider(_root2);
+        var ownerFile = Path.Combine(_root1, "Steps.cs");
+        var siblingFile = Path.Combine(_root2, "Steps.cs");
+        var sut = CreateSut();
+        await sut.UpdateFromSourceForProjectAsync(owner, ownerFile, StepSource("a step"), CancellationToken.None);
+        await sut.UpdateFromSourceForProjectAsync(sibling, siblingFile, StepSource("a step"), CancellationToken.None);
+
+        _scopeManager.ResolveOwners(Arg.Any<DocumentUri>()).Returns(new[] { owner });
+        _scopeManager.GetAllProjects().Returns(new[] { owner, sibling });
+
+        var siblingChanged = false;
+        siblingProvider.BindingRegistryChanged += (_, _) => siblingChanged = true;
+
+        await sut.UpdateFromSourceAsync(
+            DocumentUri.FromFileSystemPath(ownerFile), StepSource("a renamed step"), false, CancellationToken.None);
+
+        siblingChanged.Should().BeFalse();
+        Expressions(siblingProvider).Should().ContainSingle().Which.Should().Contain("a step");
+        siblingProvider.Current.StepDefinitions.Should().ContainSingle().Which
+            .Implementation.SourceLocation!.SourceFile.Should().Be(siblingFile);
+        Expressions(ownerProvider).Should().ContainSingle().Which.Should().Contain("a renamed step");
+
+        ownerProvider.Dispose();
+        siblingProvider.Dispose();
+        owner.Dispose();
+        sibling.Dispose();
+    }
+
+    [Fact]
+    public async Task RemoveFileAsync_also_clears_the_file_from_a_consuming_project()
+    {
+        var (library, libraryProvider) = MakeProjectWithProvider(_root1);
+        var (specs, specsProvider) = MakeProjectWithProvider(_root2);
+        var libraryFile = Path.Combine(_root1, "Steps.cs");
+        var sut = CreateSut();
+        await sut.UpdateFromSourceForProjectAsync(library, libraryFile, StepSource("a step"), CancellationToken.None);
+        await sut.UpdateFromSourceForProjectAsync(specs, libraryFile, StepSource("a step"), CancellationToken.None);
+
+        _scopeManager.ResolveOwners(Arg.Any<DocumentUri>()).Returns(new[] { library });
+        _scopeManager.GetAllProjects().Returns(new[] { library, specs });
+
+        await sut.RemoveFileAsync(DocumentUri.FromFileSystemPath(libraryFile), CancellationToken.None);
+
+        specsProvider.Current.StepDefinitions.Should().BeEmpty();
+        libraryProvider.Current.StepDefinitions.Should().BeEmpty();
+
+        libraryProvider.Dispose();
+        specsProvider.Dispose();
+        library.Dispose();
+        specs.Dispose();
+    }
 }

@@ -13,15 +13,16 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * The language server resolves the same setting from the project's loaded configuration; this reads the file
  * itself because the PSI is built synchronously, without a server round trip. It looks in the file's own
- * directory and each parent up to and including the first one that holds a project file, which is where the
- * server finds a project's configuration. `App.config` is not read.
+ * directory and each parent up to and including the first one that holds a C# project file (`.csproj`, the only
+ * project type Reqnroll IDE support targets), which is where the server finds a project's configuration.
+ * `App.config` is not read.
  *
  * Results are cached per configuration file and invalidated when its modification time changes. Callers that
  * already hold a parsed tree must re-parse it themselves after the setting changes.
  */
 internal object FeatureDefaultLanguages {
     private val configFileNames = listOf("reqnroll.json", "specflow.json")
-    private val projectFileExtensions = setOf("csproj", "vbproj", "fsproj")
+    private const val PROJECT_FILE_EXTENSION = "csproj"
 
     private class Cached(val lastModified: Long, val language: String?)
 
@@ -64,7 +65,7 @@ internal object FeatureDefaultLanguages {
 
     private fun holdsProjectFile(directory: Path): Boolean = runCatching {
         Files.newDirectoryStream(directory).use { entries ->
-            entries.any { it.fileName.toString().substringAfterLast('.', "").lowercase() in projectFileExtensions }
+            entries.any { it.fileName.toString().substringAfterLast('.', "").equals(PROJECT_FILE_EXTENSION, ignoreCase = true) }
         }
     }.getOrDefault(false)
 
