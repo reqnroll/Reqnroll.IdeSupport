@@ -37,15 +37,20 @@ public static class FixtureDiscovery
     public static string ExternalBindingsFixtureAssemblyPath =>
         Path.Combine(ExternalBindingsFixtureFolder, "ReqnrollExternalBindingsFixture.dll");
 
+    /// <summary>
+    /// True when the connector that loads the net10.0 fixtures was deployed. A single net6.0
+    /// connector serves every modern .NET target, rolling forward to the fixtures' runtime.
+    /// </summary>
+    private static bool AreConnectorsAvailable =>
+        Directory.Exists(Path.Combine(ConnectorsFolder, "Reqnroll-Generic-net6.0"));
+
     /// <summary>True when the connector binaries and the external-bindings fixture were both deployed.</summary>
     public static bool IsExternalBindingsFixtureAvailable =>
-        Directory.Exists(Path.Combine(ConnectorsFolder, "Reqnroll-Generic-net10.0")) &&
-        File.Exists(ExternalBindingsFixtureAssemblyPath);
+        AreConnectorsAvailable && File.Exists(ExternalBindingsFixtureAssemblyPath);
 
     /// <summary>True when the connector binaries and the fixture assembly were both deployed.</summary>
     public static bool IsAvailable =>
-        Directory.Exists(Path.Combine(ConnectorsFolder, "Reqnroll-Generic-net6.0")) &&
-        File.Exists(FixtureAssemblyPath);
+        AreConnectorsAvailable && File.Exists(FixtureAssemblyPath);
 
     public static ProjectBindingRegistry Discover()
     {
