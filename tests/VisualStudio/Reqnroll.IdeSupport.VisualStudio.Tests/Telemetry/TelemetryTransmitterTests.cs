@@ -25,6 +25,15 @@ public class TelemetryTransmitterTests
     private readonly List<string> _verboseLogLines = new();
     private IEnableTelemetryChecker _enableTelemetryCheckerStub;
     private readonly CapturingDebugLog _debugLog = new();
+    // Open unless a test closes it, so tests about transmission are not held by the Reqnroll-project gate.
+    private ReqnrollProjectTelemetryGate _gate = OpenGate();
+
+    private static ReqnrollProjectTelemetryGate OpenGate()
+    {
+        var gate = new ReqnrollProjectTelemetryGate();
+        gate.Open();
+        return gate;
+    }
 
     [Fact]
     public void Should_NotSendTelemetry_WhenDisabled()
@@ -91,6 +100,39 @@ public class TelemetryTransmitterTests
     }
 
     [Fact]
+    public void Should_NotCreateTheInstallationId_WhenTelemetryIsDisabled()
+    {
+        var installationIdStore = Substitute.For<IInstallationIdStore>();
+        var sut = CreateSut(installationIdStore: installationIdStore);
+        GivenTelemetryDisabled();
+
+        sut.TransmitEvent(FakeTelemetryEvent());
+        sut.TransmitExceptionEvent(new TimeoutException("slow"), Array.Empty<KeyValuePair<string, object>>());
+        sut.TransmitFatalExceptionEvent(new InvalidOperationException("boom"), true);
+
+        installationIdStore.DidNotReceive().GetInstallationId();
+        _telemetryChannel.SentTelemtries.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Should_SendTheInstallationIdAsTheUserId_WhenTelemetryIsEnabled()
+    {
+        const string installationId = "491ed5c0-9f25-4c27-941a-19b17cc81c87";
+        var installationIdStore = Substitute.For<IInstallationIdStore>();
+        installationIdStore.GetInstallationId().Returns(installationId);
+        var sut = CreateSut(installationIdStore: installationIdStore);
+        GivenTelemetryEnabled();
+
+        sut.TransmitEvent(FakeTelemetryEvent());
+        sut.TransmitFatalExceptionEvent(new InvalidOperationException("boom"), true);
+
+        _telemetryChannel.SentTelemtries.Should().HaveCount(2)
+            .And.OnlyContain(t => t.Context.User.Id == installationId);
+        // Only ai.user.id carries the id; the account id is not sent.
+        _telemetryChannel.SentTelemtries.Should().OnlyContain(t => string.IsNullOrEmpty(t.Context.User.AccountId));
+    }
+
+    [Fact]
     public void Should_StampCanonicalClientIdentity_OnEveryEvent()
     {
         var versions = Substitute.For<IVersionProvider>();
@@ -132,6 +174,60 @@ public class TelemetryTransmitterTests
     // instance the way it does for common collection interfaces, so a bare
     // Substitute.For<ITelemetryEvent>() has a null Properties and blows up in the
     // foreach inside TransmitEvent.
+    [Fact]
+    public void Should_HoldEvents_UntilAReqnrollProjectIsReported()
+    {
+        _gate = new ReqnrollProjectTelemetryGate();
+        var sut = CreateSut();
+        GivenTelemetryEnabled();
+
+        sut.TransmitEvent(FakeTelemetryEvent(TelemetryEvents.LifecycleExtensionLoaded));
+
+        _telemetryChannel.SentTelemtries.Should().BeEmpty();
+        _debugLog.Records.Should().BeEmpty();
+
+        _gate.Open();
+
+        _telemetryChannel.SentTelemtries.Should().ContainSingle()
+            .Which.Should().BeOfType<EventTelemetry>()
+            .Which.Name.Should().Be(TelemetryEvents.LifecycleExtensionLoaded);
+    }
+
+    [Fact]
+    public void Should_KeepTheTimeAHeldEventWasRaised()
+    {
+        _gate = new ReqnrollProjectTelemetryGate();
+        var sut = CreateSut();
+        GivenTelemetryEnabled();
+        var before = DateTime.UtcNow;
+
+        sut.TransmitEvent(FakeTelemetryEvent(TelemetryEvents.LifecycleExtensionLoaded));
+        var after = DateTime.UtcNow;
+        _gate.Open();
+
+        _telemetryChannel.SentTelemtries.Single().Timestamp.UtcDateTime.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
+    }
+
+    [Fact]
+    public void Should_SendErrors_BeforeAReqnrollProjectIsReported()
+    {
+        _gate = new ReqnrollProjectTelemetryGate();
+        var sut = CreateSut();
+        GivenTelemetryEnabled();
+
+        sut.TransmitEvent(FakeTelemetryEvent(TelemetryEvents.ServerProcessStartFailed));
+        sut.TransmitExceptionEvent(new InvalidOperationException("boom"), []);
+
+        _telemetryChannel.SentTelemtries.Should().HaveCount(2);
+    }
+
+    private static ITelemetryEvent FakeTelemetryEvent(string eventName)
+    {
+        var telemetryEvent = FakeTelemetryEvent();
+        telemetryEvent.EventName.Returns(eventName);
+        return telemetryEvent;
+    }
+
     private static ITelemetryEvent FakeTelemetryEvent()
     {
         var telemetryEvent = Substitute.For<ITelemetryEvent>();
@@ -149,7 +245,8 @@ public class TelemetryTransmitterTests
         _enableTelemetryCheckerStub.IsEnabled().Returns(false);
     }
 
-    private VsTelemetryTransmitter CreateSut(Action<TelemetryClient>? configureClient = null)
+    private VsTelemetryTransmitter CreateSut(Action<TelemetryClient>? configureClient = null,
+        IInstallationIdStore? installationIdStore = null)
     {
         _enableTelemetryCheckerStub = Substitute.For<IEnableTelemetryChecker>();
         _telemetryChannel = new InMemoryTelemetryChannel();
@@ -158,6 +255,8 @@ public class TelemetryTransmitterTests
             TelemetryChannel = _telemetryChannel,
             ConnectionString = $"InstrumentationKey={Guid.NewGuid():N}"
         };
+        if (installationIdStore is not null)
+            VsTelemetryTransmitter.ApplyInstallationId(config, installationIdStore);
         var telemetryClient = new TelemetryClient(config);
         configureClient?.Invoke(telemetryClient);
         var logger = Substitute.For<IIdeSupportLogger>();
@@ -168,7 +267,7 @@ public class TelemetryTransmitterTests
             if (m.Level == System.Diagnostics.TraceLevel.Info) _infoLogLines.Add(m.Message);
             else if (m.Level == System.Diagnostics.TraceLevel.Verbose) _verboseLogLines.Add(m.Message);
         });
-        return new VsTelemetryTransmitter(telemetryClient, _enableTelemetryCheckerStub, logger, _debugLog);
+        return new VsTelemetryTransmitter(telemetryClient, _enableTelemetryCheckerStub, logger, _debugLog, _gate);
     }
 
     // ── Unreachable endpoint ───────────────────────────────────────────────

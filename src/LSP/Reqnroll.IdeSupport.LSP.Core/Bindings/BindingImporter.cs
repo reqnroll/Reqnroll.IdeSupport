@@ -26,7 +26,7 @@ namespace Reqnroll.IdeSupport.LSP.Core.Bindings;
 public class BindingImporter
 {
     private static readonly string[] EmptyParameterTypes = new string[0];
-    private readonly Dictionary<string, ProjectBindingImplementation> _implementations = new();
+    private readonly Dictionary<ImplementationKey, ProjectBindingImplementation> _implementations = new();
 
     private readonly IIdeSupportLogger _logger;
     private readonly Dictionary<string, string> _sourceFiles;
@@ -298,7 +298,7 @@ public class BindingImporter
             var parameterTypes = ParseParameterTypes(stepDefinition.ParamTypes);
 
             var identity = ValidIdentityOrNull(stepDefinition.MethodIdentity);
-            var implementationKey = GetImplementationKey(stepDefinition.Method, identity);
+            var implementationKey = ImplementationKey.For(stepDefinition.Method, identity);
             if (!_implementations.TryGetValue(implementationKey, out var implementation))
             {
                 // Prefer the AST-backfilled method-identifier location over the connector's own
@@ -354,7 +354,7 @@ public class BindingImporter
             var scope = ParseScopes(scopes ?? new[] { hook.Scope });
 
             var identity = ValidIdentityOrNull(hook.MethodIdentity);
-            var implementationKey = GetImplementationKey(hook.Method, identity);
+            var implementationKey = ImplementationKey.For(hook.Method, identity);
             if (!_implementations.TryGetValue(implementationKey, out var implementation))
             {
                 if (methodIdentifierLocation.HasValue && sourceLocation != null)
@@ -378,20 +378,21 @@ public class BindingImporter
 
     /// <summary>
     /// The key under which an imported method's <see cref="ProjectBindingImplementation"/> is shared
-    /// between the bindings declared on it.
+    /// between the bindings declared on it: the method's exact <see cref="MethodIdentity"/> when the
+    /// connector supplied one, its wire <c>Method</c> otherwise.
     /// </summary>
     /// <remarks>
     /// The wire <c>Method</c> carries only the short declaring-type name (<c>Steps.Add(Int32)</c>),
     /// so keying by it alone merges same-named classes from different namespaces into one
     /// implementation, and every binding on the second class inherits the first one's source
-    /// location. When the connector supplied the exact identity, that is the key instead. The two
-    /// key spaces cannot collide: an identity key starts with a control character no method
-    /// reference contains.
+    /// location. Exactly one of the two members is set, so a key of one kind never equals a key of
+    /// the other.
     /// </remarks>
-    private static string GetImplementationKey(string method, MethodIdentity identity) =>
-        identity == null
-            ? method
-            : "\u001F" + identity.AssemblyIdentity + "\u001F" + identity.DocumentationCommentId;
+    private readonly record struct ImplementationKey(MethodIdentity Identity, string Method)
+    {
+        public static ImplementationKey For(string method, MethodIdentity identity) =>
+            identity == null ? new ImplementationKey(null, method) : new ImplementationKey(identity, null);
+    }
 
     /// <summary>
     /// Returns <paramref name="identity"/> when both its parts are present and the ID names a method,

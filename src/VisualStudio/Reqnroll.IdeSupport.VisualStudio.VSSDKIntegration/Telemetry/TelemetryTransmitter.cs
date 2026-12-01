@@ -42,16 +42,17 @@ public class TelemetryTransmitter : ITelemetryTransmitter, IAsyncDisposable
     private readonly IEnableTelemetryChecker _enableTelemetryChecker;
     private readonly IIdeSupportLogger? _logger;
     private readonly ITelemetryDebugLog _debugLog;
+    private readonly ReqnrollProjectTelemetryGate _gate;
     private static readonly TimeSpan FlushTimeout = TimeSpan.FromMilliseconds(500);
 
     /// <summary>MEF importing constructor; builds a real <see cref="TelemetryClient"/> backed by Application Insights.</summary>
     [ImportingConstructor]
     public TelemetryTransmitter(
         IEnableTelemetryChecker enableTelemetryChecker,
-        IUserUniqueIdStore userUniqueIdStore,
+        IInstallationIdStore installationIdStore,
         IVersionProvider versionProvider,
         IIdeSupportLogger? logger = null)
-        : this(CreateClient(userUniqueIdStore, versionProvider), enableTelemetryChecker, logger,
+        : this(CreateClient(installationIdStore, versionProvider), enableTelemetryChecker, logger,
             TelemetryDebugLog.FromEnvironment())
     {
     }
@@ -59,18 +60,21 @@ public class TelemetryTransmitter : ITelemetryTransmitter, IAsyncDisposable
     /// <summary>
     /// Test seam: inject a <see cref="TelemetryClient"/> backed by an in-memory channel so
     /// transmission can be asserted without contacting Application Insights, and an
-    /// <see cref="ITelemetryDebugLog"/> to assert what the host mirrored.
+    /// <see cref="ITelemetryDebugLog"/> to assert what the host mirrored. <paramref name="gate"/>
+    /// defaults to <see cref="ReqnrollProjectTelemetryGate.Shared"/>.
     /// </summary>
     internal TelemetryTransmitter(
         TelemetryClient telemetryClient,
         IEnableTelemetryChecker enableTelemetryChecker,
         IIdeSupportLogger? logger = null,
-        ITelemetryDebugLog? debugLog = null)
+        ITelemetryDebugLog? debugLog = null,
+        ReqnrollProjectTelemetryGate? gate = null)
     {
         _telemetryClient = telemetryClient;
         _enableTelemetryChecker = enableTelemetryChecker;
         _logger = logger;
         _debugLog = debugLog ?? NullTelemetryDebugLog.Instance;
+        _gate = gate ?? ReqnrollProjectTelemetryGate.Shared;
     }
 
     private static string? ReadBuiltInConnectionString()
@@ -83,7 +87,7 @@ public class TelemetryTransmitter : ITelemetryTransmitter, IAsyncDisposable
         return reader.ReadLine();
     }
 
-    private static TelemetryClient CreateClient(IUserUniqueIdStore userStore, IVersionProvider versionProvider)
+    private static TelemetryClient CreateClient(IInstallationIdStore installationIdStore, IVersionProvider versionProvider)
     {
         // Best-effort delivery. InMemoryChannel is already what a default
         // TelemetryConfiguration uses (TelemetrySink creates one), so naming it here only makes the
@@ -99,12 +103,33 @@ public class TelemetryTransmitter : ITelemetryTransmitter, IAsyncDisposable
             TelemetryChannel = new InMemoryChannel { MaxTelemetryBufferCapacity = 100, SendingInterval = TimeSpan.FromSeconds(30) },
         };
         config.ConnectionString = TelemetryConnectionOverride.FromEnvironment() ?? ReadBuiltInConnectionString();
+        ApplyInstallationId(config, installationIdStore);
         var client = new TelemetryClient(config);
-        client.Context.User.Id = userStore.GetUserId();
-        client.Context.User.AccountId = userStore.GetUserId();
         ApplyClientIdentity(client.Context.GlobalProperties, versionProvider);
         ApplyPrivacyDefaults(client.Context);
         return client;
+    }
+
+    /// <summary>
+    /// Stamps the installation id (<c>ai.user.id</c>) on each item as it is tracked, instead of on the
+    /// client when it is created. Items are only tracked once <see cref="IEnableTelemetryChecker"/> has
+    /// allowed them, so the id is neither created, persisted nor sent while telemetry is not permitted.
+    /// </summary>
+    internal static void ApplyInstallationId(TelemetryConfiguration config, IInstallationIdStore installationIdStore)
+        => config.TelemetryInitializers.Add(new InstallationIdTelemetryInitializer(installationIdStore));
+
+    private sealed class InstallationIdTelemetryInitializer : ITelemetryInitializer
+    {
+        private readonly IInstallationIdStore _installationIdStore;
+
+        public InstallationIdTelemetryInitializer(IInstallationIdStore installationIdStore)
+            => _installationIdStore = installationIdStore;
+
+        public void Initialize(ITelemetry telemetry)
+        {
+            if (string.IsNullOrEmpty(telemetry.Context.User.Id))
+                telemetry.Context.User.Id = _installationIdStore.GetInstallationId();
+        }
     }
 
     /// <summary>
@@ -140,9 +165,17 @@ public class TelemetryTransmitter : ITelemetryTransmitter, IAsyncDisposable
 
     /// <summary>
     /// Transmits <paramref name="telemetryEvent"/> to Application Insights unless telemetry is
-    /// disabled; always mirrors the event (sent or not) to the debug log.
+    /// disabled; always mirrors the event (sent or not) to the debug log. Until the language server
+    /// reports a Reqnroll project, everything but errors is held by <see cref="ReqnrollProjectTelemetryGate"/>,
+    /// and a held event keeps the time it was raised.
     /// </summary>
     public void TransmitEvent(ITelemetryEvent telemetryEvent)
+    {
+        var timestamp = DateTime.UtcNow;
+        _gate.Send(telemetryEvent.EventName, () => TransmitEventNow(telemetryEvent, timestamp));
+    }
+
+    private void TransmitEventNow(ITelemetryEvent telemetryEvent, DateTime timestamp)
     {
         var enabled = _enableTelemetryChecker.IsEnabled();
         try
@@ -157,7 +190,7 @@ public class TelemetryTransmitter : ITelemetryTransmitter, IAsyncDisposable
                 return;
             }
 
-            var eventTelemetry = new EventTelemetry(telemetryEvent.EventName) { Timestamp = DateTime.UtcNow };
+            var eventTelemetry = new EventTelemetry(telemetryEvent.EventName) { Timestamp = timestamp };
             foreach (var property in telemetryEvent.Properties)
             {
                 eventTelemetry.Properties.Add(property.Key, property.Value?.ToString() ?? string.Empty);

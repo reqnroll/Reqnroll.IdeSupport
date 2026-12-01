@@ -35,6 +35,7 @@ import net.reqnroll.idesupport.rider.isFeatureExtension
 import net.reqnroll.idesupport.rider.logging.ReqnrollDebugLogger
 import net.reqnroll.idesupport.rider.lsp.LatestResponseGate
 import net.reqnroll.idesupport.rider.lsp.ReqnrollRequestSender
+import net.reqnroll.idesupport.rider.lsp.valueOrNull
 import net.reqnroll.idesupport.rider.telemetry.RiderTelemetryTransmitter
 import java.awt.Cursor
 import java.awt.Font
@@ -43,11 +44,14 @@ import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import org.eclipse.lsp4j.DocumentLink
 import net.reqnroll.idesupport.rider.lsp.localPathToLspUri
+import net.reqnroll.idesupport.rider.navigation.ReqnrollGoToDefinitionAction
 
 /**
  * Makes Gherkin tags that match a configured `Traceability.TagLinks` pattern clickable: the server
- * answers `textDocument/documentLink`, but Rider's generic LSP client never requests it (the same class of gap as
- * folding, CodeLens and inlay hints), so this controller requests the links itself.
+ * answers `textDocument/documentLink`, which Rider's generic LSP client did not request before 2025.1, so this
+ * controller requests the links itself. On Rider 2026.2+ Ctrl/Cmd+click and F12 reach [ReqnrollGoToDefinitionAction],
+ * which opens a link under the mouse or caret through [openTagLinkAt] instead of running Go to Declaration; where
+ * only the platform follows document links ([NativeLspDocumentLinks]), the click is left to it.
  *
  * Each link is shown **permanently** as a link: a range highlighter in the hyperlink colour with an
  * underline, which follows edits until the next debounced refresh replaces it, so it is visible which tags are
@@ -133,7 +137,7 @@ class ReqnrollFeatureTagLinkController : EditorFactoryListener {
             if (project.isDisposed || editor.isDisposed) return
             val gate = editor.getUserData(SESSION_KEY)?.gate ?: return
 
-            // ReqnrollRequestSender.documentLink uses sendRequestSync, which blocks the calling thread, so the
+            // ReqnrollRequestSender.documentLink blocks the calling thread, so the
             // request runs on a background thread - same rationale as ReqnrollFeatureFoldingController. The gate
             // applies only the newest response and skips a failed (null) one.
             gate.fetchThenApply(
@@ -141,7 +145,7 @@ class ReqnrollFeatureTagLinkController : EditorFactoryListener {
                     if (project.isDisposed || editor.isDisposed) return@fetch null
 
                     val uri = localPathToLspUri(virtualFile.path)
-                    val links = ReqnrollRequestSender.documentLink(project, uri)
+                    val links = ReqnrollRequestSender.documentLink(project, uri).valueOrNull()
                     ReqnrollDebugLogger.verbose("ReqnrollFeatureTagLinkController: ${links?.size ?: "null"} link(s) for $uri")
                     links
                 },
@@ -254,12 +258,39 @@ class ReqnrollFeatureTagLinkController : EditorFactoryListener {
 
         private fun followLink(editor: Editor, e: EditorMouseEvent) {
             if (e.mouseEvent.button != MouseEvent.BUTTON1 || !isLinkModifierDown(e.mouseEvent)) return
+            if (ReqnrollGoToDefinitionAction.handlesFeatureShortcuts) {
+                // Ctrl/Cmd+click reaches ReqnrollGoToDefinitionAction, which opens the link (see openTagLinkAt);
+                // opening it here too would open it twice.
+                return
+            }
             val offset = offsetAt(editor, e) ?: return
             val target = linkAt(editor, offset)?.target ?: return
             if (!TagLinkSupport.isOpenableUrl(target)) return
 
+            if (NativeLspDocumentLinks.isFollowedByPlatform) {
+                // The platform's own document-link reference opens it; opening it here too opened it twice.
+                editor.project?.let { RiderTelemetryTransmitter.transmit(it, RiderTelemetryTransmitter.COMMAND_TAG_LINK, emptyMap()) }
+                ReqnrollDebugLogger.verbose("ReqnrollFeatureTagLinkController: tag link '$target' left to the platform")
+                return
+            }
             e.consume()
-            RiderTelemetryTransmitter.transmit(RiderTelemetryTransmitter.COMMAND_TAG_LINK, emptyMap())
+            open(editor, target)
+        }
+
+        /**
+         * Opens the tag link at [offset] of [editor], if there is an openable one, and reports whether it did.
+         * Used by [ReqnrollGoToDefinitionAction], which receives Ctrl/Cmd+click and F12 on Rider 2026.2+: leaving the
+         * click to the platform's document-link reference failed until the platform had fetched the links itself.
+         */
+        fun openTagLinkAt(editor: Editor, offset: Int): Boolean {
+            val target = linkAt(editor, offset)?.target ?: return false
+            if (!TagLinkSupport.isOpenableUrl(target)) return false
+            open(editor, target)
+            return true
+        }
+
+        private fun open(editor: Editor, target: String) {
+            editor.project?.let { RiderTelemetryTransmitter.transmit(it, RiderTelemetryTransmitter.COMMAND_TAG_LINK, emptyMap()) }
             ReqnrollDebugLogger.verbose("ReqnrollFeatureTagLinkController: opening tag link '$target'")
             BrowserUtil.browse(target)
         }

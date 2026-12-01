@@ -1,4 +1,4 @@
-using Nerdbank.Streams;
+﻿using Nerdbank.Streams;
 using Newtonsoft.Json.Linq;                                            // JToken (custom notification capture)
 using OmniSharp.Extensions.LanguageServer.Client;                      // LanguageClient factory + option extensions
 using OmniSharp.Extensions.LanguageServer.Protocol;                    // WorkspaceNames, DocumentUri
@@ -70,6 +70,20 @@ public sealed class LspServerHarness : IAsyncDisposable
         get { lock (_pushLock) return _pushes.ToArray(); }
     }
 
+    private int _projectDetectedCount;
+
+    /// <summary>How many <c>reqnroll/reqnrollProjectDetected</c> notifications have arrived so far.</summary>
+    public int ReqnrollProjectDetectedCount => Volatile.Read(ref _projectDetectedCount);
+
+    private readonly object _telemetryLock = new();
+    private readonly List<string> _telemetryEventNames = new();
+
+    /// <summary>The event names of the <c>telemetry/event</c> notifications received so far.</summary>
+    public IReadOnlyList<string> TelemetryEventNames
+    {
+        get { lock (_telemetryLock) return _telemetryEventNames.ToArray(); }
+    }
+
     private readonly object _logMessageLock = new();
     private readonly List<(int Type, string Message)> _logMessages = new();
     private TaskCompletionSource<int> _logMessageSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -109,6 +123,42 @@ public sealed class LspServerHarness : IAsyncDisposable
             _logMessages.Add((type, message));
             previous = _logMessageSignal;
             _logMessageSignal = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        previous.TrySetResult(0);
+    }
+
+    private readonly object _clipboardLock = new();
+    private readonly List<string> _clipboardTexts = new();
+    private TaskCompletionSource<int> _clipboardSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>The texts of the <c>reqnroll/copyToClipboard</c> notifications received so far.</summary>
+    public IReadOnlyList<string> ClipboardTexts
+    {
+        get { lock (_clipboardLock) return _clipboardTexts.ToArray(); }
+    }
+
+    /// <summary>Waits until a <c>reqnroll/copyToClipboard</c> notification has arrived.</summary>
+    public async Task<bool> WaitForClipboardTextAsync(int timeoutMs = 5000)
+    {
+        Task signal;
+        lock (_clipboardLock)
+        {
+            if (_clipboardTexts.Count > 0)
+                return true;
+            signal = _clipboardSignal.Task;
+        }
+        await Task.WhenAny(signal, Task.Delay(timeoutMs)).ConfigureAwait(false);
+        lock (_clipboardLock) return _clipboardTexts.Count > 0;
+    }
+
+    private void RecordClipboardText(string text)
+    {
+        TaskCompletionSource<int> previous;
+        lock (_clipboardLock)
+        {
+            _clipboardTexts.Add(text);
+            previous = _clipboardSignal;
+            _clipboardSignal = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         }
         previous.TrySetResult(0);
     }
@@ -238,6 +288,29 @@ public sealed class LspServerHarness : IAsyncDisposable
                 RecordReqnrollLogMessage(
                     p["type"]?.Value<int>() ?? 0,
                     p["message"]?.Value<string>() ?? string.Empty);
+                return Task.CompletedTask;
+            });
+
+            // Sink for the server's request to put text on the IDE clipboard.
+            options.OnNotification("reqnroll/copyToClipboard", (JToken p) =>
+            {
+                RecordClipboardText(p["text"]?.Value<string>() ?? string.Empty);
+                return Task.CompletedTask;
+            });
+
+            // Sink for the server's report that the workspace contains a project that uses Reqnroll.
+            // It has no params, so the handler takes none.
+            options.OnNotification("reqnroll/reqnrollProjectDetected", () =>
+            {
+                Interlocked.Increment(ref _projectDetectedCount);
+                return Task.CompletedTask;
+            });
+
+            // Sink for the server's telemetry events, recorded by name only.
+            options.OnNotification("telemetry/event", (JToken p) =>
+            {
+                lock (_telemetryLock)
+                    _telemetryEventNames.Add(p["eventName"]?.Value<string>() ?? string.Empty);
                 return Task.CompletedTask;
             });
 
