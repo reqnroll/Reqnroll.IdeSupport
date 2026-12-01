@@ -4,7 +4,6 @@ import net.reqnroll.idesupport.rider.lsp.ReqnrollServerEvents
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.components.service
 import net.reqnroll.idesupport.rider.ReqnrollPlugin
-import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.ApplicationInfo
 import net.reqnroll.idesupport.rider.logging.ReqnrollDebugLogger
 import java.net.URI
@@ -13,7 +12,6 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.time.Instant
-import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
@@ -142,8 +140,6 @@ object RiderTelemetryTransmitter {
 
     internal const val IDE_CLIENT = "rider"
 
-    private const val USER_ID_PROPERTY_KEY = "net.reqnroll.idesupport.telemetry.userId"
-
     // Bounded timeouts: without them a black-holed endpoint leaves one pending request and
     // socket per event until the OS gives up.
     internal val CONNECT_TIMEOUT: Duration = Duration.ofSeconds(5)
@@ -202,7 +198,7 @@ object RiderTelemetryTransmitter {
         }
 
         try {
-            val body = buildEnvelope(eventName, userId(), stringProps, timestamp, connection.instrumentationKey)
+            val body = buildEnvelope(eventName, installationId(), stringProps, timestamp, connection.instrumentationKey)
             post(httpClient, URI.create(connection.endpoint), body, breaker) { reason ->
                 debugLog.record("host", eventName, stringProps, enabled = true, transmitted = false, error = reason)
             }
@@ -338,12 +334,11 @@ object RiderTelemetryTransmitter {
         properties.putIfAbsent(ClientSession.PROPERTY_NAME, ClientSession.id) // identifies this IDE process
     }
 
-    private fun userId(): String {
-        val store = PropertiesComponent.getInstance()
-        return store.getValue(USER_ID_PROPERTY_KEY) ?: UUID.randomUUID().toString().also {
-            store.setValue(USER_ID_PROPERTY_KEY, it)
-        }
-    }
+    /**
+     * The anonymous installation id sent as `ai.user.id` (see [InstallationIdStore]). Only called after the
+     * opt-out check in [transmitNow], so nothing is created while telemetry is off.
+     */
+    private fun installationId(): String = InstallationIdStore.default.get()
 
     private fun ideVersion(): String = ApplicationInfo.getInstance().fullVersion
 
@@ -363,14 +358,14 @@ object RiderTelemetryTransmitter {
      */
     internal fun buildEnvelope(
         eventName: String,
-        userId: String,
+        installationId: String,
         properties: Map<String, String>,
         timestamp: Instant,
         instrumentationKey: String = INSTRUMENTATION_KEY,
     ): String {
         val propsJson = properties.entries.joinToString(",") { (key, value) -> "${jsonString(key)}:${jsonString(value)}" }
         return """
-            {"name":"Microsoft.ApplicationInsights.Event","time":"$timestamp","iKey":${jsonString(instrumentationKey)},"tags":{"ai.user.id":${jsonString(userId)}},"data":{"baseType":"EventData","baseData":{"ver":2,"name":${jsonString(eventName)},"properties":{$propsJson}}}}
+            {"name":"Microsoft.ApplicationInsights.Event","time":"$timestamp","iKey":${jsonString(instrumentationKey)},"tags":{"ai.user.id":${jsonString(installationId)}},"data":{"baseType":"EventData","baseData":{"ver":2,"name":${jsonString(eventName)},"properties":{$propsJson}}}}
         """.trimIndent()
     }
 

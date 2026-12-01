@@ -110,6 +110,12 @@ sequenceDiagram
   never grants consent).
 - **Only the clients gate.** The server always emits `telemetry/event` and does not read any consent flag or the kill
   switch; each host drops events when its gate is closed, so revocation is immediate.
+- **The `ai.user.id` value is an installation id, not a user id.** It is an anonymous GUID per installation, used to
+  approximate the number of installations and follow upgrades. Hosts create it only when the first permitted event is
+  sent, never while the gate is closed, and keep it in non-roaming storage: Visual Studio in
+  `%LOCALAPPDATA%\Reqnroll\installationid` (`FileInstallationIdStore`, stamped per event by a telemetry initializer),
+  Rider in `rider-installationid` in the same Reqnroll application directory (`InstallationIdStore`; not in Rider's config
+  directory, which is under the roaming `%APPDATA%` on Windows); VS Code uses `vscode.env.machineId`.
 - **Nothing but errors, install and upgrade before a Reqnroll project.** The server decides whether the workspace uses Reqnroll (it is the
   only party that sees every project and owns `ReqnrollProjectDetector`) and says so once with
   `reqnroll/reqnrollProjectDetected`. Each host holds every other event at its single send point until then, and

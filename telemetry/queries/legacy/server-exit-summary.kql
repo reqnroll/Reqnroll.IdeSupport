@@ -81,6 +81,7 @@ let exits = customEvents
         ExitCode == -1073741571, "StackOverflow",
         ExitCode == -1073741819, "AccessViolation",
         ExitCode == -2146232797, "FailFast",
+        ExitCode == -1073741502, "DllInitFailed",
         ExitCode == 1073807364, "HostTerminated",
         ExitCode == 0, "CleanExit",
         ExitCode == 1, "Killed",
