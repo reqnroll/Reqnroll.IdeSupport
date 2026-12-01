@@ -142,48 +142,75 @@ public class ReqnrollProjectTelemetryGateTests
     }
 
     [Fact]
-    public async Task A_wait_started_after_a_reset_completes_on_the_next_open()
+    public void A_listener_runs_once_when_the_gate_opens()
+    {
+        var calls = 0;
+        _sut.OnOpened(() => calls++);
+        calls.Should().Be(0);
+
+        _sut.Open();
+        _sut.Open();
+
+        calls.Should().Be(1);
+    }
+
+    [Fact]
+    public void A_listener_registered_while_open_runs_at_once()
     {
         _sut.Open();
+        var calls = 0;
+
+        _sut.OnOpened(() => calls++);
+
+        calls.Should().Be(1);
+    }
+
+    [Fact]
+    public void Listeners_run_after_the_held_events_are_sent()
+    {
+        Send(TelemetryEvents.ServerSessionStarted);
+        _sut.OnOpened(() => Send(TelemetryEvents.LifecycleExtensionLoaded));
+
+        _sut.Open();
+
+        _sent.Should().Equal(TelemetryEvents.ServerSessionStarted, TelemetryEvents.LifecycleExtensionLoaded);
+    }
+
+    [Fact]
+    public void A_waiting_listener_survives_a_reset()
+    {
+        var calls = 0;
+        _sut.OnOpened(() => calls++);
+
         _sut.Reset();
-
-        var wait = _sut.WaitUntilOpenAsync(CancellationToken.None);
-        wait.IsCompleted.Should().BeFalse();
-
+        calls.Should().Be(0);
         _sut.Open();
-        await wait.WaitAsync(TimeSpan.FromSeconds(5));
+
+        calls.Should().Be(1);
     }
 
     [Fact]
-    public async Task A_pending_wait_survives_a_reset()
+    public void A_listener_that_ran_does_not_run_again_after_a_reset_and_reopen()
     {
-        var wait = _sut.WaitUntilOpenAsync(CancellationToken.None);
+        var calls = 0;
+        _sut.OnOpened(() => calls++);
+        _sut.Open();
 
         _sut.Reset();
         _sut.Open();
 
-        await wait.WaitAsync(TimeSpan.FromSeconds(5));
+        calls.Should().Be(1);
     }
 
     [Fact]
-    public async Task Waiting_completes_when_the_gate_opens()
+    public void A_failing_listener_does_not_stop_the_others()
     {
-        var wait = _sut.WaitUntilOpenAsync(CancellationToken.None);
-        wait.IsCompleted.Should().BeFalse();
+        var calls = 0;
+        _sut.OnOpened(() => throw new InvalidOperationException("boom"));
+        _sut.OnOpened(() => calls++);
 
         _sut.Open();
 
-        await wait.WaitAsync(TimeSpan.FromSeconds(5));
-    }
-
-    [Fact]
-    public async Task Waiting_can_be_cancelled()
-    {
-        using var cts = new CancellationTokenSource();
-        var wait = _sut.WaitUntilOpenAsync(cts.Token);
-
-        cts.Cancel();
-
-        await wait.Invoking(w => w).Should().ThrowAsync<OperationCanceledException>();
+        calls.Should().Be(1);
     }
 }

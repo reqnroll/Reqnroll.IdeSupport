@@ -2,8 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Threading;
-using System.Threading.Tasks;
 
 namespace Reqnroll.IdeSupport.Common.Telemetry;
 
@@ -39,7 +37,9 @@ public sealed class ReqnrollProjectTelemetryGate
     public const int MaxHeldEvents = 200;
 
     private readonly object _lock = new();
-    private TaskCompletionSource<bool> _opened = NewSignal();
+    private readonly List<Action> _openedListeners = new();
+
+    // Null while the gate is open; otherwise the events held until it opens.
     private List<Action>? _held = new();
 
     /// <summary>The instance shared by everything in one IDE process.</summary>
@@ -51,19 +51,30 @@ public sealed class ReqnrollProjectTelemetryGate
         get { lock (_lock) return _held is null; }
     }
 
-    /// <summary>Completes when the gate next opens (at once if it is open), or is cancelled through <paramref name="cancellationToken"/>.</summary>
-    public async Task WaitUntilOpenAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Runs <paramref name="listener"/> once, when the gate next opens (after the held events are
+    /// sent), or right away on the calling thread if it is already open. A listener registered while
+    /// the gate is closed keeps waiting through a <see cref="Reset"/>.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Open"/> runs the listener on whichever thread delivered the server's notification,
+    /// so a listener that needs another thread, or does real work, should only start that work.
+    /// </remarks>
+    public void OnOpened(Action listener)
     {
-        Task opened;
-        lock (_lock)
-            opened = _opened.Task;
+        if (listener is null)
+            throw new ArgumentNullException(nameof(listener));
 
-        var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using (cancellationToken.Register(() => cancelled.TrySetCanceled(cancellationToken)))
+        lock (_lock)
         {
-            var completed = await Task.WhenAny(opened, cancelled.Task).ConfigureAwait(false);
-            await completed.ConfigureAwait(false);
+            if (_held is not null)
+            {
+                _openedListeners.Add(listener);
+                return;
+            }
         }
+
+        RunSafely(listener);
     }
 
     /// <summary>
@@ -101,40 +112,34 @@ public sealed class ReqnrollProjectTelemetryGate
         send();
     }
 
-    /// <summary>Opens the gate and sends the held events in order. Does nothing while already open.</summary>
+    /// <summary>
+    /// Opens the gate, sends the held events in order, then runs the <see cref="OnOpened"/> listeners.
+    /// Does nothing while already open.
+    /// </summary>
     public void Open()
     {
         List<Action>? held;
-        TaskCompletionSource<bool> opened;
+        Action[] listeners;
         lock (_lock)
         {
             held = _held;
+            if (held is null)
+                return;
             _held = null;
-            opened = _opened;
+            listeners = _openedListeners.ToArray();
+            _openedListeners.Clear();
         }
-
-        if (held is null)
-            return;
 
         foreach (var send in held)
-        {
-            try
-            {
-                send();
-            }
-            catch
-            {
-                // A transmitter failure on one held event must not stop the others.
-            }
-        }
-
-        opened.TrySetResult(true);
+            RunSafely(send);
+        foreach (var listener in listeners)
+            RunSafely(listener);
     }
 
     /// <summary>
     /// Closes the gate for a new server session: later events are held until that server reports a
     /// Reqnroll project. Events still held from the previous session are dropped, since that session
-    /// never reported one. A wait that has not completed yet keeps waiting for the next open.
+    /// never reported one. <see cref="OnOpened"/> listeners still waiting keep waiting for the next open.
     /// </summary>
     public void Reset()
     {
@@ -144,12 +149,18 @@ public sealed class ReqnrollProjectTelemetryGate
                 _held = new List<Action>();
             else
                 _held.Clear();
-
-            if (_opened.Task.IsCompleted)
-                _opened = NewSignal();
         }
     }
 
-    private static TaskCompletionSource<bool> NewSignal() =>
-        new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static void RunSafely(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch
+        {
+            // Telemetry must never surface to the user, and one failure must not stop the rest.
+        }
+    }
 }
