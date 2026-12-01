@@ -202,7 +202,7 @@ reasoning behind it are in [docs/Rider-Feature-Breakpoints-Plan.md](../../docs/R
   leaves it out of the test sandbox, since the Kotlin tests run no ReSharper backend.
 - The whole plugin targets one Rider release, `riderSdkVersion` in `gradle.properties` (override with
   `-PriderSdkVersion=<version>`): the Kotlin code compiles and tests against it, `verifyPlugin` checks only it, the
-  module is compiled against its SDK, and the plugin's range is that release alone (2026.2.3.1 -> 262 .. 262.*).
+  module is compiled against its SDK, and the plugin's range is that release alone (2026.3.0.2 -> 263 .. 263.*).
   Keep the default in `dotnet/Directory.Build.props` the same.
 - `-PbackendBuildDir=<dir>` bundles an already-built module from `<dir>` instead of running `dotnet build`, the
   same way `-PlspServerBuildDir` does for the server. CI's `build-rider-backend` job builds it and runs its unit
@@ -483,8 +483,8 @@ issue #566; still TODO:
   already covered above).
 - `StepUsagesCodeVisionProvider`/`ReqnrollFeatureInlayHintsController` — need a real
   `Editor`/`PsiFile` fixture (itself `Project`-scoped); the request/response plumbing they call
-  (`ReqnrollRequestSender`) is thin glue over `LspServer.sendRequestSync` with no independent
-  logic to unit-test.
+  (`ReqnrollRequestSender`) is thin glue over the suspend `LspServer.sendRequest`; its result mapping
+  (`LspRequestResult`, the rename/comment/format outcomes) is unit-tested, the wait itself is not.
 - Deferred: a full end-to-end functional test (real Rider sandbox, open a `.feature`
   file, confirm the LSP connection comes up and `reqnroll/*` notifications actually arrive)
   — expensive; revisit once there's been at least one live `runIde` verification pass to

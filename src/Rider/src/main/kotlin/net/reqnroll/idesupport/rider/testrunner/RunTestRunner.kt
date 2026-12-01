@@ -12,6 +12,7 @@ import com.jetbrains.rider.projectView.solution
 import net.reqnroll.idesupport.rider.actions.ReqnrollNotify
 import net.reqnroll.idesupport.rider.logging.ReqnrollDebugLogger
 import net.reqnroll.idesupport.rider.lsp.ReqnrollRequestSender
+import net.reqnroll.idesupport.rider.lsp.valueOrNull
 import net.reqnroll.idesupport.rider.lsp.lspUriToLocalPath
 import net.reqnroll.idesupport.rider.lsp.protocol.GetTestOutcomeResponse
 import net.reqnroll.idesupport.rider.lsp.protocol.ScenarioTestTargetItem
@@ -66,7 +67,7 @@ object RunTestRunner {
                 // Register before running: VSTest mode bakes the endpoint into the command line, and the
                 // MTP reporter finds it through the server's session breadcrumb. Without a registration
                 // the run still goes ahead, with the TRX or exit code as its only result.
-                val registration = ReqnrollRequestSender.registerTestRun(project)?.takeIf { it.success }
+                val registration = ReqnrollRequestSender.registerTestRun(project).valueOrNull()?.takeIf { it.success }
                 val strategy = DotnetTestModeStrategy.create(DotnetTestModeDetector.detect(projectFile), registration)
 
                 val fallbackResult = when (val outcome = runDotnetTest(projectFile, filter, strategy) { indicator.isCanceled }) {

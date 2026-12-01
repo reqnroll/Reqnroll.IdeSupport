@@ -10,6 +10,11 @@ supersedes the scope of
 kept unchanged as [Phase 1](#6-phases); its frontend half (§4, the `TEXT` registration) becomes a
 temporary shim that [Phase 4](#6-phases) removes.
 
+**Re-checked live on Rider 2026.3.0.2 (2026-11-30)** after the build moved to 2026.3: `.feature` breakpoints
+bind and stop, including an Outline step once per Examples row; Step Into Step Definition; the first tag-link
+Ctrl+click opens one tab; native folding; and the Phase 10 gutter marks and failed-step marks after a gutter run.
+The per-phase notes below still name 2026.2.3.1, where each was first checked.
+
 Facts marked *(verified)* were checked against this repository or the Rider 2026.2.3.1 binaries.
 Everything else is a design decision or an assumption listed in [§9](#9-not-verified).
 

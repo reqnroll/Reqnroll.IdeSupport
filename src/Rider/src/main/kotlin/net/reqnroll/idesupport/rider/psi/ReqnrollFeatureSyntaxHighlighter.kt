@@ -21,7 +21,7 @@ class ReqnrollFeatureSyntaxHighlighter(
 ) : SyntaxHighlighterBase() {
     override fun getHighlightingLexer(): Lexer = ReqnrollFeatureLexer(defaultLanguage)
 
-    override fun getTokenHighlights(tokenType: IElementType?): Array<TextAttributesKey> =
+    override fun getTokenHighlights(tokenType: IElementType): Array<TextAttributesKey> =
         attributesByType[tokenType]?.let { arrayOf(it) } ?: emptyArray()
 
     internal companion object {

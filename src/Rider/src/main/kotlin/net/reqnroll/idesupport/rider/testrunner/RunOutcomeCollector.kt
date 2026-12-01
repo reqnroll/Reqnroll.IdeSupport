@@ -2,6 +2,7 @@ package net.reqnroll.idesupport.rider.testrunner
 
 import com.intellij.openapi.project.Project
 import net.reqnroll.idesupport.rider.lsp.ReqnrollRequestSender
+import net.reqnroll.idesupport.rider.lsp.valueOrNull
 import net.reqnroll.idesupport.rider.lsp.protocol.GetTestOutcomeResponse
 import net.reqnroll.idesupport.rider.lsp.protocol.ScenarioTestTargetItem
 
@@ -36,7 +37,7 @@ internal object RunOutcomeCollector {
         val distinctMethods = targets.map { it.declaringTypeFullName to it.methodName }.distinct()
         repeat(OUTCOME_POLL_ATTEMPTS) { attempt ->
             val responses = distinctMethods.map { (type, method) ->
-                ReqnrollRequestSender.getTestOutcome(project, assemblyPath, type, method)
+                ReqnrollRequestSender.getTestOutcome(project, assemblyPath, type, method).valueOrNull()
             }
             usableOrNull(responses)?.let { usable -> return distinctMethods.zip(usable).toMap() }
             if (attempt < OUTCOME_POLL_ATTEMPTS - 1) Thread.sleep(OUTCOME_POLL_DELAY_MS)

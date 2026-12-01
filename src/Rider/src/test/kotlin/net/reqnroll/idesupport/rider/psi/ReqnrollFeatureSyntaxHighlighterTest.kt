@@ -35,7 +35,6 @@ class ReqnrollFeatureSyntaxHighlighterTest {
         assertTrue(highlighter.getTokenHighlights(ReqnrollFeatureTokenTypes.of(GherkinTokenKind.STEP_TEXT)).isEmpty())
         assertTrue(highlighter.getTokenHighlights(TokenType.WHITE_SPACE).isEmpty())
         assertTrue(highlighter.getTokenHighlights(ReqnrollFeatureTokenTypes.UNMATCHED).isEmpty())
-        assertTrue(highlighter.getTokenHighlights(null).isEmpty())
     }
 
     @Test
