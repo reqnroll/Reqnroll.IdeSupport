@@ -144,8 +144,8 @@ Scenario: Bindings found by the connector are reported with their method identit
 			Given a step on the second same-named class
 			Given a step the fixture never defines
 		"""
-	Then the feature step "a step on the second same-named class" is reported as bound within 30 seconds
-	And the feature step "a step the fixture never defines" is reported as unbound
+	Then the feature step "a step the fixture never defines" is reported as unbound within 30 seconds
+	And the feature step "a step on the second same-named class" is reported as bound
 	When step definitions are requested at line 3 column 10 in "Identity.feature"
 	Then the only step definition result is identified as "M:ReqnrollBindingsFixture.Identity.Second.SharedNameSteps.GivenAStep"
 	When go to hooks is requested at line 2 column 2 in "Identity.feature"

@@ -175,6 +175,21 @@ public static class LspClientExtensions
             .Returning<FindHooksResponse?>(ct);
 
     /// <summary>
+    /// Sends a <c>reqnroll/findHooks</c> request as a client that can navigate by method identity
+    /// does: with <c>includeUnresolved</c>, so hooks with no source file on this machine are returned.
+    /// </summary>
+    public static Task<FindHooksResponse?> RequestFindHooksIncludingUnresolvedAsync(
+        this ILanguageClient client, DocumentUri uri, int line, int character, CancellationToken ct = default)
+        => client.SendRequest("reqnroll/findHooks",
+                new FindHooksParams
+                {
+                    TextDocument      = new TextDocumentIdentifier { Uri = uri },
+                    Position          = new Position(line, character),
+                    IncludeUnresolved = true,
+                })
+            .Returning<FindHooksResponse?>(ct);
+
+    /// <summary>
     /// Sends a <c>textDocument/codeLens</c> request (F18 — Step Code Lens).
     /// Returns a CodeLens array for .cs files with step-binding attributes,
     /// or <see langword="null"/> for non-.cs files.

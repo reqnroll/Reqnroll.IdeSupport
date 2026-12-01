@@ -77,6 +77,57 @@ public class ExternalBindingNavigationTests
         symbol.Locations.Should().OnlyContain(l => l.IsInMetadata, "the binding comes from a referenced assembly");
     }
 
+    /// <summary>
+    /// The two supported ways a project gets a binding assembly it does not build, each named in
+    /// reqnroll.json: a DLL referenced by path, and a NuGet package (whose assemblies are often
+    /// strong-named). Either way the feature project's compilation holds the assembly as a metadata
+    /// reference from a file, and the connector reports the identity of the same assembly.
+    /// </summary>
+    [Theory]
+    [InlineData(@"lib", false)]                                                            // <Reference HintPath="lib\…">
+    [InlineData(@"packages\reqnroll.ideSupport.specs.bindings\1.0.0\lib\net10.0", false)]  // NuGet package
+    [InlineData(@"packages\reqnroll.ideSupport.specs.bindings\1.0.0\lib\net10.0", true)]   // strong-named NuGet package
+    public void Resolves_a_binding_in_an_assembly_referenced_from_a_file(string folder, bool strongNamed)
+    {
+        var bindingName = "Bindings" + Guid.NewGuid().ToString("N");
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary);
+        if (strongNamed)
+            options = options.WithPublicSign(true).WithCryptoPublicKey(
+                System.Collections.Immutable.ImmutableArray.Create(typeof(JObject).Assembly.GetName().GetPublicKey()));
+        var bindings = CSharpCompilation.Create(bindingName,
+            new[] { CSharpSyntaxTree.ParseText("[assembly: System.Reflection.AssemblyVersion(\"1.0.0.0\")]\n" + BindingSource) },
+            new[] { CoreLibrary },
+            options);
+
+        var root = Path.Combine(Path.GetTempPath(), "reqnroll-binding-ref-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(root, folder, bindingName + ".dll");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        try
+        {
+            bindings.Emit(path).Success.Should().BeTrue();
+            var featureProject = CSharpCompilation.Create("FeatureProject",
+                references: new[] { CoreLibrary, MetadataReference.CreateFromFile(path) });
+
+            // As the connector reports it: the loaded assembly's full name.
+            var publicKeyToken = strongNamed
+                ? string.Concat(typeof(JObject).Assembly.GetName().GetPublicKeyToken().Select(b => b.ToString("x2")))
+                : "null";
+            var identity = new BindingMethodIdentity(
+                $"{bindingName}, Version=1.0.0.0, Culture=neutral, PublicKeyToken={publicKeyToken}",
+                "M:Second.Steps.Bind(System.Int32)");
+
+            var symbol = BindingSymbolResolver.Resolve(featureProject, identity);
+
+            symbol.Should().NotBeNull();
+            symbol!.ContainingNamespace.ToDisplayString().Should().Be("Second");
+            symbol.Locations.Should().OnlyContain(l => l.IsInMetadata);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
     [Theory]
     [InlineData("M:First.Steps.Bind(System.String)")]   // no such overload
     [InlineData("T:First.Steps")]                       // not a method

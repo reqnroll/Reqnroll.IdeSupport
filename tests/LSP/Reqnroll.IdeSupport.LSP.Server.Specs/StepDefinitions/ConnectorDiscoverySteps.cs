@@ -60,6 +60,44 @@ public sealed class ConnectorDiscoverySteps
     }
 
     /// <summary>
+    /// Announces a project whose output assembly is the prebuilt <c>ReqnrollExternalBindingsFixture</c>,
+    /// with its <c>reqnroll.json</c> in the project folder, where the server looks for it. That
+    /// configuration names the two binding assemblies the fixture references: one as a DLL, one as a
+    /// NuGet package.
+    /// </summary>
+    [When("the project is announced with the prebuilt external bindings fixture")]
+    public async Task WhenTheProjectIsAnnouncedWithTheExternalBindingsFixture()
+    {
+        Skip.IfNot(FixtureDiscovery.IsExternalBindingsFixtureAvailable,
+            "The connector binaries and/or the ReqnrollExternalBindingsFixture assembly were not deployed " +
+            "next to the test host; build the solution so the specs' DeployDiscoveryAssets target runs.");
+
+        await _ctx.EnsureStartedAsync().ConfigureAwait(false);
+
+        var project = _ctx.RegisterProject(
+            LspScenarioContext.DefaultProjectFileName,
+            targetFrameworkMoniker: FixtureTargetFrameworkMoniker);
+        File.Copy(
+            Path.Combine(FixtureDiscovery.ExternalBindingsFixtureFolder, "reqnroll.json"),
+            Path.Combine(project.ProjectFolder, "reqnroll.json"),
+            overwrite: true);
+
+        _ctx.Harness.Client.SendProjectLoaded(new
+        {
+            workspaceFolder = _ctx.WorkspaceFolder,
+            projectFile = project.ProjectFile,
+            projectFolder = project.ProjectFolder,
+            outputAssemblyPath = FixtureDiscovery.ExternalBindingsFixtureAssemblyPath,
+            targetFrameworkMoniker = project.TargetFrameworkMoniker,
+            packageReferences = new object[]
+            {
+                new { packageId = "Reqnroll", version = "3.2.0", installPath = "" },
+                new { packageId = "Reqnroll.IdeSupport.Specs.PackagedBindings", version = "1.0.0", installPath = "" }
+            }
+        });
+    }
+
+    /// <summary>
     /// Announces a Reqnroll project whose output assembly exists but is not a valid assembly, so
     /// the real out-of-process connector starts and fails to load it.
     /// </summary>

@@ -22,6 +22,14 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.Navigation;
 /// multi-targeted project has one Roslyn project per target framework; each is tried in turn and the
 /// first that resolves the method is used, so the navigation does not depend on which framework is
 /// active.
+/// <para>
+/// Two shapes of binding assembly are supported, each named in <c>reqnroll.json</c>: a DLL referenced
+/// by path and a NuGet package. Both reach the compilation as metadata references from a file, and the
+/// connector reads the identity from the file it loaded. Assemblies with no file behind them (loaded
+/// from bytes, emitted at run time, inside a single-file bundle) are deliberately not supported: their
+/// bindings carry no identity, so they never reach this class. The identity is matched exactly, so the
+/// project must reference the assembly version that discovery loaded.
+/// </para>
 /// </remarks>
 internal static class ExternalBindingNavigator
 {

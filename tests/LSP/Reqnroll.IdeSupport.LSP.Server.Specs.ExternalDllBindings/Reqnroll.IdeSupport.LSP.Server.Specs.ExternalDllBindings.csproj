@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A Reqnroll binding assembly that the external-bindings fixture references as a plain DLL
+       (a <Reference> with a HintPath, not a project or package reference) and names in its
+       reqnroll.json, the way a project consumes a binding library built somewhere else.
+       It is built without a PDB, so discovery finds no source location for its bindings: the only
+       way to navigate to them is by their method identity. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <AssemblyName>ReqnrollExternalDllBindings</AssemblyName>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Reqnroll" Version="3.2.0" />
+  </ItemGroup>
+
+</Project>

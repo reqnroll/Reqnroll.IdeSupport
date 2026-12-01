@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The source of Reqnroll.IdeSupport.Specs.PackagedBindings.1.0.0.nupkg in ..\LocalNuGetFeed, a
+       Reqnroll binding package that the external-bindings fixture installs with a
+       <PackageReference> and names in its reqnroll.json.
+
+       This project is not part of the solution and nothing references it: the fixture restores the
+       committed package instead, because a package cannot be packed before the restore that needs
+       it. Like most published packages it carries no PDB, so its bindings have no source location.
+
+       To change it, edit the source, bump <Version> (NuGet caches a package by id and version, so
+       reusing a version keeps serving the old content), run
+         dotnet pack -c Release
+       and update the fixture's PackageReference to the new version. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsTestProject>false</IsTestProject>
+    <AssemblyName>ReqnrollPackagedBindings</AssemblyName>
+    <PackageId>Reqnroll.IdeSupport.Specs.PackagedBindings</PackageId>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <Authors>Reqnroll</Authors>
+    <Description>Test fixture for the Reqnroll IDE support specs. Not for use.</Description>
+    <DebugType>none</DebugType>
+    <IncludeSymbols>false</IncludeSymbols>
+    <Deterministic>true</Deterministic>
+    <PackageOutputPath>$(MSBuildThisFileDirectory)..\LocalNuGetFeed</PackageOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Reqnroll" Version="3.2.0" />
+  </ItemGroup>
+
+</Project>

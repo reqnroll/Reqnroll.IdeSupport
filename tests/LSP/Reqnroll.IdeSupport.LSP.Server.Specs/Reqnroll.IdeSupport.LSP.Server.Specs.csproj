@@ -41,6 +41,9 @@
     <ProjectReference Include="../Reqnroll.IdeSupport.LSP.Server.Specs.BindingsFixture/Reqnroll.IdeSupport.LSP.Server.Specs.BindingsFixture.csproj"
                       ReferenceOutputAssembly="false"
                       Private="false" />
+    <ProjectReference Include="../Reqnroll.IdeSupport.LSP.Server.Specs.ExternalBindingsFixture/Reqnroll.IdeSupport.LSP.Server.Specs.ExternalBindingsFixture.csproj"
+                      ReferenceOutputAssembly="false"
+                      Private="false" />
   </ItemGroup>
 
   <!-- Deploy the connector binaries (built next to the server) and the bindings fixture output
@@ -50,10 +53,12 @@
     <PropertyGroup>
       <_ServerConnectors>$(MSBuildThisFileDirectory)..\..\..\src\LSP\Reqnroll.IdeSupport.LSP.Server\bin\$(Configuration)\net10.0\win-x64\Connectors\</_ServerConnectors>
       <_FixtureOutput>$(MSBuildThisFileDirectory)..\Reqnroll.IdeSupport.LSP.Server.Specs.BindingsFixture\bin\$(Configuration)\net10.0\</_FixtureOutput>
+      <_ExternalBindingsFixtureOutput>$(MSBuildThisFileDirectory)..\Reqnroll.IdeSupport.LSP.Server.Specs.ExternalBindingsFixture\bin\$(Configuration)\net10.0\</_ExternalBindingsFixtureOutput>
     </PropertyGroup>
     <ItemGroup>
       <_ConnectorFiles Include="$(_ServerConnectors)**\*.*" />
       <_FixtureFiles Include="$(_FixtureOutput)**\*.*" />
+      <_ExternalBindingsFixtureFiles Include="$(_ExternalBindingsFixtureOutput)**\*.*" />
     </ItemGroup>
     <Copy SourceFiles="@(_ConnectorFiles)"
           DestinationFiles="@(_ConnectorFiles->'$(OutDir)Connectors\%(RecursiveDir)%(Filename)%(Extension)')"
@@ -63,6 +68,10 @@
           DestinationFiles="@(_FixtureFiles->'$(OutDir)Fixtures\Bindings\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true"
           Condition="Exists('$(_FixtureOutput)')" />
+    <Copy SourceFiles="@(_ExternalBindingsFixtureFiles)"
+          DestinationFiles="@(_ExternalBindingsFixtureFiles->'$(OutDir)Fixtures\ExternalBindings\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true"
+          Condition="Exists('$(_ExternalBindingsFixtureOutput)')" />
   </Target>
 
 </Project>

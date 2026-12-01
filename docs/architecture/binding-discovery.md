@@ -213,7 +213,11 @@ in different namespaces apart; the identity can.
   type's assembly cannot make it throw. The token is cross-checked against the reported declaring type.
 - **What has none.** Methods Reqnroll never binds: generic methods, methods of generic types, special-name methods, and
   parameter types with no ID form (function pointers, generic parameters). Closed generic parameter types
-  (`List<Book>`, `int?`) do get one, since step argument transformations produce them.
+  (`List<Book>`, `int?`) do get one, since step argument transformations produce them. Bindings in an assembly with no
+  file behind it (loaded from bytes, emitted at run time, inside a single-file bundle) have none either, since dnlib reads
+  the file; computing the identity by reflection inside the test assembly's load context would cover them, but they are
+  deliberately out of scope. The supported external shapes, a DLL referenced by path and a NuGet package, are both
+  loaded from files.
 - **Never a reason to fail.** Any error computing an identity leaves that binding without one; discovery goes on.
   Older connectors and the Roslyn path send none, and `BindingImporter` treats a malformed identity as absent.
 - **Consumers.** `BindingImporter` shares a `ProjectBindingImplementation` between the bindings of one method by
@@ -263,3 +267,4 @@ in different namespaces apart; the identity can.
 | Parser, scope normalizer, importer, scope parity (`ScopeParityTests`) | `tests/LSP/Reqnroll.IdeSupport.LSP.Core.Tests/Bindings`, plus `…LSP.Connector.Tests` |
 | Discovery service, routing, gating, provider | `tests/LSP/Reqnroll.IdeSupport.LSP.Server.Tests/Discovery` |
 | Roslyn and reflection end to end through a simulated client | `tests/LSP/Reqnroll.IdeSupport.LSP.Server.Specs/Features/Discovery`, using `…Specs.BindingsFixture` |
+| External binding assemblies (DLL by path, NuGet package) | `…Specs/Features/Navigation/ExternalBindingNavigation.feature`, using `…Specs.ExternalBindingsFixture` |

@@ -133,6 +133,21 @@ target framework's project in turn), accepting only a single method from the exa
 its settings. Go to Hooks asks for such hooks with `includeUnresolved` and opens them the same way, through the picker
 when there are several. VS Code and Rider still show these rows as not on this machine.
 
+Navigation by identity supports two ways of bringing in a binding assembly the solution does not build, each named in
+`reqnroll.json`'s `bindingAssemblies`:
+
+- **A DLL referenced by path** (`<Reference>` with a `HintPath`). The build copies it next to the test assembly.
+- **A NuGet package** (`<PackageReference>`). The connector loads it from the output folder when the build copied it
+  there, and otherwise from the NuGet cache through the test assembly's `deps.json`.
+
+In both cases the connector reads the identity from the file the test assembly's load context loaded. Assemblies with no
+file behind them (loaded from bytes, emitted at run time, or inside a single-file bundle) are deliberately not supported:
+their bindings get no identity, so they show as not on this machine. The project must also reference the same assembly
+version that was loaded at discovery, because the identity is matched exactly; a binding redirect or a transitive upgrade
+to a newer version makes the navigation fail with a status-bar message. `Features/Navigation/ExternalBindingNavigation.feature`
+covers both shapes end to end against `…Specs.ExternalBindingsFixture`, which references `…Specs.ExternalDllBindings` as a
+DLL and `Reqnroll.IdeSupport.Specs.PackagedBindings` from the committed package in `tests/LSP/LocalNuGetFeed`.
+
 Because Visual Studio's own navigation goes through `findStepDefinitions`, a `textDocument/definition` request there is
 almost always the editor's provider falling through on hover; the response is still needed (Peek, the hover underline, F12
 before initialization), so the behaviour flag `NavigatesStepsViaFindStepDefinitions` gates only telemetry.

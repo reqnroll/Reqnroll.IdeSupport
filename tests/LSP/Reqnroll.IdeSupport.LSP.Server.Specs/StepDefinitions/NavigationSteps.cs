@@ -118,6 +118,36 @@ public sealed class NavigationSteps
         item.MethodIdentity.AssemblyIdentity.Should().StartWith("ReqnrollBindingsFixture,");
     }
 
+    [Then(@"the only step definition result has no local source and is identified as ""(.*)"" in the ""(.*)"" assembly")]
+    public void ThenTheOnlyStepDefinitionResultIsIdentifiedOnly(string documentationCommentId, string assemblyName)
+    {
+        _ctx.LastFindStepDefinitions.Should().NotBeNull();
+        var item = _ctx.LastFindStepDefinitions!.Items.Should().ContainSingle().Subject;
+        item.SourceFile.Should().BeNullOrEmpty("the binding assembly carries no PDB, so no source location is known");
+        item.MethodIdentity.Should().NotBeNull("the method identity is the only way to navigate to this binding");
+        item.MethodIdentity!.DocumentationCommentId.Should().Be(documentationCommentId);
+        item.MethodIdentity.AssemblyIdentity.Should().StartWith(assemblyName + ", Version=1.0.0.0,");
+    }
+
+    [When(@"go to hooks, including hooks with no local source, is requested at line (\d+) column (\d+) in ""(.*)""")]
+    public async Task WhenFindHooksIncludingUnresolvedIsRequestedAt(int line, int column, string fileName)
+    {
+        _ctx.LastFindHooks = await _ctx.Harness.Client
+            .RequestFindHooksIncludingUnresolvedAsync(_ctx.UriFor(fileName), line, column)
+            .ConfigureAwait(false);
+    }
+
+    [Then(@"the hook results include a hook with no local source identified as ""(.*)"" in the ""(.*)"" assembly")]
+    public void ThenTheHookResultsIncludeAnUnresolvedHookIdentifiedAs(string documentationCommentId, string assemblyName)
+    {
+        _ctx.LastFindHooks.Should().NotBeNull();
+        _ctx.LastFindHooks!.Hooks.Should().Contain(h =>
+            !h.IsResolved &&
+            h.MethodIdentity != null &&
+            h.MethodIdentity.DocumentationCommentId == documentationCommentId &&
+            h.MethodIdentity.AssemblyIdentity.StartsWith(assemblyName + ", Version=1.0.0.0,"));
+    }
+
     [Then(@"the hook results include a hook identified as ""(.*)""")]
     public void ThenTheHookResultsIncludeAHookIdentifiedAs(string documentationCommentId)
     {
