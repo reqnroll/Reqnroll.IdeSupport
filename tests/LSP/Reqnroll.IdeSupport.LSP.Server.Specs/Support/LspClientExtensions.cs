@@ -152,6 +152,17 @@ public static class LspClientExtensions
                 })
             .Returning<FindStepUsagesResponse?>(ct);
 
+    /// <summary>Sends a <c>reqnroll/findStepDefinitions</c> request: the bindings of the step at the position.</summary>
+    public static Task<FindStepDefinitionsResponse?> RequestFindStepDefinitionsAsync(
+        this ILanguageClient client, DocumentUri uri, int line, int character, CancellationToken ct = default)
+        => client.SendRequest("reqnroll/findStepDefinitions",
+                new TextDocumentPositionParams
+                {
+                    TextDocument = new TextDocumentIdentifier { Uri = uri },
+                    Position     = new Position(line, character),
+                })
+            .Returning<FindStepDefinitionsResponse?>(ct);
+
     /// <summary>Sends a <c>reqnroll/findHooks</c> request (F17 — Hook Navigation).</summary>
     public static Task<FindHooksResponse?> RequestFindHooksAsync(
         this ILanguageClient client, DocumentUri uri, int line, int character, CancellationToken ct = default)
@@ -160,6 +171,21 @@ public static class LspClientExtensions
                 {
                     TextDocument = new TextDocumentIdentifier { Uri = uri },
                     Position     = new Position(line, character),
+                })
+            .Returning<FindHooksResponse?>(ct);
+
+    /// <summary>
+    /// Sends a <c>reqnroll/findHooks</c> request as a client that can navigate by method identity
+    /// does: with <c>includeUnresolved</c>, so hooks with no source file on this machine are returned.
+    /// </summary>
+    public static Task<FindHooksResponse?> RequestFindHooksIncludingUnresolvedAsync(
+        this ILanguageClient client, DocumentUri uri, int line, int character, CancellationToken ct = default)
+        => client.SendRequest("reqnroll/findHooks",
+                new FindHooksParams
+                {
+                    TextDocument      = new TextDocumentIdentifier { Uri = uri },
+                    Position          = new Position(line, character),
+                    IncludeUnresolved = true,
                 })
             .Returning<FindHooksResponse?>(ct);
 
