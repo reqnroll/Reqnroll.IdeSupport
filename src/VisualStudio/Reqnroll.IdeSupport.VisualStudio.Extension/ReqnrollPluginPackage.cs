@@ -310,30 +310,35 @@ public sealed class ReqnrollPluginPackage : AsyncPackage, IOleCommandTarget
 
             // Lifecycle.Extension.Loaded and the day-of-use count wait until the language server
             // reports a project that uses Reqnroll, so a solution without Reqnroll is not counted.
-            // Not awaited: that may be never.
-            _ = JoinableTaskFactory.RunAsync(async () =>
+            // The gate runs this on the thread that read the server's notification, so it only
+            // starts the work.
+            ReqnrollProjectTelemetryGate.Shared.OnOpened(() =>
             {
-                try
+                if (DisposalToken.IsCancellationRequested)
+                    return;
+                _ = JoinableTaskFactory.RunAsync(async () =>
                 {
-                    await ReqnrollProjectTelemetryGate.Shared.WaitUntilOpenAsync(DisposalToken);
-                    await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+                    try
+                    {
+                        await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
 
-                    // Restores the legacy "Lifecycle.Extension.Loaded" signal (from the legacy
-                    // MonitoringService.MonitorOpenProjectSystem, which also triggered the welcome
-                    // flow itself — here that happens explicitly above, so this call is telemetry-only).
-                    telemetryService.MonitorOpenProjectSystem(ideScope);
+                        // Restores the legacy "Lifecycle.Extension.Loaded" signal (from the legacy
+                        // MonitoringService.MonitorOpenProjectSystem, which also triggered the welcome
+                        // flow itself — here that happens explicitly above, so this call is telemetry-only).
+                        telemetryService.MonitorOpenProjectSystem(ideScope);
 
-                    _logger.LogInfo("RunWelcomeServiceAsync: Reqnroll project detected; recording the day of use.");
-                    welcomeService.OnReqnrollProjectDetected(ideScope);
-                }
-                catch (OperationCanceledException)
-                {
-                    // VS closed before a Reqnroll project was seen.
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogException(ex, "RunWelcomeServiceAsync: lifecycle start failed");
-                }
+                        _logger.LogInfo("RunWelcomeServiceAsync: Reqnroll project detected; recording the day of use.");
+                        welcomeService.OnReqnrollProjectDetected(ideScope);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // VS is closing.
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogException(ex, "RunWelcomeServiceAsync: lifecycle start failed");
+                    }
+                });
             });
         }
         catch (Exception ex)

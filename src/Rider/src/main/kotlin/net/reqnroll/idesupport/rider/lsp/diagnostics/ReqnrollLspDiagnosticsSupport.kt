@@ -15,10 +15,15 @@ import org.eclipse.lsp4j.Diagnostic
  * `return diagnostic.message` with no HTML conversion at all. `XmlStringUtil.wrapInHtmlLines` builds
  * `<html><nobr>line1</nobr><br><nobr>line2</nobr>...</html>`, giving each line its own row regardless
  * of client whitespace handling.
+ *
+ * Only plain-text messages are rewritten. A `MarkupContent` message is already formatted by the server, so it
+ * is left to the platform.
  */
 class ReqnrollLspDiagnosticsSupport : LspDiagnosticsSupport() {
     override fun getTooltip(diagnostic: Diagnostic): String {
-        val lines = diagnostic.message
+        val message = diagnostic.message
+        if (message == null || !message.isLeft) return super.getTooltip(diagnostic)
+        val lines = message.left
             .split(Regex("\r\n|\r|\n"))
             .map { XmlStringUtil.escapeString(it) as CharSequence }
             .toTypedArray()
