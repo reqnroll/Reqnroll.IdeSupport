@@ -21,7 +21,6 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
     private readonly IIdeScope _ideScope;
     private readonly IIdeSupportLogger _logger;
     private readonly IMediator _mediator;
-    private readonly ILspTelemetryService? _telemetryService;
 
     private readonly ConcurrentDictionary<string, LspProjectScope> _scopes
         = new(StringComparer.OrdinalIgnoreCase);
@@ -33,12 +32,11 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
 
     /// <summary>Initializes a new instance of the <see cref="LspWorkspaceScopeManager"/> class.</summary>
     public LspWorkspaceScopeManager(
-        IIdeScope ideScope, IIdeSupportLogger logger, IMediator mediator, ILspTelemetryService? telemetryService = null)
+        IIdeScope ideScope, IIdeSupportLogger logger, IMediator mediator)
     {
         _ideScope  = ideScope;
         _logger    = logger;
         _mediator  = mediator;
-        _telemetryService = telemetryService;
         _membershipIndex = new MembershipIndex(logger, mediator, FindProjectByKey);
     }
 
@@ -119,28 +117,9 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
             // ProjectDiscovered subscribers (BindingRegistryProviderRouter) create the
             // per-project provider and trigger the initial discovery, so no explicit
             // refresh is needed here for a brand-new project.
+            // Project.Opened is not sent here: ProjectTelemetryRelevance, a ProjectDiscovered
+            // subscriber, sends it once the project is known to use Reqnroll.
             ProjectDiscovered?.Invoke(project);
-
-            // Telemetry: the design doc's OpenProject event had no
-            // caller anywhere in the LSP-era architecture -- its only implementation,
-            // ProjectSettingsProvider, is legacy infrastructure never instantiated under
-            // src/LSP. Firing it here, server-side, covers VS/VS Code/Rider from one place
-            // (unlike OpenFeatureFile's per-client fix) and only on first discovery, not
-            // every projectLoaded re-send (e.g. VS's post-build resend, handled in the `else`
-            // branch below). FeatureFileCount is best-effort: the membership baseline
-            // (reqnroll/projectFiles) may not have arrived yet at this exact moment -- see the
-            // deferred-rescan handling below -- so null means "not yet known" rather than zero.
-            _telemetryService?.SendEvent(TelemetryEvents.ProjectOpened, new()
-            {
-                ["FeatureFileCount"] = HasBaselineForProject(project)
-                    ? GetIndexedFeatureFiles(project).Count
-                    : (int?)null,
-                // The cross-IDE project profile. Reqnroll
-                // version arrives on the first Project.Discovery.Executed event,
-                // where the connector reports them authoritatively.
-                ["ProjectTargetFramework"] = project.TargetFrameworkMonikers,
-                ["ProgrammingLanguage"] = ProjectProfileTelemetry.GetProgrammingLanguage(project.ProjectFullName),
-            });
         }
         else
         {

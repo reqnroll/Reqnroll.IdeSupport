@@ -165,6 +165,9 @@ public static class ServiceCollectionExtensions
             // Sends reqnroll/reqnrollProjectDetected once the first project that uses Reqnroll is
             // seen; clients hold their non-error telemetry until then.
             .AddSingleton<ReqnrollProjectPresenceNotifier>()
+            // Decides per project whether Project.Opened and the Roslyn Project.Discovery.Executed
+            // may be sent, and sends Project.Opened when a project first counts as Reqnroll.
+            .AddSingleton<IProjectTelemetryRelevance, ProjectTelemetryRelevance>()
             .AddSingleton<BindingRegistryProviderRouter>()
             .AddSingleton<IProjectBindingRegistryLookup>(sp => sp.GetRequiredService<BindingRegistryProviderRouter>())
             // Per-project tag index feeding tag completion: tags in use across the

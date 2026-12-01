@@ -117,6 +117,10 @@ sequenceDiagram
   server start-failure events are never held; the consent gates above still apply to them. The gate is per server
   session: each client closes it again when it starts a new server process (a VS solution swap, a VS Code restart, a
   Rider server start), and Rider keeps one gate per open solution. Details: the inventory's "Reqnroll-project gate".
+- **Project-scoped events only for Reqnroll projects.** Inside an open session the server still sends `Project.Opened`
+  and the Roslyn `Project.Discovery.Executed` only for projects that use Reqnroll, own a feature file or have a binding
+  (`ProjectTelemetryRelevance`; `ide.reqnroll.isReqnrollProject` overrides). `Project.Opened` is sent when a project
+  first qualifies, not when it is registered. Details: the inventory's "Per-project gate".
 - Every event and its fields is documented in the public inventory.
 
 ## 7. Pitfalls and design decisions

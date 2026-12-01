@@ -35,18 +35,28 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
     private readonly IIdeSupportLogger _logger;
     private readonly ICSharpFileTextCache _csharpFileTextCache;
     private readonly ILspTelemetryService? _telemetryService;
+    private readonly IProjectTelemetryRelevance? _telemetryRelevance;
 
     /// <summary>Initializes a new instance of the <see cref="CSharpBindingDiscoveryService"/> class.</summary>
+    /// <param name="scopeManager">Resolves the projects that own a file.</param>
+    /// <param name="logger">Logger.</param>
+    /// <param name="csharpFileTextCache">Live text of open <c>.cs</c> buffers.</param>
+    /// <param name="telemetryService">Receives the Roslyn <c>Project.Discovery.Executed</c> event.</param>
+    /// <param name="telemetryRelevance">
+    /// Decides which owners the event may report on. When omitted, every owner counts.
+    /// </param>
     public CSharpBindingDiscoveryService(
         ILspWorkspaceScopeManager scopeManager,
         IIdeSupportLogger logger,
         ICSharpFileTextCache csharpFileTextCache,
-        ILspTelemetryService? telemetryService = null)
+        ILspTelemetryService? telemetryService = null,
+        IProjectTelemetryRelevance? telemetryRelevance = null)
     {
         _scopeManager = scopeManager;
         _logger = logger;
         _csharpFileTextCache = csharpFileTextCache;
         _telemetryService = telemetryService;
+        _telemetryRelevance = telemetryRelevance;
     }
 
     /// <summary>Resolves the project(s) that own <paramref name="uri"/> via the membership index, re-parses the given source text into each project's binding registry, and emits a discovery telemetry event.</summary>
@@ -127,19 +137,32 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
         if (!appliedToAnyProject)
             return;
 
-        // Telemetry: Roslyn discovery event (membership index / telemetry design §2.3). 
+        // Telemetry: Roslyn discovery event (membership index / telemetry design §2.3), reported
+        // only for the patched projects (owners and their consumers) that use Reqnroll. Each one
+        // is re-checked after the patch, so the parse that finds a project's first binding is
+        // reported too.
+        var reportedProjects = targets
+            .Where(p => _telemetryRelevance is null || _telemetryRelevance.Evaluate(p) == ProjectTelemetryState.Yes)
+            .ToList();
+        if (reportedProjects.Count == 0)
+        {
+            _logger.LogVerbose(
+                $"[Roslyn] '{uri}': no patched project uses Reqnroll; not reporting discovery telemetry.");
+            return;
+        }
+
         var triggerContext = isOpen ? "csOpen" : "csEdit";
         var roslynProperties = new Dictionary<string, object?>
         {
             ["DiscoverySource"] = "Roslyn",
             ["TriggerContext"] = triggerContext,
             ["IsFailed"] = false,
-            ["ProjectCount"] = targets.Count,
-            ["ProjectTargetFramework"] = owners.FirstOrDefault()?.TargetFrameworkMonikers,
+            ["ProjectCount"] = reportedProjects.Count,
+            ["ProjectTargetFramework"] = reportedProjects[0].TargetFrameworkMonikers,
         };
         // Binding counts so every discovery variant carries them. Taken from the first
-        // owner's registry after the patch, matching how ProjectTargetFramework is chosen above.
-        if (owners.FirstOrDefault() is { } firstOwner
+        // reported project's registry after the patch, matching how ProjectTargetFramework is chosen above.
+        if (reportedProjects[0] is { } firstOwner
             && firstOwner.Properties.TryGetValue(typeof(ConnectorBindingRegistryProvider), out var ownerProvider)
             && ownerProvider is ConnectorBindingRegistryProvider { Current: var registry })
         {
