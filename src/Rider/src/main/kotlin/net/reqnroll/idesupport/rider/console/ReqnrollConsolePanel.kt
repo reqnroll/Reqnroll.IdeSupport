@@ -8,9 +8,9 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindow
+import net.reqnroll.idesupport.rider.logging.ReqnrollConsoleEntry
 import net.reqnroll.idesupport.rider.logging.ReqnrollConsoleSink
 import net.reqnroll.idesupport.rider.logging.ReqnrollDebugLogger
-import java.time.Instant
 import javax.swing.JComponent
 
 /**
@@ -41,12 +41,13 @@ class ReqnrollConsolePanel(project: Project, private val toolWindow: ToolWindow)
     }
 
     /** [ReqnrollDebugLogger] callback — may arrive on any thread, so printing is always dispatched to the EDT. */
-    override fun accept(level: String, message: String, throwable: Throwable?) {
+    override fun accept(entry: ReqnrollConsoleEntry, isReplay: Boolean) {
+        val (timestamp, level, message, throwable) = entry
         ApplicationManager.getApplication().invokeLater {
             if (Disposer.isDisposed(toolWindow.disposable)) return@invokeLater
 
             val contentType = contentTypeForLevel(level)
-            console.print("${ReqnrollDebugLogger.formatLine(Instant.now(), level, message)}\n", contentType)
+            console.print("${ReqnrollDebugLogger.formatLine(timestamp, level, message)}\n", contentType)
             if (throwable != null) {
                 console.print(
                     throwable.stackTraceToString().trimEnd().prependIndent("    ") + "\n",
@@ -57,7 +58,9 @@ class ReqnrollConsolePanel(project: Project, private val toolWindow: ToolWindow)
             // Warning-or-worse auto-activates the tool window, matching VsOutputPaneLogger's
             // ShouldActivate on the VS side and VS Code's autoShowOnWarnOrError — a plain
             // Info entry (e.g. "LSP client connected") is written but doesn't steal focus.
-            if (level != "Info") {
+            // Replayed history never activates: the window is already being opened or restored,
+            // and an old warning shouldn't pull focus.
+            if (!isReplay && level != "Info") {
                 toolWindow.activate(null)
             }
         }

@@ -27,7 +27,7 @@ public static class ReqnrollLogPaths
     /// <summary>
     /// Resolves the Reqnroll application directory for the current OS (<c>%LOCALAPPDATA%\Reqnroll</c>
     /// on Windows, etc.) — the shared root that also holds non-log state such as
-    /// <c>test-outcomes.json</c> and the telemetry <c>userid</c> file. Log files themselves live one
+    /// <c>test-outcomes.json</c> and the Visual Studio telemetry <c>installationid</c> file. Log files themselves live one
     /// level deeper, under <see cref="ResolveLogDirectory()"/> — use this instead of
     /// that when what's being resolved isn't actually a log.
     /// </summary>
@@ -40,7 +40,7 @@ public static class ReqnrollLogPaths
     /// <summary>
     /// Resolves the Reqnroll <c>logs</c> directory for the current OS and prunes stale log files in
     /// it. This is <see cref="ResolveApplicationDirectory()"/> plus a <c>logs</c> segment, which keeps log
-    /// files apart from unrelated persisted state (test outcomes, the telemetry user id) in the
+    /// files apart from unrelated persisted state (test outcomes, the telemetry installation id) in the
     /// application directory.
     /// </summary>
     public static string ResolveLogDirectory()

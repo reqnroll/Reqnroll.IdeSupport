@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using AwesomeAssertions;
 using AwesomeAssertions.Execution;
@@ -24,7 +25,8 @@ namespace Reqnroll.IdeSupport.VisualStudio.Tests.LspInterception;
 /// was extracted as a pure static method specifically so the one piece of testable logic (bundled
 /// server exe path resolution) has coverage independent of process/VS-host concerns.
 /// The start-failure cleanup test uses the internal constructor's launch seams instead:
-/// a stand-in <c>cmd.exe</c> for the server and a pipe factory that throws.
+/// a stand-in <c>cmd.exe</c> for the server and a pipe factory that throws. The relaunch tests use a
+/// stand-in <c>sort.exe</c> behind a real pipe (see <c>RelaunchHarness</c>).
 /// </summary>
 public class LspServerConnectionServiceTests
 {
@@ -149,7 +151,8 @@ public class LspServerConnectionServiceTests
                 inspectorLogger = sendInterceptors.OfType<LspInspectorLogger>().Single();
                 throw new InvalidOperationException("Simulated pipe construction failure.");
             },
-            isInspectorLogEnabled: () => true);
+            isInspectorLogEnabled: () => true,
+            relaunchHold: new ServerRelaunchHold());
 
         try
         {
@@ -248,7 +251,8 @@ public class LspServerConnectionServiceTests
                 created     = send.OfType<LspInspectorLogger>().SingleOrDefault();
                 throw new InvalidOperationException("Simulated pipe construction failure.");
             },
-            isInspectorLogEnabled: () => enabled);
+            isInspectorLogEnabled: () => enabled,
+            relaunchHold: new ServerRelaunchHold());
 
         try
         {
@@ -272,5 +276,211 @@ public class LspServerConnectionServiceTests
             if (created is not null)
                 try { File.Delete(created.LogFilePath); } catch { /* best-effort */ }
         }
+    }
+
+    [Fact]
+    public void ReadExit_gives_the_exit_code_and_time_of_an_exited_process_and_nothing_otherwise()
+    {
+        using var exited = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c exit 7")
+        {
+            UseShellExecute = false,
+            CreateNoWindow  = true,
+        })!;
+        exited.WaitForExit(10_000).Should().BeTrue();
+
+        var (exitCode, exitTimeUtc) = LspServerConnectionService.ReadExit(exited);
+
+        using (new AssertionScope())
+        {
+            exitCode.Should().Be(7);
+            exitTimeUtc.Should().NotBeNull();
+            exitTimeUtc!.Value.Kind.Should().Be(DateTimeKind.Utc);
+            LspServerConnectionService.ReadExit(null).Should().Be(((int?)null, (DateTime?)null));
+        }
+    }
+
+    [Fact]
+    public async Task A_relaunch_after_the_server_was_terminated_from_outside_waits_for_the_settle_time()
+    {
+        var settle = TimeSpan.FromMilliseconds(600);
+        using var harness = new RelaunchHarness(new ServerRelaunchHold(settle, TimeSpan.FromSeconds(30)));
+
+        (await harness.Service.GetConnectionAsync()).Should().NotBeNull();
+        var terminatedAt = harness.TerminateCurrentServer(ServerRelaunchHold.HostTerminatedExitCode);
+
+        var relaunched = await harness.Service.GetConnectionAsync();
+
+        using (new AssertionScope())
+        {
+            relaunched.Should().NotBeNull("the hold delays the relaunch, it does not refuse it");
+            harness.LaunchTimes.Should().HaveCount(2);
+            // ExitTime has coarser resolution than Stopwatch, so allow a little slack.
+            (harness.LaunchTimes[1] - terminatedAt).Should().BeGreaterThan(settle - TimeSpan.FromMilliseconds(100));
+        }
+    }
+
+    [Fact]
+    public async Task A_relaunch_after_an_ordinary_crash_is_not_held()
+    {
+        using var harness = new RelaunchHarness(new ServerRelaunchHold(TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30)));
+
+        (await harness.Service.GetConnectionAsync()).Should().NotBeNull();
+        harness.TerminateCurrentServer(unchecked((int)0xE0434352));
+
+        var relaunch = harness.Service.GetConnectionAsync();
+        var finished = await Task.WhenAny(relaunch, Task.Delay(TimeSpan.FromSeconds(10)));
+
+        using (new AssertionScope())
+        {
+            finished.Should().BeSameAs(relaunch, "only a host termination or a session end holds a relaunch");
+            (await relaunch).Should().NotBeNull();
+            harness.LaunchTimes.Should().HaveCount(2);
+        }
+    }
+
+    [Fact]
+    public async Task A_held_relaunch_starts_no_process_when_Visual_Studio_shuts_down_meanwhile()
+    {
+        var hold = new ServerRelaunchHold(TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+        using var harness = new RelaunchHarness(hold);
+
+        (await harness.Service.GetConnectionAsync()).Should().NotBeNull();
+        hold.OnSessionEnding(DateTime.UtcNow);
+        harness.TerminateCurrentServer(ServerRelaunchHold.HostTerminatedExitCode);
+
+        var relaunch = harness.Service.GetConnectionAsync();
+        await Task.Delay(TimeSpan.FromMilliseconds(400));
+        harness.LaunchTimes.Should().HaveCount(1, "the relaunch is still being held");
+
+        harness.Service.Dispose();
+        var finished = await Task.WhenAny(relaunch, Task.Delay(TimeSpan.FromSeconds(10)));
+
+        using (new AssertionScope())
+        {
+            finished.Should().BeSameAs(relaunch, "disposing ends the hold");
+            (await relaunch).Should().BeNull();
+            harness.LaunchTimes.Should().HaveCount(1, "no process may be started once the service is disposed");
+        }
+    }
+
+    [Fact]
+    public void Without_a_host_termination_or_a_session_end_a_relaunch_is_not_held()
+    {
+        var hold = new ServerRelaunchHold(TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(30));
+        var now = new DateTime(2026, 11, 9, 9, 55, 40, DateTimeKind.Utc);
+
+        using (new AssertionScope())
+        {
+            hold.HoldUntil(previousExitCode: null, previousExitUtc: null, now).Should().BeNull();
+            hold.HoldUntil(unchecked((int)0xE0434352), now, now).Should().BeNull();
+            hold.HoldUntil(0, now, now).Should().BeNull();
+        }
+    }
+
+    [Fact]
+    public void A_host_terminated_exit_holds_a_relaunch_for_the_settle_time_after_the_exit()
+    {
+        var hold = new ServerRelaunchHold(TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(30));
+        var exit = new DateTime(2026, 11, 9, 9, 55, 40, DateTimeKind.Utc);
+
+        using (new AssertionScope())
+        {
+            hold.HoldUntil(ServerRelaunchHold.HostTerminatedExitCode, exit, exit.AddMilliseconds(100))
+                .Should().Be(exit.AddSeconds(3));
+            hold.HoldUntil(ServerRelaunchHold.HostTerminatedExitCode, exit, exit.AddSeconds(3)).Should().BeNull();
+            // Without an exit time, the settle time counts from now.
+            hold.HoldUntil(ServerRelaunchHold.HostTerminatedExitCode, null, exit).Should().Be(exit.AddSeconds(3));
+        }
+    }
+
+    [Fact]
+    public void A_session_end_holds_any_relaunch_and_outlasts_a_shorter_settle_time()
+    {
+        var hold = new ServerRelaunchHold(TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(30));
+        var sessionEnding = new DateTime(2026, 11, 9, 9, 55, 40, DateTimeKind.Utc);
+        hold.OnSessionEnding(sessionEnding);
+
+        using (new AssertionScope())
+        {
+            hold.HoldUntil(null, null, sessionEnding.AddSeconds(1)).Should().Be(sessionEnding.AddSeconds(30));
+            hold.HoldUntil(ServerRelaunchHold.HostTerminatedExitCode, sessionEnding, sessionEnding.AddSeconds(1))
+                .Should().Be(sessionEnding.AddSeconds(30));
+            // A cancelled log off does not keep the server down: the hold expires.
+            hold.HoldUntil(null, null, sessionEnding.AddSeconds(30)).Should().BeNull();
+        }
+    }
+
+    /// <summary>
+    /// A service whose "server" is <c>sort.exe</c>, which reads stdin silently until it closes, behind a real
+    /// <see cref="LspInterceptingPipe"/>, so a launch succeeds and the process can then be ended with a chosen
+    /// exit code to drive a relaunch.
+    /// </summary>
+    private sealed class RelaunchHarness : IDisposable
+    {
+        private readonly List<Process> _watchers = new();
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+
+        public RelaunchHarness(ServerRelaunchHold hold)
+        {
+#pragma warning disable VSSDK005 // No VS host here: there is no ThreadHelper singleton to share.
+            var joinableTaskFactory = new JoinableTaskContext().Factory;
+#pragma warning restore VSSDK005
+            Service = new LspServerConnectionService(
+                NullLogger<LspServerConnectionService>.Instance,
+                NullLoggerFactory.Instance,
+                new StepCodeLensState(),
+                joinableTaskFactory,
+                serverExe: typeof(LspServerConnectionServiceTests).Assembly.Location,
+                startProcess: psi =>
+                {
+                    psi.FileName  = Path.Combine(Environment.SystemDirectory, "sort.exe");
+                    psi.Arguments = "";
+                    var process = Process.Start(psi)!;
+                    lock (_watchers)
+                    {
+                        LaunchTimes.Add(_clock.Elapsed);
+                        _watchers.Add(Process.GetProcessById(process.Id));
+                    }
+                    return process;
+                },
+                createInterceptingPipe: (serverPipe, send, receive, logger) => new LspInterceptingPipe(serverPipe, send, receive, logger),
+                isInspectorLogEnabled: () => false,
+                relaunchHold: hold);
+        }
+
+        public LspServerConnectionService Service { get; }
+
+        /// <summary>When each server process was started, measured from the harness's creation.</summary>
+        public List<TimeSpan> LaunchTimes { get; } = new();
+
+        /// <summary>Ends the newest server process with <paramref name="exitCode"/> and returns when that happened.</summary>
+        public TimeSpan TerminateCurrentServer(int exitCode)
+        {
+            Process current;
+            lock (_watchers)
+                current = _watchers[_watchers.Count - 1];
+
+            TerminateProcess(current.Handle, unchecked((uint)exitCode)).Should().BeTrue();
+            var terminatedAt = _clock.Elapsed;
+            current.WaitForExit(10_000).Should().BeTrue();
+            current.ExitCode.Should().Be(exitCode);
+            return terminatedAt;
+        }
+
+        public void Dispose()
+        {
+            Service.Dispose();
+            lock (_watchers)
+            {
+                foreach (var watcher in _watchers)
+                {
+                    try { if (!watcher.HasExited) watcher.Kill(); } catch { /* best-effort */ }
+                    watcher.Dispose();
+                }
+            }
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateProcess(IntPtr processHandle, uint exitCode);
     }
 }
