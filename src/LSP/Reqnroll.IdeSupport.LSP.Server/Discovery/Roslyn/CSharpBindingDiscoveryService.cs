@@ -207,6 +207,47 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
         }
     }
 
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<LspReqnrollProject>> RemoveFilesFromProjectAsync(
+        LspReqnrollProject owner, IReadOnlyCollection<string> filePaths, CancellationToken cancellationToken)
+    {
+        List<LspReqnrollProject>? purgedConsumers = null;
+        foreach (var filePath in filePaths)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (string.IsNullOrEmpty(filePath))
+                continue;
+
+            // Consumers are found by the bindings their registries hold for this file, so they
+            // are resolved before the purge removes those bindings.
+            foreach (var project in WithConsumers([owner], filePath))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    // notify: false -- the caller reconciles every purged project once, after all
+                    // files are purged, instead of once per file and project.
+                    await ApplyToProjectAsync(project, filePath, string.Empty, notify: false).ConfigureAwait(false);
+                    _logger.LogInfo(
+                        $"[Roslyn] Removed bindings for deleted file '{Path.GetFileName(filePath)}' " +
+                        $"from project '{project.ProjectName}'.");
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(
+                        $"[Roslyn] Failed to remove bindings for '{filePath}' from project " +
+                        $"'{project.ProjectName}': {ex.Message}");
+                    continue;
+                }
+
+                if (!ReferenceEquals(project, owner) && !(purgedConsumers?.Contains(project) ?? false))
+                    (purgedConsumers ??= []).Add(project);
+            }
+        }
+
+        return purgedConsumers ?? (IReadOnlyList<LspReqnrollProject>)[];
+    }
+
     /// <summary>
     /// Returns <paramref name="owners"/> followed by every project that consumes
     /// <paramref name="filePath"/>'s bindings without owning the file. Consumers are resolved

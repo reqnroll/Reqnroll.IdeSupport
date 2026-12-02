@@ -26,9 +26,7 @@ public interface ICSharpBindingDiscoveryService
     /// Applies a Roslyn source-level binding update for a single <c>.cs</c> file, targeting
     /// a specific project directly — bypassing the membership-index owner resolution.
     /// Used by <see cref="BindingRegistryChangedHandler.RediscoverCsFilesAsync"/> (startup
-    /// full-replacement reconciliation, when the baseline may not have arrived yet) and
-    /// <see cref="BindingRegistryChangedHandler.RemoveBindingFilesAsync"/> (purging a
-    /// project-files-delta-removed file's bindings).
+    /// full-replacement reconciliation, when the baseline may not have arrived yet).
     /// </summary>
     /// <param name="notify">
     /// Passed straight through to <see cref="Registry.ConnectorBindingRegistryProvider.ApplyRoslynFileUpdateAsync"/>
@@ -46,4 +44,21 @@ public interface ICSharpBindingDiscoveryService
     /// does not retain stale step-definition entries.
     /// </summary>
     Task RemoveFileAsync(DocumentUri uri, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes the bindings declared in each of <paramref name="filePaths"/> from
+    /// <paramref name="owner"/>'s registry and from every project that consumes them (see
+    /// <see cref="BindingSourceConsumers"/>), without raising any registry-change event. Used
+    /// for binding files a <c>reqnroll/projectFiles</c> delta removed: the membership index has
+    /// already dropped them, so the owner is given rather than resolved.
+    /// </summary>
+    /// <returns>
+    /// The consuming projects (other than <paramref name="owner"/>) that were purged, each once.
+    /// The caller reconciles <paramref name="owner"/> and these projects once all files are purged.
+    /// </returns>
+    /// <remarks>
+    /// A failure to purge one file from one project is logged and the remaining work continues.
+    /// </remarks>
+    Task<IReadOnlyList<LspReqnrollProject>> RemoveFilesFromProjectAsync(
+        LspReqnrollProject owner, IReadOnlyCollection<string> filePaths, CancellationToken cancellationToken);
 }

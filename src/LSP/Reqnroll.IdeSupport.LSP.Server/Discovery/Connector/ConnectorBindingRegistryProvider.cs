@@ -247,8 +247,10 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
     /// (the two extraction methods aren't guaranteed byte-identical), so notifying there fired a
     /// second, fully independent <c>BindingRegistryChangedNotification</c> that redundantly
     /// reparsed every open feature file a second time -- confirmed live as part of a ~10s pileup
-    /// per startup discovery run. Every other caller should keep the default: a live edit (or a
-    /// file deletion) is not covered by any other notify path, so it must raise the event itself.
+    /// per startup discovery run. The purge of binding files a membership delta removed also passes
+    /// <see langword="false"/>, because its caller reconciles each purged project once per delta.
+    /// Every other caller should keep the default: a live edit (or a file deletion reported by the
+    /// file watcher) is not covered by any other notify path, so it must raise the event itself.
     /// </param>
     /// <remarks>
     /// This is the in-process counterpart to the out-of-process reflection connector: it gives
