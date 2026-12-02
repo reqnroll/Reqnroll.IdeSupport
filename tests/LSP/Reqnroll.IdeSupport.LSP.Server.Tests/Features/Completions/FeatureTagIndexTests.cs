@@ -97,7 +97,7 @@ public class FeatureTagIndexTests : IDisposable
             tags = parser.Parse(new LspTextSnapshot(string.Empty, 0, text), ProjectBindingRegistry.Invalid, "en-US");
         }
 
-        var buffer = new DocumentBuffer(uri, version, text, tags, Generation: generation);
+        var buffer = new DocumentBuffer(uri, version, text, tags, generation: generation);
         DocumentBuffer? outBuffer;
         _bufferService.TryGet(uri, out outBuffer).Returns(x => { x[1] = buffer; return true; });
     }

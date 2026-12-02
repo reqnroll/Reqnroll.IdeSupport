@@ -164,7 +164,7 @@ public class SemanticTokensPushHandlerTests
         // A newer edit has replaced the buffer and its tags are not there yet, so the service answers with an empty
         // set. Pushed, that would wipe every colour in the file.
         SetupTokens(Tokens(), version: 1);
-        var sut = CreateSutWithBuffer(new DocumentBuffer(FeatureUri, 2, "Feature: X\n", Tags: null));
+        var sut = CreateSutWithBuffer(new DocumentBuffer(FeatureUri, 2, "Feature: X\n", tags: null));
 
         await sut.Handle(new MatchCacheChangedNotification(FeatureUri, 1), CancellationToken.None);
 
@@ -211,7 +211,7 @@ public class SemanticTokensPushHandlerTests
             pushedTokens: _pushed, buffers: buffers);
 
         await sut.Handle(new MatchCacheChangedNotification(FeatureUri, 1), CancellationToken.None);
-        current = new DocumentBuffer(FeatureUri, 2, "Feature: X\n", Tags: null);
+        current = new DocumentBuffer(FeatureUri, 2, "Feature: X\n", tags: null);
         await sut.Handle(new MatchCacheChangedNotification(FeatureUri, 2), CancellationToken.None);
         current = new DocumentBuffer(FeatureUri, 3, "Feature: X\n", tags);
         await sut.Handle(new MatchCacheChangedNotification(FeatureUri, 3), CancellationToken.None);
