@@ -140,10 +140,12 @@ The rules:
 
 - **Small keys and stamps:** `readonly record struct` of primitives or strings, such as `BindingId`, `DerivationStamp`,
   `MatchSetKey` and `ProjectOwner`. When a string member is a path or URI, the key's equality must agree with every
-  lookup and sweep over the same collection: normalize the value when the key is built, give the collection an
-  explicit comparer, or write the key's own `Equals(T)` and `GetHashCode` with the sweep's comparer. `MatchSetKey`,
-  `ProjectOwner` and `ProjectKey` take the last route: they compare their strings with `OrdinalIgnoreCase`, which
-  keeps the supplied casing for display and also covers the sets, tuples and records that embed the key.
+  lookup and sweep over the same collection. Build a `FileKey` from it (`FileKey.FromPath` or `FileKey.FromUri`)
+  once, when the key is built, and compare that in the key's own `Equals(T)` and `GetHashCode`; keep the supplied
+  string for display and make it get-only so `with` cannot leave the cached `FileKey` stale. A sweep over the
+  collection compares the `FileKey` too, rather than restating a string comparer. `FileKey` decodes file URIs,
+  normalizes with `PathUtils.NormalizeForComparison` and compares case-insensitively, so every spelling of one
+  file is one key; this also covers the sets, tuples and records that embed the key.
 - **Immutable values:** `sealed record`, but only when every member is immutable and compares by value. `ScopeSpec` is
   the model. A member that is a collection, a delegate, `object`, a snapshot, a `SyntaxTree` or a `FileInfo` compares by
   reference, so the record is not value-equal in the way it looks.
