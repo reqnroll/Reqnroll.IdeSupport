@@ -27,6 +27,8 @@ public class FileKeyTests
     [InlineData("file:///c%3a/repo/specs/a.feature")]
     [InlineData("FILE:///C:/Repo/Specs/a.feature")]
     [InlineData("file://localhost/C:/Repo/Specs/a.feature")]
+    [InlineData("file://C:/Repo/Specs/a.feature")]         // malformed: drive letter in the host slot
+    [InlineData("file://c%3A/Repo/Specs/a.feature")]
     public void File_uri_spellings_equal_the_path_key(string uri)
     {
         var fromUri = FileKey.FromUri(uri);

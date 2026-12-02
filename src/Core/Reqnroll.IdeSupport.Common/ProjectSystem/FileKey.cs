@@ -118,6 +118,7 @@ public readonly struct FileKey : IEquatable<FileKey>
 
     // file:///C:/a/b.cs, file:///c%3A/a/b.cs → C:/a/b.cs, c:/a/b.cs
     // file://server/share/b.cs               → //server/share/b.cs (UNC)
+    // file://C:/a/b.cs (malformed)           → C:/a/b.cs
     // file:///home/me/b.cs                   → /home/me/b.cs
     private static string FileUriToPath(string uri)
     {
@@ -137,8 +138,11 @@ public readonly struct FileKey : IEquatable<FileKey>
         if (path.Length >= 3 && path[0] == '/' && IsAsciiLetter(path[1]) && path[2] == ':')
             path = path.Substring(1);
 
-        if (authority.Length > 0 && !string.Equals(authority, "localhost", StringComparison.OrdinalIgnoreCase))
-            path = "//" + Uri.UnescapeDataString(authority) + path;
+        var decodedAuthority = Uri.UnescapeDataString(authority);
+        if (decodedAuthority.Length == 2 && IsAsciiLetter(decodedAuthority[0]) && decodedAuthority[1] == ':')
+            path = decodedAuthority + path; // file://C:/a.cs: a drive letter where the host belongs
+        else if (decodedAuthority.Length > 0 && !string.Equals(decodedAuthority, "localhost", StringComparison.OrdinalIgnoreCase))
+            path = "//" + decodedAuthority + path;
 
         return path;
     }
