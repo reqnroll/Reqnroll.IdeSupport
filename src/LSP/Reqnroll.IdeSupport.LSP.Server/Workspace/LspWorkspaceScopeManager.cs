@@ -425,10 +425,7 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
         // Phase 1: match by ProjectFile only (TFM keying is a planned follow-up).
         return _scopes.Values
             .SelectMany(s => s.Projects)
-            .FirstOrDefault(p => string.Equals(
-                MembershipIndex.NormaliseFilePath(p.ProjectFullName),
-                key.ProjectFile,
-                StringComparison.OrdinalIgnoreCase));
+            .FirstOrDefault(p => FileKey.FromPath(p.ProjectFullName).Equals(key.ProjectFileKey));
     }
 
     // ── IDisposable ───────────────────────────────────────────────────────────

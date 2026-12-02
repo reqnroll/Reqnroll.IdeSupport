@@ -1,3 +1,5 @@
+using Reqnroll.IdeSupport.Common.ProjectSystem;
+
 namespace Reqnroll.IdeSupport.LSP.Core.Workspace;
 
 /// <summary>
@@ -6,15 +8,23 @@ namespace Reqnroll.IdeSupport.LSP.Core.Workspace;
 /// future per-TFM keying follow-up.
 /// </summary>
 /// <remarks>
-/// Equality compares both components with <see cref="StringComparer.OrdinalIgnoreCase"/>, matching
-/// the case-insensitive file-path map the keys live in and the case-insensitive lookup that resolves
-/// a key back to its project.
+/// Equality compares <see cref="ProjectFile"/> by its <see cref="FileKey"/> and <see cref="Tfm"/>
+/// with <see cref="StringComparer.OrdinalIgnoreCase"/>, so every spelling of one project file names
+/// one key, and the lookup that resolves a key back to its project can compare
+/// <see cref="ProjectFileKey"/> instead of re-deriving the rule.
 /// </remarks>
 public readonly record struct ProjectKey(string ProjectFile, string Tfm)
 {
-    /// <summary>Compares both components ordinally, ignoring case.</summary>
+    /// <summary>The project file path, as supplied.</summary>
+    /// <remarks>Get-only, so a <c>with</c> expression cannot change it out from under <see cref="ProjectFileKey"/>.</remarks>
+    public string ProjectFile { get; } = ProjectFile;
+
+    /// <summary>The <see cref="FileKey"/> of <see cref="ProjectFile"/>, built once at construction.</summary>
+    public FileKey ProjectFileKey { get; } = FileKey.FromPath(ProjectFile);
+
+    /// <summary>Compares the project files by <see cref="FileKey"/> and the TFMs ordinally, ignoring case.</summary>
     public bool Equals(ProjectKey other) =>
-        StringComparer.OrdinalIgnoreCase.Equals(ProjectFile, other.ProjectFile) &&
+        ProjectFileKey.Equals(other.ProjectFileKey) &&
         StringComparer.OrdinalIgnoreCase.Equals(Tfm, other.Tfm);
 
     /// <summary>Hashes both components ordinally, ignoring case, consistent with <see cref="Equals(ProjectKey)"/>.</summary>
@@ -22,7 +32,7 @@ public readonly record struct ProjectKey(string ProjectFile, string Tfm)
     {
         unchecked
         {
-            return StringComparer.OrdinalIgnoreCase.GetHashCode(ProjectFile ?? string.Empty) * 397
+            return ProjectFileKey.GetHashCode() * 397
                    ^ StringComparer.OrdinalIgnoreCase.GetHashCode(Tfm ?? string.Empty);
         }
     }
