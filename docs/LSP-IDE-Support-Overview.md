@@ -6,7 +6,7 @@
 ## 1. Purpose and scope
 
 Reqnroll IDE Support provides Gherkin editing intelligence for [Reqnroll](https://reqnroll.net/) projects in
-**Visual Studio 2022/2026, VS Code and JetBrains Rider** from one shared language server. It targets Reqnroll
+**Visual Studio 2026, VS Code and JetBrains Rider** from one shared language server. It targets Reqnroll
 only, and uses the `OmniSharp.Extensions.LanguageServer` package as its LSP framework. Where a feature can be
 delivered through a generic LSP capability it is; where an IDE needs plugin code, the design documents say so.
 

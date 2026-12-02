@@ -22,7 +22,8 @@
     <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.14.40265" ExcludeAssets="runtime" />
     <!-- Compile-time only: VisualStudioWorkspace and the Roslyn symbol APIs that resolve a binding's
          method identity for navigation. Visual Studio supplies the assemblies at run time, so the
-         version is pinned to the Roslyn that ships with the oldest supported VS (17.14 = 4.14). -->
+         version must be no newer than the Roslyn in the oldest supported VS. 4.14 (VS 17.14) is
+         older than the Roslyn in any Visual Studio 2026, so it is safe. -->
     <PackageReference Include="Microsoft.VisualStudio.LanguageServices" Version="4.14.0" ExcludeAssets="runtime" PrivateAssets="all" />
     <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.14.2142">
         <PrivateAssets>all</PrivateAssets>
