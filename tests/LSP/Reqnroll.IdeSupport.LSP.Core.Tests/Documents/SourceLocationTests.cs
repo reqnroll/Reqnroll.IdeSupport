@@ -1,3 +1,5 @@
+using Reqnroll.IdeSupport.Common.ProjectSystem;
+
 namespace Reqnroll.IdeSupport.LSP.Core.Tests.Documents;
 
 /// <summary>
@@ -28,6 +30,31 @@ public class SourceLocationTests
 
         fromPdb.Should().Be(fromUri);
         fromPdb.GetHashCode().Should().Be(fromUri.GetHashCode());
+    }
+
+    [Fact]
+    public void SourceFileKey_is_the_file_key_of_the_source_file()
+    {
+        new SourceLocation("c:/Repo/Sub/../Steps.cs", 1, 1).SourceFileKey
+            .Should().Be(FileKey.FromPath(@"C:\Repo\Steps.cs"));
+    }
+
+    [Fact]
+    public void A_foreign_location_is_not_equal_to_the_local_path_on_the_current_drive()
+    {
+        var foreign = SourceLocation.Unresolved("/workspaces/sln/Steps.cs", 12, 5);
+        var local = new SourceLocation(@"C:\workspaces\sln\Steps.cs", 12, 5);
+
+        foreign.Should().NotBe(local);
+        foreign.Should().Be(SourceLocation.Unresolved("/workspaces/sln/Steps.cs", 12, 5));
+    }
+
+    [Fact]
+    public void WithPosition_keeps_the_file_key()
+    {
+        var loc = new SourceLocation("c:/Repo/Steps.cs", 1, 1);
+
+        loc.WithPosition(4, 2).SourceFileKey.Should().Be(loc.SourceFileKey);
     }
 
     [Fact]

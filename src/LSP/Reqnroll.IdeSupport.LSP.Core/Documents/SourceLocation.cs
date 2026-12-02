@@ -1,5 +1,4 @@
 #nullable disable
-using System;
 using Reqnroll.IdeSupport.Common.ProjectSystem;
 
 namespace Reqnroll.IdeSupport.LSP.Core.Documents;
@@ -19,6 +18,7 @@ public sealed class SourceLocation
         int sourceFileLine, int sourceFileColumn, int? sourceFileEndLine, int? sourceFileEndColumn)
     {
         SourceFile = sourceFile;
+        SourceFileKey = FileKey.FromPath(sourceFile);
         RecordedSourceFile = recordedSourceFile;
         IsResolved = isResolved;
         SourceFileLine = sourceFileLine;
@@ -59,6 +59,12 @@ public sealed class SourceLocation
 
     /// <summary>Gets the path of the source file.</summary>
     public string SourceFile { get; }
+
+    /// <summary>
+    /// Gets the <see cref="FileKey"/> of <see cref="SourceFile"/>, built once at construction:
+    /// compare this, rather than the path text, to ask whether a location is in a given file.
+    /// </summary>
+    public FileKey SourceFileKey { get; }
 
     /// <summary>
     /// Gets the source-file path exactly as binding discovery recorded it, before any resolution.
@@ -121,8 +127,8 @@ public sealed class SourceLocation
     public override string ToString() => $"{SourceFile}({SourceFileLine},{SourceFileColumn})";
 
     /// <summary>
-    /// Value equality: two locations are equal when they name the same file (compared with
-    /// <see cref="PathUtils.IsSamePath"/>) at the same start and end position.
+    /// Value equality: two locations are equal when they name the same file (compared by
+    /// <see cref="SourceFileKey"/>) at the same start and end position.
     /// </summary>
     /// <remarks>
     /// This type is a value object, so it must not fall back to the reference equality inherited from
@@ -143,37 +149,18 @@ public sealed class SourceLocation
                && SourceFileColumn == other.SourceFileColumn
                && SourceFileEndLine == other.SourceFileEndLine
                && SourceFileEndColumn == other.SourceFileEndColumn
-               && SameFile(SourceFile, other.SourceFile);
-    }
-
-    // PathUtils.IsSamePath deliberately answers false for an absent path -- "no file" is not the
-    // same file as anything, including another "no file", which is the right answer when deciding
-    // whether a binding belongs to a document. Equals needs the other convention: two locations
-    // that both carry no path must still compare equal to each other, or this override would not
-    // even be reflexive.
-    private static bool SameFile(string a, string b)
-    {
-        var aEmpty = string.IsNullOrWhiteSpace(a);
-        var bEmpty = string.IsNullOrWhiteSpace(b);
-        if (aEmpty || bEmpty)
-            return aEmpty && bEmpty;
-
-        return PathUtils.IsSamePath(a, b);
+               // FileKey.Equals, not IsSameFile: two locations that both carry no path must
+               // still compare equal to each other, or this override would not be reflexive.
+               && SourceFileKey.Equals(other.SourceFileKey);
     }
 
     /// <summary>Computes a hash code consistent with <see cref="Equals(object)"/>.</summary>
     public override int GetHashCode()
     {
-        // The file leg hashes the normalized path, case-folded, so it agrees with IsSamePath's
-        // comparison; a null/whitespace path hashes to 0 (and never compares equal anyway).
-        var fileHash = string.IsNullOrWhiteSpace(SourceFile)
-            ? 0
-            : StringComparer.OrdinalIgnoreCase.GetHashCode(PathUtils.NormalizeForComparison(SourceFile));
-
         unchecked
         {
             var hash = 17;
-            hash = hash * 23 + fileHash;
+            hash = hash * 23 + SourceFileKey.GetHashCode();
             hash = hash * 23 + SourceFileLine;
             hash = hash * 23 + SourceFileColumn;
             hash = hash * 23 + (SourceFileEndLine ?? -1);
