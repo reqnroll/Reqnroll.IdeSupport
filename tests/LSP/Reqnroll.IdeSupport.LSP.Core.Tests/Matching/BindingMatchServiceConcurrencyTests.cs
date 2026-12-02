@@ -3,19 +3,19 @@ using Reqnroll.IdeSupport.LSP.TestStubs;
 namespace Reqnroll.IdeSupport.LSP.Core.Tests.Matching;
 
 /// <summary>
-/// Issue #554 regression guard: <see cref="BindingMatchService.Store"/> updates <c>_cache</c> and
+/// Regression guard: <see cref="BindingMatchService.Store"/> updates <c>_cache</c> and
 /// the reverse index as three separate operations (read previous → remove previous's index entries
 /// → write cache → add new index entries), which must stay atomic because the server calls it for the same
 /// (document, owner) key from several unsynchronised pipeline entry points
 /// (<c>TextDocumentSyncHandler</c>, <c>DocumentActivatedHandler</c>,
-/// <c>BindingRegistryChangedHandler</c>, <c>ReqnrollConfigChangedHandler</c> all reach
+/// <c>ProjectFeatureFileReconciler</c> all reach
 /// <c>GherkinDocumentTaggerService.ParseAsync</c>, and only one of them goes through
 /// <c>ParseCoordinator</c>'s per-URI serialisation).
 ///
-/// Before the fix, two concurrent stores for the same key could leave the losing set's entries
+/// Without the lock, two concurrent stores for the same key could leave the losing set's entries
 /// orphaned in the reverse index — a permanent +1 on every usage count for that document, for the
-/// rest of the process's lifetime, which is exactly the shape reported in #554. The first test
-/// below reproduced that on its very first round; it passes now that <c>Store</c> and the
+/// rest of the process's lifetime, which is the shape of a usage-count inflation bug. The first test
+/// below reproduces that on its very first round when the lock is missing; it passes because <c>Store</c> and the
 /// invalidations hold the service's write lock.
 /// </summary>
 public class BindingMatchServiceConcurrencyTests
@@ -46,8 +46,8 @@ public class BindingMatchServiceConcurrencyTests
 
     private FeatureBindingMatchSet BuildSet(ProjectBindingRegistry registry, int version)
     {
-        var parser = new IdeSupportTagParser(_logger, _telemetryService, _configProvider);
-        var tags = parser.Parse(new StubGherkinTextSnapshot(DefinedFeature), registry);
+        var parser = new IdeSupportTagParser(_logger, _telemetryService);
+        var tags = parser.Parse(new StubGherkinTextSnapshot(DefinedFeature), registry, "en-US");
         return FeatureBindingMatchSet.FromTags(Uri, version, registry.Version, tags, OwnerA);
     }
 
@@ -65,7 +65,7 @@ public class BindingMatchServiceConcurrencyTests
         // released together. Whatever the winner is, exactly one set may remain indexed.
         for (var round = 0; round < 2000 && inflatedAt < 0; round++)
         {
-            var sut = new BindingMatchService();
+            var sut = new BindingMatchService(new DocumentGenerations(), Substitute.For<IIdeSupportLogger>());
             sut.Store(BuildSet(registry, version: 0));   // the "previous" entry the race replaces
 
             var first = BuildSet(registry, version: round * 2 + 1);
@@ -102,7 +102,7 @@ public class BindingMatchServiceConcurrencyTests
 
         for (var round = 0; round < 2000 && leakedAt < 0; round++)
         {
-            var sut = new BindingMatchService();
+            var sut = new BindingMatchService(new DocumentGenerations(), Substitute.For<IIdeSupportLogger>());
             sut.Store(BuildSet(registry, version: 0));
 
             var next = BuildSet(registry, version: round + 1);
@@ -131,7 +131,7 @@ public class BindingMatchServiceConcurrencyTests
     [Fact]
     public void AuditIndexConsistency_is_silent_when_the_index_matches_the_cache()
     {
-        var sut = new BindingMatchService();
+        var sut = new BindingMatchService(new DocumentGenerations(), Substitute.For<IIdeSupportLogger>());
         sut.Store(BuildSet(RegistryWith(GivenBinding("my step")), version: 1));
         sut.Store(BuildSet(RegistryWith(GivenBinding("my step")), version: 2));
 

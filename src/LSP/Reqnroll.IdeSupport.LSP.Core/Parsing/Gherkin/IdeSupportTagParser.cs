@@ -5,7 +5,6 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Threading;
 using Gherkin.Ast;
-using Reqnroll.IdeSupport.Common.ProjectSystem.Configuration;
 using Reqnroll.IdeSupport.Common.Telemetry;
 using Reqnroll.IdeSupport.LSP.Core.Bindings;
 using Reqnroll.IdeSupport.LSP.Core.Documents;
@@ -17,34 +16,31 @@ namespace Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin;
 public class IdeSupportTagParser : IIdeSupportTagParser
 {
     internal static readonly Regex NewLineRe = new(@"\r\n|\n|\r");
-    private readonly IIdeSupportConfigurationProvider _deveroomConfigurationProvider;
     private readonly IIdeSupportLogger _logger;
     private readonly IErrorTelemetryService _telemetryService;
 
     /// <summary>Initializes a new instance of the <see cref="IdeSupportTagParser"/> class.</summary>
     public IdeSupportTagParser(
         IIdeSupportLogger logger,
-        IErrorTelemetryService telemetryService,
-        IIdeSupportConfigurationProvider deveroomConfigurationProvider
+        IErrorTelemetryService telemetryService
     )
     {
         _logger = logger;
         _telemetryService = telemetryService;
-        _deveroomConfigurationProvider = deveroomConfigurationProvider;
     }
 
     /// <inheritdoc/>
     public IReadOnlyCollection<IdeSupportTag> Parse(
         IGherkinTextSnapshot fileSnapshot,
-        ProjectBindingRegistry bindingRegistry)
+        ProjectBindingRegistry bindingRegistry,
+        string defaultFeatureLanguage)
     {
         var stopwatch = new Stopwatch();
         stopwatch.Start();
 
         try
         {
-            var configuration = _deveroomConfigurationProvider.GetConfiguration();
-            return ParseInternal(fileSnapshot, bindingRegistry, configuration);
+            return ParseInternal(fileSnapshot, bindingRegistry, defaultFeatureLanguage);
         }
         catch (Exception ex)
         {
@@ -61,9 +57,9 @@ public class IdeSupportTagParser : IIdeSupportTagParser
 
     private IReadOnlyCollection<IdeSupportTag> ParseInternal(IGherkinTextSnapshot fileSnapshot,
         ProjectBindingRegistry bindingRegistry,
-        IdeSupportConfiguration deveroomConfiguration)
+        string defaultFeatureLanguage)
     {
-        var dialectProvider = ReqnrollGherkinDialectProvider.Get(deveroomConfiguration.DefaultFeatureLanguage);
+        var dialectProvider = ReqnrollGherkinDialectProvider.Get(defaultFeatureLanguage);
         var parser = new IdeSupportGherkinParser(dialectProvider, _telemetryService);
 
         parser.ParseAndCollectErrors(fileSnapshot.GetText(), _logger,
@@ -181,7 +177,7 @@ public class IdeSupportTagParser : IIdeSupportTagParser
 
             if (scenarioDefinition is ScenarioOutline) AddPlaceholderTags(fileSnapshot, stepTag, step);
 
-            if (bindingRegistry == ProjectBindingRegistry.Invalid)
+            if (ReferenceEquals(bindingRegistry, ProjectBindingRegistry.Invalid))
                 continue;
 
             var match = bindingRegistry.MatchStep(step, scenarioDefinitionTag);
@@ -199,7 +195,7 @@ public class IdeSupportTagParser : IIdeSupportTagParser
                         IdeSupportTagTypes.ScenarioOutlinePlaceholder);
             }
 
-        if (scenarioDefinition is Scenario scenario && bindingRegistry != ProjectBindingRegistry.Invalid)
+        if (scenarioDefinition is Scenario scenario && !ReferenceEquals(bindingRegistry, ProjectBindingRegistry.Invalid))
         {
             var match = bindingRegistry.MatchScenarioToHooks(scenario, scenarioDefinitionTag);
             if (match.HasHooks)
@@ -289,7 +285,7 @@ public class IdeSupportTagParser : IIdeSupportTagParser
     /// The parser hands back the <b>unescaped</b> cell value (Gherkin decodes <c>\|</c>, <c>\\</c>
     /// and <c>\n</c>), so a cell containing an escape sequence is longer in the document than
     /// <see cref="TableCell.Value"/> is: sizing the span from the value left the cell's last
-    /// character unclassified for every escape it contained (issue #1014). The span is therefore
+    /// character unclassified for every escape it contained. The span is therefore
     /// measured against the snapshot text instead — from the cell's own start (the parser points
     /// past the padding that follows the opening <c>|</c>) up to the next <b>unescaped</b> <c>|</c>
     /// or the end of the line, with the padding before that separator trimmed off, mirroring the

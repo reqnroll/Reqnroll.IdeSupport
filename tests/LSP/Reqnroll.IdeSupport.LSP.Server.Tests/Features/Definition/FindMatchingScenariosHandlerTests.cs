@@ -1,5 +1,5 @@
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
-using Reqnroll.IdeSupport.Common.Configuration;
+using Reqnroll.IdeSupport.Common.Configuration.Model;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.ProjectSystem.Configuration;
 using Reqnroll.IdeSupport.Common.Telemetry;
@@ -59,8 +59,8 @@ public class FindMatchingScenariosHandlerTests
 
     private FeatureBindingMatchSet BuildMatchSet(string text, ProjectBindingRegistry registry, string docId)
     {
-        var parser = new IdeSupportTagParser(_parserLogger, _parserTelemetry, _configProvider);
-        var tags   = parser.Parse(new LspTextSnapshot(docId, 1, text), registry);
+        var parser = new IdeSupportTagParser(_parserLogger, _parserTelemetry);
+        var tags   = parser.Parse(new LspTextSnapshot(docId, 1, text), registry, "en-US");
         return FeatureBindingMatchSet.FromTags(docId, 1, registry.Version, tags);
     }
 
@@ -131,7 +131,7 @@ public class FindMatchingScenariosHandlerTests
         await CreateSutWithTelemetry(telemetry).HandleAsync(RequestAt(CsUri, 4, 0), CancellationToken.None);
 
         telemetry.Received(1).SendEvent(
-            "GoToMatchingScenarios command executed",
+            "Command.GoToMatchingScenarios",
             Arg.Is<Dictionary<string, object?>>(p => (int)p["MatchCount"]! == 1));
     }
 

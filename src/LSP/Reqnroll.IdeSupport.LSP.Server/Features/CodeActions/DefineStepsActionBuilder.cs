@@ -2,7 +2,7 @@ using Newtonsoft.Json.Linq;
 using OmniSharp.Extensions.LanguageServer.Protocol;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 using Reqnroll.IdeSupport.Common;
-using Reqnroll.IdeSupport.Common.Configuration;
+using Reqnroll.IdeSupport.Common.Configuration.Model;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.LSP.Core.Diagnostics;
 using Reqnroll.IdeSupport.LSP.Core.Scaffolding;
@@ -14,9 +14,7 @@ namespace Reqnroll.IdeSupport.LSP.Server.Features.CodeActions;
 
 /// <summary>
 /// Builds the "Define step(s)" <see cref="CodeAction"/>s for one title/step-subset group, given
-/// an already-resolved <see cref="StepDefinitionTarget"/> (issue #588). Extracted from
-/// <see cref="CodeActionHandler.Handle"/>'s nested <c>BuildTargetedActions</c> local function —
-/// this class owns "given this target and these steps, build the actions", independent of where
+/// an already-resolved <see cref="StepDefinitionTarget"/>. This class owns "given this target and these steps, build the actions", independent of where
 /// the target came from or how many title groups the caller builds.
 /// </summary>
 internal sealed class DefineStepsActionBuilder
@@ -45,16 +43,20 @@ internal sealed class DefineStepsActionBuilder
     /// Titles only gain a "→ &lt;target&gt;" suffix when more than one target actually resolved —
     /// the common case (no existing candidate) keeps the original unadorned title so most users
     /// never see a change.
+    /// When <paramref name="copyTitle"/> is given, the group ends with one more action, titled
+    /// <paramref name="copyTitle"/>, that copies the same method(s) to the clipboard instead of
+    /// editing a file (see <see cref="BuildCopyCodeAction"/>).
     /// </summary>
     public List<CommandOrCodeAction> Build(
         StepDefinitionTarget target,
         string baseTitle,
-        IReadOnlyList<LSP.Core.Matching.StepBindingMatch> steps)
+        IReadOnlyList<LSP.Core.Matching.StepBindingMatch> steps,
+        string? copyTitle = null)
     {
         var snippets = RenderSnippets(steps, target.Style, target.Indent, target.NewLine);
         if (snippets is null) return new List<CommandOrCodeAction>();
 
-        // Associates each action with the diagnostic(s) it fixes (issue #563), so a client can
+        // Associates each action with the diagnostic(s) it fixes, so a client can
         // present "Define missing step" as the fix *for* the squiggle it was invoked on rather
         // than an unattributed suggestion.
         var diagnostics = new Container<Diagnostic>(steps.Select(s => DiagnosticsPublishHandler.ToLspDiagnostic(
@@ -72,7 +74,7 @@ internal sealed class DefineStepsActionBuilder
         {
             // A candidate that cannot be read (deleted or locked since it was ranked) is skipped, not
             // allowed to fail the whole code-action request: the other targets, including the new-file
-            // fallback, are still offered (issue #1132 audit).
+            // fallback, are still offered.
             string existingContent;
             try
             {
@@ -95,11 +97,9 @@ internal sealed class DefineStepsActionBuilder
         bool multiTarget = successfulAppends.Count > 0; // +1 for the always-present new-file target
 
         // Exactly one action per group is marked IsPreferred — the top-ranked append candidate
-        // when one exists, otherwise the new-file fallback. Some clients (VS in particular)
-        // don't preserve the server's array order in the lightbulb menu and instead lean on
-        // this signal (or fall back to their own sort, e.g. alphabetical by title) to decide
-        // what to show first, so relying on ordering alone isn't enough to keep "append to the
-        // existing file" as the default choice.
+        // when one exists, otherwise the new-file fallback. Visual Studio ignores both this flag
+        // and the response order, sorting by its own priority field and then by title, so
+        // CodeActionHandler also gives the preferred action that priority for Visual Studio.
         var actionsForTitle = new List<CodeAction>(successfulAppends.Count + 1);
         bool isFirst = true;
         foreach (var (path, existingContent, appendedContent) in successfulAppends)
@@ -112,12 +112,15 @@ internal sealed class DefineStepsActionBuilder
         var newFileTitle = multiTarget ? $"{baseTitle} → new file" : baseTitle;
         actionsForTitle.Add(BuildCreateCodeAction(newFileTitle, newFileContent, target.TargetPath, diagnostics, isPreferred: isFirst));
 
+        if (copyTitle is not null)
+            actionsForTitle.Add(BuildCopyCodeAction(copyTitle, snippets, target.NewLine, diagnostics));
+
         return actionsForTitle.Select(a => new CommandOrCodeAction(a)).ToList();
     }
 
     /// <summary>
     /// Reads an append candidate's current content, preferring its live (possibly unsaved) text
-    /// over disk (issue #815). Applying one "Define step" action opens the target <c>.cs</c> file
+    /// over disk. Applying one "Define step" action opens the target <c>.cs</c> file
     /// in an unsaved editor buffer via <c>workspace/applyEdit</c> — it is not written to disk — so
     /// a second "Define step" invocation against the same file, before the first is saved, would
     /// otherwise compute its append (and full-document replace range) against pre-edit content,
@@ -227,7 +230,7 @@ internal sealed class DefineStepsActionBuilder
             Edit        = edit,
             Diagnostics = diagnostics,
             // Clients run this command after applying the edit; the server handler reports the
-            // trigger (issue #847) and, for VS Code, reveals the file.
+            // trigger and, for VS Code, reveals the file.
             Command     = new Command
             {
                 Title     = "Open step definition file",
@@ -235,6 +238,27 @@ internal sealed class DefineStepsActionBuilder
                 Arguments = new JArray(targetUri.ToString())
             },
             IsPreferred = isPreferred
+        };
+
+    /// <summary>
+    /// Builds the "Copy step definition(s) to clipboard" action: no <see cref="CodeAction.Edit"/>,
+    /// only a <see cref="CopyStepDefinitionsHandler.CommandName"/> command whose argument is the
+    /// rendered method(s), separated by a blank line. The methods keep the class-member indent they
+    /// would get in a file, so they paste straight into a class body; no class or <c>using</c>s are
+    /// included. Never <see cref="CodeAction.IsPreferred"/>: editing a file stays the default.
+    /// </summary>
+    private static CodeAction BuildCopyCodeAction(string title, IReadOnlyList<string> snippets, string newLine, Container<Diagnostic> diagnostics) =>
+        new()
+        {
+            Title       = title,
+            Kind        = CodeActionKind.QuickFix,
+            Diagnostics = diagnostics,
+            Command     = new Command
+            {
+                Title     = title,
+                Name      = CopyStepDefinitionsHandler.CommandName,
+                Arguments = new JArray(string.Join(newLine, snippets))
+            }
         };
 
     /// <summary>The end position (last line, last character) of <paramref name="content"/>, for a full-document replace range.</summary>

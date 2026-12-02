@@ -115,7 +115,7 @@ public class FindHooksHandlerTests
 
     /// <summary>
     /// A hook whose source file binding discovery recorded but could not resolve on this machine —
-    /// the shape that made every hook in the issue #540 incident navigate nowhere.
+    /// a shape that, unhandled, makes every hook navigate nowhere.
     /// </summary>
     private static ProjectHookBinding MakeUnresolvedHook(
         HookType hookType,
@@ -132,7 +132,65 @@ public class FindHooksHandlerTests
             hookOrder: null,
             error: null);
 
-    // ── Unresolved hook source path (issue #540) ──────────────────────────────
+    private static readonly Reqnroll.IdeSupport.LSP.Connector.Models.MethodIdentity HookIdentity =
+        new("External.Bindings, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null", "M:External.Hooks.MyHook");
+
+    private static ProjectHookBinding MakeIdentifiedHook(HookType hookType, SourceLocation? location)
+        => new(
+            new ProjectBindingImplementation("Hooks.MyHook()", parameterTypes: null, location!, HookIdentity),
+            scope: null, hookType, hookOrder: null, error: null);
+
+    private static FindHooksParams IncludingUnresolved(FindHooksParams request) =>
+        request with { IncludeUnresolved = true };
+
+    // ── Hooks with no local source, navigable by method identity ──────────
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Handle_includes_identified_hooks_without_local_source_only_when_asked_Async(bool hasRecordedLocation)
+    {
+        var location = hasRecordedLocation ? SourceLocation.Unresolved("/workspaces/host/Hooks.cs", 10, 5) : null;
+        _registryLookup.GetRegistryForUri(Arg.Any<DocumentUri>())
+                       .Returns(RegistryWith(MakeIdentifiedHook(HookType.BeforeFeature, location)));
+
+        var byDefault = await CreateSut().HandleAsync(RequestAt(FeatureUri, 0, 0), CancellationToken.None);
+        var asked = await CreateSut().HandleAsync(IncludingUnresolved(RequestAt(FeatureUri, 0, 0)), CancellationToken.None);
+
+        byDefault.Hooks.Should().BeEmpty("a client that did not ask expects a URI on every entry");
+        var hook = asked.Hooks.Should().ContainSingle().Subject;
+        hook.Uri.Should().BeEmpty();
+        hook.IsResolved.Should().BeFalse();
+        hook.HookType.Should().Be("BeforeFeature");
+        hook.MethodIdentity!.DocumentationCommentId.Should().Be(HookIdentity.DocumentationCommentId);
+    }
+
+    [Fact]
+    public async Task Handle_still_leaves_out_unresolved_hooks_without_an_identity_when_asked_Async()
+    {
+        _registryLookup.GetRegistryForUri(Arg.Any<DocumentUri>())
+                       .Returns(RegistryWith(MakeUnresolvedHook(HookType.BeforeFeature)));
+
+        var result = await CreateSut().HandleAsync(IncludingUnresolved(RequestAt(FeatureUri, 0, 0)), CancellationToken.None);
+
+        result.Hooks.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Handle_reports_a_resolved_hook_with_its_identity_and_as_resolved_Async()
+    {
+        _registryLookup.GetRegistryForUri(Arg.Any<DocumentUri>())
+                       .Returns(RegistryWith(MakeIdentifiedHook(HookType.BeforeFeature, new SourceLocation("/workspace/Hooks.cs", 10, 5))));
+
+        var hook = (await CreateSut().HandleAsync(IncludingUnresolved(RequestAt(FeatureUri, 0, 0)), CancellationToken.None))
+            .Hooks.Should().ContainSingle().Subject;
+
+        hook.IsResolved.Should().BeTrue();
+        hook.Uri.Should().NotBeEmpty();
+        hook.MethodIdentity!.DocumentationCommentId.Should().Be(HookIdentity.DocumentationCommentId);
+    }
+
+    // ── Unresolved hook source path ──────────────────────────────
 
     [Fact]
     public async Task Handle_hook_whose_source_file_is_not_on_this_machine_is_excluded_Async()
@@ -333,7 +391,7 @@ public class FindHooksHandlerTests
     public async Task Handle_cursor_at_end_of_step_line_still_resolves_step_context_Async()
     {
         // Line 2 "    Given a step" is 17 chars — character 17 is one past the final "p",
-        // i.e. exactly at StepBlockTag.Range.End (offset 40). Matches issue #106 repro.
+        // i.e. exactly at StepBlockTag.Range.End (offset 40). i.e. a click just past the end of the step text.
         var registry = RegistryWith(
             MakeHook(HookType.BeforeFeature),
             MakeHook(HookType.BeforeScenario),
@@ -360,7 +418,7 @@ public class FindHooksHandlerTests
         result.Hooks.Should().BeEmpty();
     }
 
-    // ── ownLevelOnly (hook-count CodeLens click-through — issue #372 follow-up) ──────────
+    // ── ownLevelOnly (hook-count CodeLens click-through) ──────────
 
     [Fact]
     public async Task Handle_scenario_line_with_ownLevelOnly_excludes_feature_hooks_Async()
@@ -511,7 +569,7 @@ public class FindHooksHandlerTests
             RequestAt(FeatureUri, 1, 4), CancellationToken.None);
 
         telemetry.Received(1).SendEvent(
-            "FindHooks command executed",
+            "Lookup.FindHooks",
             Arg.Is<Dictionary<string, object?>>(p => (int)p["HookCount"]! == result.Hooks.Count && result.Hooks.Count > 0));
     }
 }

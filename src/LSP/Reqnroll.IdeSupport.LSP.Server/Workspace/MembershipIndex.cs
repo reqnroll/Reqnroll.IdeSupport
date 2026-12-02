@@ -66,8 +66,8 @@ internal sealed class MembershipIndex
             // A binding-role file removed from the project (e.g. the user deletes a .cs
             // step-definition file) must also have its stale entries purged from the project's
             // binding registry -- otherwise the step keeps showing as bound until the next full
-            // build (issue #94). The membership index alone doesn't drive matching; the registry
-            // does, so BindingRegistryChangedHandler is handed the removed paths to reconcile.
+            // build. The membership index alone doesn't drive matching; the registry does, so the
+            // removed paths travel with the notification for its handler to purge.
             var removedBindingPaths = parameters.Files
                 .Where(entry => !entry.Added && entry.Role == ProjectFileRole.Binding)
                 .Select(entry => entry.Path)
@@ -77,38 +77,21 @@ internal sealed class MembershipIndex
             // rename: the client's didClose/didOpen for the new URI typically reaches the server
             // before this delta does, so its first parse/diagnostics pass ran with zero owners).
             // Without this, that already-open buffer would show stale/empty diagnostics until
-            // the next full build or solution reload (issue #32).
+            // the next full build or solution reload.
             var deltaProject = _findProjectByKey(key);
             if (deltaProject is not null)
             {
-                // See BindingRegistryProviderRouter.OnProviderChanged (issue #477): discarding
+                // See BindingRegistryProviderRouter.OnProviderChanged: discarding
                 // the Publish Task would not actually defer it off this call stack.
                 // CancellationToken.None, not the incoming `cancellationToken`: that token is
                 // scoped to this notification's own request lifetime, which FireAndForget's
                 // background continuation deliberately outlives. Forwarding it would let the
                 // publish get silently cancelled the moment the request completes -- before the
                 // backgrounded work even runs -- defeating the notification entirely.
-                //
-                // Two notifications, not one (issue #577): a delta always needs the re-attribution
-                // reparse (BindingRegistryPatchedNotification) described above, and additionally
-                // needs the binding-file purge (ProjectBindingFilesRemovedNotification) only when
-                // this delta actually removed binding-role files. Awaited in this order within the
-                // one background continuation so the purge still completes before the reparse it
-                // used to precede in the old single-notification Handle method.
                 FireAndForgetExtensions.FireAndForget(
-                    async () =>
-                    {
-                        if (removedBindingPaths.Count > 0)
-                        {
-                            await _mediator.Publish(
-                                new ProjectBindingFilesRemovedNotification(deltaProject, removedBindingPaths),
-                                CancellationToken.None).ConfigureAwait(false);
-                        }
-
-                        await _mediator.Publish(
-                            new BindingRegistryPatchedNotification(deltaProject),
-                            CancellationToken.None).ConfigureAwait(false);
-                    },
+                    () => _mediator.Publish(
+                        new ProjectMembershipDeltaAppliedNotification(deltaProject, removedBindingPaths),
+                        CancellationToken.None),
                     _logger, nameof(HandleProjectFilesAsync));
             }
             return;
@@ -144,20 +127,20 @@ internal sealed class MembershipIndex
             $"[Membership] Baseline received for '{parameters.ProjectFile}' " +
             $"[{parameters.TargetFrameworkMoniker}]: {parameters.Files.Length} file(s).");
 
-        // Trigger a full re-scan for the project so diagnostics reflect the new index.
+        // Announce the baseline so everything derived with incomplete ownership is redone.
         var project = _findProjectByKey(key);
         if (project is not null)
         {
-            // See BindingRegistryProviderRouter.OnProviderChanged (issue #477): discarding
+            // See BindingRegistryProviderRouter.OnProviderChanged: discarding
             // the Publish Task would not actually defer it off this call stack.
             // CancellationToken.None -- see the delta branch above for why.
             FireAndForgetExtensions.FireAndForget(
-                () => _mediator.Publish(new BindingRegistryReplacedNotification(project), CancellationToken.None),
+                () => _mediator.Publish(new ProjectMembershipBaselineReceivedNotification(project), CancellationToken.None),
                 _logger, nameof(HandleProjectFilesAsync));
         }
         else
         {
-            // The baseline raced ahead of `reqnroll/projectLoaded` (see issue #48): any .cs
+            // The baseline raced ahead of `reqnroll/projectLoaded`: any .cs
             // buffers already synced for this project were evaluated against zero known
             // owners and, absent this flag, would never be re-evaluated once the project
             // actually registers. LspWorkspaceScopeManager checks this flag (via

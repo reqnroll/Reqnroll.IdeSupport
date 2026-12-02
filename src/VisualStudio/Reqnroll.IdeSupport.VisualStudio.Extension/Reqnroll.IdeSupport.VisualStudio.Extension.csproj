@@ -20,6 +20,10 @@
     <PackageReference Include="Microsoft.VisualStudio.Extensibility.Sdk" Version="17.14.40608" PrivateAssets="all" />
     <PackageReference Include="Microsoft.VisualStudio.Extensibility.Build" Version="17.14.40608" PrivateAssets="all" />
     <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.14.40265" ExcludeAssets="runtime" />
+    <!-- Compile-time only: VisualStudioWorkspace and the Roslyn symbol APIs that resolve a binding's
+         method identity for navigation. Visual Studio supplies the assemblies at run time, so the
+         version is pinned to the Roslyn that ships with the oldest supported VS (17.14 = 4.14). -->
+    <PackageReference Include="Microsoft.VisualStudio.LanguageServices" Version="4.14.0" ExcludeAssets="runtime" PrivateAssets="all" />
     <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.14.2142">
         <PrivateAssets>all</PrivateAssets>
         <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
@@ -39,7 +43,9 @@
       <!-- The .pkgdef is now generated from the package's [Provide*] attributes
            (GeneratePkgDefFile=true) and contributed via the VsPackage asset, so it
            is no longer included as a hand-written Content file. -->
-      <Content Include="CHANGELOG.txt">
+      <!-- Release notes, made from the repository's CHANGELOG.md by GenerateReleaseNotes below.
+           source.extension.vsixmanifest (<ReleaseNotes>) and the upgrade dialog (WelcomeService) read it. -->
+      <Content Include="$(ReleaseNotesFile)" Link="CHANGELOG.txt">
           <IncludeInVSIX>true</IncludeInVSIX>
           <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       </Content>
@@ -151,6 +157,24 @@
         <IncludeOutputGroupsInVSIX>BuiltProjectOutputGroup%3bReferenceCopyLocalPathsOutputGroup%3b</IncludeOutputGroupsInVSIX>
     </ProjectReference>
   </ItemGroup>
+
+  <!-- The Visual Studio release notes are the Visual Studio and "All IDEs" entries of the repository's
+       CHANGELOG.md, written by tools/Changelog.ps1. Windows PowerShell runs it, so building needs nothing
+       beyond Windows; the build fails if CHANGELOG.md breaks the format. -->
+  <PropertyGroup>
+    <ReqnrollChangelogFile>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\..\CHANGELOG.md'))</ReqnrollChangelogFile>
+    <ReqnrollChangelogTool>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\..\tools\Changelog.ps1'))</ReqnrollChangelogTool>
+    <ReleaseNotesFile>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)$(BaseIntermediateOutputPath)ReleaseNotes\CHANGELOG.txt'))</ReleaseNotesFile>
+  </PropertyGroup>
+
+  <Target Name="GenerateReleaseNotes" BeforeTargets="BeforeBuild"
+          Inputs="$(ReqnrollChangelogFile);$(ReqnrollChangelogTool);$(MSBuildThisFileDirectory)..\..\..\tools\Changelog\Changelog.psm1"
+          Outputs="$(ReleaseNotesFile)">
+    <Exec Command="powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(ReqnrollChangelogTool)&quot; Export -Ide VisualStudio -Path &quot;$(ReqnrollChangelogFile)&quot; -OutputPath &quot;$(ReleaseNotesFile)&quot;" />
+    <ItemGroup>
+      <FileWrites Include="$(ReleaseNotesFile)" />
+    </ItemGroup>
+  </Target>
 
   <PropertyGroup Condition="'$(LspServerBuildDir)' == ''">
     <LspServerBuildDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\LSP\Reqnroll.IdeSupport.LSP.Server\bin\$(Configuration)\net10.0\win-x64\'))</LspServerBuildDir>

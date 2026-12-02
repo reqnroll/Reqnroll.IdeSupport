@@ -18,6 +18,7 @@ using Reqnroll.IdeSupport.LSP.Server.Performance;
 using Reqnroll.IdeSupport.LSP.Server.Protocol;
 using Reqnroll.IdeSupport.LSP.Server.Protocol.Documents;
 using Reqnroll.IdeSupport.LSP.Server.Registry;
+using Reqnroll.IdeSupport.LSP.Server.Tagging;
 using Reqnroll.IdeSupport.Common.Telemetry;
 using Reqnroll.IdeSupport.LSP.Server.Telemetry;
 using Reqnroll.IdeSupport.LSP.Server.Workspace;
@@ -62,6 +63,8 @@ public sealed class RenameHandler
         ILanguageServerFacade         languageServer,
         ClientIdeContext              clientIdeContext,
         IFileSystemForIDE             fileSystem,
+        IDocumentGenerations          documentGenerations,
+        IGherkinDocumentTaggerService taggerService,
         ILspTelemetryService?         telemetryService = null,
         IOperationDurationRecorder?   recorder = null,
         ICSharpSyntaxTreeCache?       syntaxTreeCache = null)
@@ -84,7 +87,8 @@ public sealed class RenameHandler
         _nameReconciler  = new NewNameReconciler(logger);
         _postApplyCoordinator = new RenamePostApplyCoordinator(
             languageServer, clientIdeContext, matchService, documentBuffer,
-            csharpDiscoveryService, csharpFileTextCache, logger, _recorder);
+            csharpDiscoveryService, csharpFileTextCache, logger, documentGenerations,
+            taggerService, fileSystem, _recorder);
     }
 
     // ── textDocument/prepareRename ──────────────────────────────────────────────
@@ -98,7 +102,7 @@ public sealed class RenameHandler
     /// </summary>
     /// <remarks>
     /// Seeding the rename box with the abstract expression, rather than the concrete text
-    /// literally in the buffer, is deliberate (issue #33 follow-up): a spec-compliant client
+    /// literally in the buffer, is deliberate: a spec-compliant client
     /// has no buffer text to anchor a partial in-place edit against when the placeholder
     /// text doesn't appear in the document, so it can only submit the box's full edited
     /// content as <c>newName</c> — turning an inherently ambiguous "did the user edit the
@@ -128,7 +132,7 @@ public sealed class RenameHandler
 
         // Rule 7: validate project state via the registry lookup
         var registry = _registryLookup.GetRegistryForUri(uri);
-        bool isInitialized = registry != ProjectBindingRegistry.Invalid;
+        bool isInitialized = !ReferenceEquals(registry, ProjectBindingRegistry.Invalid);
         bool hasFeatureFiles = false;
 
         if (isInitialized)
@@ -167,12 +171,20 @@ public sealed class RenameHandler
         var column = position.Character + 1;
         var bindingLocation = new SourceLocation(path, line, column);
 
-        if (registry == ProjectBindingRegistry.Invalid)
+        if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid))
             return null;
 
         var binding = registry.FindBindingAtLocation(bindingLocation);
         if (binding == null)
             return null;
+
+        // An error rather than null: the cursor is on a real binding, so say why it cannot be
+        // renamed instead of silently offering nothing.
+        if (_bindingResolver.GetUneditableReason(binding) is { } notEditable)
+        {
+            _logger.LogVerbose($"RenameHandler: prepareRename — {notEditable}");
+            throw RenameFailedError(notEditable, "rename");
+        }
 
         // Rule 2: validate expression is a string literal
         var exprError = StepRenameValidator.ValidateExpressionIsStringLiteral(binding.Expression);
@@ -187,7 +199,7 @@ public sealed class RenameHandler
         // seeds the client's rename box with the quotes; if the user leaves them untouched
         // (a natural interaction — they look like part of the placeholder), `newName`
         // arrives already quoted, and BuildCSharpEdit's unconditional `"` + text + `"`
-        // wrapping then doubles them, producing a stray trailing quote (issue #55).
+        // wrapping then doubles them, producing a stray trailing quote.
         var literal = await _attributeLiteralResolver.FindAttributeLiteralAsync(uri, binding);
         if (literal == null)
         {
@@ -220,11 +232,21 @@ public sealed class RenameHandler
         if (stepRange == null)
         {
             // Should not happen alongside a non-empty featureBindings, but refuse rather
-            // than fall back to a whole-line range: that used to seed the dialog with the
-            // keyword/indentation, which then got duplicated when the resulting edit was
+            // than fall back to a whole-line range: that would seed the dialog with the
+            // keyword/indentation, which then gets duplicated when the resulting edit was
             // applied at the step-text-only range HandleRenameAsync actually replaces.
             _logger.LogVerbose("RenameHandler: prepareRename — matched a binding but could not resolve the step's text range");
             return null;
+        }
+
+        // The candidates already exclude uneditable bindings whenever an editable one exists, so
+        // the first is uneditable only when they all are: refuse up front then. An error rather
+        // than null so the client shows the reason (VS Code shows the message in place of the
+        // rename box). HandleRenameAsync still re-checks whichever binding is finally resolved.
+        if (_bindingResolver.GetUneditableReason(featureBindings[0]) is { } notEditable)
+        {
+            _logger.LogVerbose($"RenameHandler: prepareRename — {notEditable}");
+            throw RenameFailedError(notEditable, "rename");
         }
 
         // When ambiguous (2+ candidate bindings), a plain F2 rename would fall back to the
@@ -233,7 +255,7 @@ public sealed class RenameHandler
         var matchedBinding = featureBindings[0];
         var sourceLiteral  = await _attributeLiteralResolver.FindAttributeLiteralAsync(uri, matchedBinding);
         // Falls back to DisplayExpression, not matchedBinding.Expression's raw auto-generated
-        // regex, when no literal can be found (issue #344). DisplayExpression is itself null
+        // regex, when no literal can be found. DisplayExpression is itself null
         // for a method-name-style binding — there is no attribute text to rename at all — so
         // refuse rename entirely rather than seed the dialog with a null/empty placeholder,
         // mirroring the .cs-cursor branch's "no literal found" bail-out above.
@@ -244,7 +266,7 @@ public sealed class RenameHandler
             return null;
         }
 
-        // Known cosmetic quirk (confirmed live in VS and VS Code, issue #33 follow-up): when
+        // Known cosmetic quirk (seen in VS and VS Code): when
         // a user pre-selects a sub-span of the concrete step text before invoking F2 (e.g.
         // "added" in "the two numbers are added"), the client computes that selection's
         // offset relative to Range.Start and reapplies the same numeric offset into
@@ -275,11 +297,11 @@ public sealed class RenameHandler
     /// Unlike <see cref="HandlePrepareRenameAsync"/> — where a <see langword="null"/> result is
     /// the LSP-spec-sanctioned way to say "not renameable here" and silently suppresses the
     /// client's rename UI — every failure path here throws an <see cref="RpcErrorException"/>
-    /// (issue #650) instead of returning <see langword="null"/>. By the time this method runs,
+    /// instead of returning <see langword="null"/>. By the time this method runs,
     /// the client has already shown the user a rename box (seeded by a successful
     /// <c>prepareRename</c>) and collected a new name, so a failure at this point is a genuine
     /// error the user should see explained, not a silent no-op — a bare <see langword="null"/>
-    /// here previously surfaced as an unqualified "Rename failed" with no reason given.
+    /// here would surface as an unqualified "Rename failed" with no reason given.
     /// </remarks>
     public async Task<WorkspaceEdit?> HandleRenameAsync(
         RenameParams       request,
@@ -317,7 +339,7 @@ public sealed class RenameHandler
         var column = request.Position.Character + 1;
 
         var registry = _registryLookup.GetRegistryForUri(uri);
-        if (registry == ProjectBindingRegistry.Invalid)
+        if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid))
         {
             _logger.LogVerbose("RenameHandler: registry is invalid");
             SendRenameTelemetry(origin, started, erroneous: true, reason: "RegistryInvalid");
@@ -331,7 +353,7 @@ public sealed class RenameHandler
             uri, path, request.Position, registry, out var pickedBindingIsGone);
 
         // A disambiguation session that named a binding which has since disappeared must fail, not
-        // fall back (issue #671, R5): the fallback takes the first candidate at this position, so
+        // fall back: the fallback takes the first candidate at this position, so
         // proceeding would rename an arbitrary binding rather than the one the user chose.
         if (pickedBindingIsGone)
         {
@@ -346,11 +368,21 @@ public sealed class RenameHandler
             throw RenameFailedError("No step definition found at this position", "position");
         }
 
+        // Must precede every edit-building step: for a binding whose source cannot be edited the
+        // C# half of the edit comes out empty while the .feature half does not, which would rename
+        // the usages and leave every one of them unbound.
+        if (_bindingResolver.GetUneditableReason(binding) is { } notEditable)
+        {
+            _logger.LogVerbose($"RenameHandler: refusing rename — {notEditable}");
+            SendRenameTelemetry(origin, started, erroneous: true, reason: "BindingNotInWorkspace");
+            throw RenameFailedError(notEditable, "rename");
+        }
+
         var bindingLocation = ResolveBindingLocation(path, binding, line, column);
         var expression = binding.Expression ?? string.Empty;
 
         // ── 2. Resolve feature step locations ──────────────────────────────────
-        // Same widened scope as CodeLens / Find Step Usages / References (issue #936): a .cs binding
+        // Same widened scope as CodeLens / Find Step Usages / References: a .cs binding
         // is also used by feature files in projects that reference the binding's project.
         var projectFilter = _registryLookup.ResolveUsageSearchScope(uri);
         var usages = _matchService.FindUsages(bindingLocation, projectFilter);
@@ -362,7 +394,7 @@ public sealed class RenameHandler
         var literalResolution = await _attributeLiteralResolver.ResolveAttributeLiteralAsync(uri, binding);
         if (literalResolution.IsAmbiguous)
         {
-            // Issue #940: the method carries several same-type attributes and none can be
+            // The method carries several same-type attributes and none can be
             // identified as this binding's - refuse rather than rewrite one that may not be it.
             SendRenameTelemetry(origin, started, erroneous: true, reason: "AttributeLiteralAmbiguous");
             throw RenameFailedError(
@@ -422,22 +454,22 @@ public sealed class RenameHandler
 
         var workspaceEdit = builder.Build();
 
-        // Nothing touches a server-side cache here (issue #671, R3). The registry/match-cache
+        // Nothing touches a server-side cache here. The registry/match-cache
         // updates this edit implies are staged, and committed only once the client confirms it
         // actually applied the edit — via reqnroll/renameApplied, or for VS via the Applied flag
         // on the post-response workspace/applyEdit push. Committing them inline would desync
         // server state from reality whenever the client declines to apply: the registry would
-        // claim the rename succeeded while the source still has the old text (issue #670).
+        // claim the rename succeeded while the source still has the old text.
         //
-        // A rejected/failed push can no longer be reported back to the caller as a failed rename
-        // (issue #671, R1 — the push happens fire-and-forget after this response is sent, so there
+        // A rejected/failed push cannot be reported back to the caller as a failed rename
+        // (the push happens fire-and-forget after this response is sent, so there
         // is no request left to fail); it is logged and the staged commit is dropped instead. See
         // RenamePostApplyCoordinator.SchedulePostResponseApply's remarks.
         _postApplyCoordinator.StagePendingCommit(uri, builder, csFileUri, newCsText);
 
         // Returns immediately for every client; for VS it queues the workspace/applyEdit push to
         // run *after* this response is sent, which is what stops the edit's own didOpen from
-        // cancelling this very request with ContentModified (issue #654). See its remarks.
+        // cancelling this very request with ContentModified. See its remarks.
         _postApplyCoordinator.SchedulePostResponseApply(uri, builder);
 
         SendRenameTelemetry(
@@ -452,22 +484,19 @@ public sealed class RenameHandler
         // native rename client (F2 / Ctrl+R,R, which reaches this handler with the same params as
         // the Rename Step command) applies whatever WorkspaceEdit this response carries, so
         // returning the real edit would apply it twice — the second pass re-runs each TextEdit
-        // against the already-renamed text and corrupts every touched file. This was latent on
-        // main: the in-request push cancelled this very request (issue #654), so VS never got
-        // a response to apply. The Rename Step command ignores the result either way.
+        // against the already-renamed text and corrupts every touched file. The Rename Step
+        // command ignores the result either way.
         return _clientIdeContext.Behaviours.AppliesRenameResponseEditNatively ? new WorkspaceEdit() : workspaceEdit;
     }
 
     /// <summary>
-    /// Sends the <c>"Rename step command executed"</c> telemetry event for every terminal path of
-    /// <see cref="HandleRenameAsync"/> (issue #581 finding 4): <paramref name="erroneous"/> used to
-    /// be a literal <c>false</c> reachable only from the success path, since every failure path
-    /// returned <see langword="null"/> before the one existing <c>SendEvent</c> call. Now every
-    /// early return sends its own event with a <paramref name="reason"/> distinguishing which
-    /// validation/resolution step rejected the request, so <c>Erroneous</c> finally carries the
+    /// Sends the <c>"Command.RenameStep"</c> telemetry event for every terminal path of
+    /// <see cref="HandleRenameAsync"/>: every failure path sends its own event with
+    /// <paramref name="erroneous"/> set and a <paramref name="reason"/> distinguishing which
+    /// validation/resolution step rejected the request, so <c>Erroneous</c> carries the
     /// signal its name promises. <paramref name="changeAnnotationsUsed"/> and
     /// <paramref name="editedFileCount"/> and <paramref name="occurrenceCount"/> are only meaningful on the success path;
-    /// <c>Origin</c> and <c>DurationBucket</c> (issue #849) are sent on every path.
+    /// <c>Origin</c> and <c>DurationBucket</c> are sent on every path.
     /// </summary>
     private void SendRenameTelemetry(
         string origin, long startedTimestamp,
@@ -489,10 +518,10 @@ public sealed class RenameHandler
         if (editedFileCount != null)
             properties["EditedFileCount"] = editedFileCount;
 
-        _telemetryService?.SendEvent(TelemetryEvents.RenameStepCommandExecuted, properties);
+        _telemetryService?.SendEvent(TelemetryEvents.CommandRenameStep, properties);
     }
 
-    // Rejections go through the shared EditRejected contract (issue #1132); see its remarks.
+    // Rejections go through the shared EditRejected contract; see its remarks.
     private static RpcErrorException RenameFailedError(string message, string? scope = null) =>
         EditRejected.Error(message, scope);
 
@@ -521,21 +550,21 @@ public sealed class RenameHandler
 
     /// <summary>
     /// Whether the connected client supports grouped, labelled rename previews via
-    /// <c>WorkspaceEdit.ChangeAnnotations</c> (issue #70): both <c>documentChanges</c> and
+    /// <c>WorkspaceEdit.ChangeAnnotations</c>: both <c>documentChanges</c> and
     /// <c>changeAnnotationSupport</c> must be advertised. Everyone else (VS, per Phase 0's
     /// capability survey — see docs/Rename-ChangeAnnotations-Implementation-Plan.md) gets the
-    /// legacy <c>Changes</c> shape, byte-identical to before this feature existed.
+    /// legacy <c>Changes</c> shape.
     /// </summary>
     /// <summary>
     /// The LSP document version an edit for <paramref name="uri"/> is computed against, or
-    /// <see langword="null"/> when the client has not opened that document (issue #671, R2).
+    /// <see langword="null"/> when the client has not opened that document.
     /// </summary>
     /// <remarks>
     /// <para>
     /// This is what <c>OptionalVersionedTextDocumentIdentifier</c> exists for — per the spec, "to
-    /// allow clients to check the text document version before an edit is applied." Every edit
-    /// previously went out with <c>version: null</c>, which opted out of that check entirely and
-    /// left each client inventing its own ad-hoc staleness detection instead (issue #671).
+    /// allow clients to check the text document version before an edit is applied." Sending
+    /// <c>version: null</c> would opt out of that check entirely and leave each client inventing
+    /// its own ad-hoc staleness detection.
     /// </para>
     /// <para>
     /// <see langword="null"/> for a document with no buffer is the spec's own meaning, not a
@@ -546,7 +575,7 @@ public sealed class RenameHandler
     /// </para>
     /// <para>
     /// The buffer's version is trustworthy here because <c>textDocument/rename</c> is dispatched on
-    /// the Serial lane (R8): any <c>didChange</c> the client has already sent is processed before
+    /// the Serial lane: any <c>didChange</c> the client has already sent is processed before
     /// this runs, so the version recorded here is the one the edit's offsets were computed against.
     /// </para>
     /// </remarks>
@@ -636,7 +665,7 @@ public sealed class RenameHandler
         // An unresolved source location must not become an edit target. Unlike a dead navigation
         // target, which merely does nothing, a workspace/applyEdit against a file that does not
         // exist can apply the feature-file half of the rename while silently dropping the attribute
-        // half, leaving the binding broken (issue #540 F7).
+        // half, leaving the binding broken.
         var isCsDocument = path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
         if (!isCsDocument && binding.Implementation?.SourceLocation?.IsResolved == false)
         {
@@ -679,7 +708,7 @@ public sealed class RenameHandler
     /// <summary>
     /// Turns the picker's positional <c>attributeIndex</c> into a content-addressed identity for
     /// the binding it denoted, by re-deriving the same candidate list <c>reqnroll/renameTargets</c>
-    /// produced (issue #671, R5).
+    /// produced.
     /// </summary>
     /// <remarks>
     /// Resolving the index <i>here</i> — while the list it was chosen against is still current — is
@@ -718,7 +747,7 @@ public sealed class RenameHandler
     /// <summary>
     /// Handles <c>reqnroll/renameApplied</c> — the client reporting whether it applied the
     /// <see cref="WorkspaceEdit"/> returned from the preceding <c>textDocument/rename</c>, which
-    /// commits or drops the cache updates staged for it (issue #671, R3).
+    /// commits or drops the cache updates staged for it.
     /// </summary>
     /// <remarks>
     /// Sent by the clients that apply the edit themselves (Rider, VS Code). Visual Studio never

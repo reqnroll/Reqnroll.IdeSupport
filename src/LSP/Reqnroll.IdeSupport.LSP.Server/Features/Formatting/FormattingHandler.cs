@@ -1,17 +1,21 @@
-﻿using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
+﻿using OmniSharp.Extensions.LanguageServer.Protocol;
+using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
 using OmniSharp.Extensions.LanguageServer.Protocol.Document;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
-using Reqnroll.IdeSupport.Common.Configuration;
+using Reqnroll.IdeSupport.Common.Configuration.EditorConfig;
+using Reqnroll.IdeSupport.Common.Configuration.Model;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.Lsp;
 using Reqnroll.IdeSupport.Common.ProjectSystem.Configuration;
 using Reqnroll.IdeSupport.LSP.Core.Formatting;
 using Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin;
+using Reqnroll.IdeSupport.LSP.Core.Workspace;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
 using Reqnroll.IdeSupport.LSP.Server.Performance;
 using Reqnroll.IdeSupport.LSP.Server.Protocol;
 using Reqnroll.IdeSupport.Common.Telemetry;
 using Reqnroll.IdeSupport.LSP.Server.Telemetry;
+using Reqnroll.IdeSupport.LSP.Server.Workspace;
 
 namespace Reqnroll.IdeSupport.LSP.Server.Features.Formatting;
 
@@ -24,7 +28,7 @@ public sealed class FormattingHandler
 {
     private readonly IDocumentBufferService _documentBufferService;
     private readonly IEditorConfigOptionsProvider _editorConfigOptionsProvider;
-    private readonly IIdeSupportConfigurationProvider _configurationProvider;
+    private readonly ILspWorkspaceScopeManager _scopeManager;
     private readonly IIdeSupportLogger _logger;
     private readonly ILspTelemetryService? _telemetryService;
     private readonly IOperationDurationRecorder _recorder;
@@ -43,7 +47,7 @@ public sealed class FormattingHandler
     public FormattingHandler(
         IDocumentBufferService documentBufferService,
         IEditorConfigOptionsProvider editorConfigOptionsProvider,
-        IIdeSupportConfigurationProvider configurationProvider,
+        ILspWorkspaceScopeManager scopeManager,
         IIdeSupportLogger logger,
         ILspTelemetryService? telemetryService = null,
         IOperationDurationRecorder? recorder = null,
@@ -51,7 +55,7 @@ public sealed class FormattingHandler
     {
         _documentBufferService = documentBufferService;
         _editorConfigOptionsProvider = editorConfigOptionsProvider;
-        _configurationProvider = configurationProvider;
+        _scopeManager = scopeManager;
         _logger = logger;
         _formatter = formatter ?? new GherkinDocumentFormatter();
         _telemetryService = telemetryService;
@@ -75,7 +79,7 @@ public sealed class FormattingHandler
             startLine: null, endLine: null, isSelection: false).ConfigureAwait(false);
 
         // Telemetry
-        _telemetryService?.SendEvent(TelemetryEvents.AutoFormatDocumentCommandExecuted, new()
+        _telemetryService?.SendEvent(TelemetryEvents.CommandAutoFormatDocument, new()
         {
             ["IsSelectionFormatting"] = false,
             [TelemetryProperties.EditCount] = editCount,
@@ -106,7 +110,7 @@ public sealed class FormattingHandler
         var result = formatted ?? new TextEditContainer();
 
         // Telemetry
-        _telemetryService?.SendEvent(TelemetryEvents.AutoFormatDocumentCommandExecuted, new()
+        _telemetryService?.SendEvent(TelemetryEvents.CommandAutoFormatDocument, new()
         {
             ["IsSelectionFormatting"] = true,
             [TelemetryProperties.EditCount] = editCount,
@@ -147,7 +151,7 @@ public sealed class FormattingHandler
         if (tableRange is null)
             return Task.FromResult<TextEditContainer?>(new TextEditContainer());
 
-        var configuration = _configurationProvider.GetConfiguration();
+        var configuration = ConfigurationFor(request.TextDocument.Uri);
         var formatSettings = GherkinFormatSettings.FromLspOptions(
             (int)request.Options.TabSize,
             request.Options.InsertSpaces,
@@ -155,7 +159,7 @@ public sealed class FormattingHandler
             filePath ?? string.Empty,
             configuration);
 
-        var gherkinDocument = ParseDocument(text);
+        var gherkinDocument = ParseDocument(request.TextDocument.Uri, text);
         var tableNode = GherkinTableLocator.FindTableAtLine(gherkinDocument, tableRange.Value.Start);
         if (tableNode is null)
             return Task.FromResult<TextEditContainer?>(new TextEditContainer());
@@ -202,7 +206,7 @@ public sealed class FormattingHandler
 
     // EditCount counts edits that change the text (0 = the range was already formatted); LineCount is the
     // document's line count, 0 for an empty document. Both feed telemetry only. An unknown document or one
-    // with no parsable Feature is rejected via EditRejected (issue #1132); empty/already-formatted
+    // with no parsable Feature is rejected via EditRejected; empty/already-formatted
     // documents return an empty or no-op edit instead.
     private Task<(TextEditContainer? Edits, int EditCount, int LineCount)> FormatDocumentAsync(
         OmniSharp.Extensions.LanguageServer.Protocol.DocumentUri uri,
@@ -229,7 +233,7 @@ public sealed class FormattingHandler
         if (allLines.Length == 0 || string.IsNullOrWhiteSpace(text))
             return Task.FromResult<(TextEditContainer?, int, int)>((new TextEditContainer(), 0, 0));
 
-        var configuration = _configurationProvider.GetConfiguration();
+        var configuration = ConfigurationFor(uri);
         var formatSettings = GherkinFormatSettings.FromLspOptions(
             (int)lspOptions.TabSize,
             lspOptions.InsertSpaces,
@@ -237,7 +241,7 @@ public sealed class FormattingHandler
             filePath ?? string.Empty,
             configuration);
 
-        var gherkinDocument = ParseDocument(text);
+        var gherkinDocument = ParseDocument(uri, text);
         if (gherkinDocument?.Feature == null)
         {
             // Only a .feature file is ours to reject; any other document is simply not formattable.
@@ -245,8 +249,7 @@ public sealed class FormattingHandler
                 return Task.FromResult<(TextEditContainer?, int, int)>((new TextEditContainer(), 0, allLines.Length));
 
             // Unlike an already-formatted document, this is something the user can fix (a missing or
-            // unparsable Feature header), so it is a rejection rather than a silent empty edit
-            // (issue #1132).
+            // unparsable Feature header), so it is a rejection rather than a silent empty edit.
             _logger.LogInfo($"Formatting rejected for {uri}: no Feature could be parsed.");
             SendRejectedTelemetry(isSelection, "NoFeatureParsed", allLines.Length);
             throw EditRejected.Error("The document cannot be formatted because no Feature could be parsed. Check the file for syntax errors.", "document");
@@ -282,16 +285,19 @@ public sealed class FormattingHandler
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private IdeSupportGherkinDocument ParseDocument(string text)
+    private IdeSupportConfiguration ConfigurationFor(DocumentUri uri) =>
+        _scopeManager.ResolvePrimaryOwner(uri)?.GetIdeSupportConfiguration() ?? new IdeSupportConfiguration();
+
+    private IdeSupportGherkinDocument ParseDocument(DocumentUri uri, string text)
     {
-        var language = _configurationProvider.GetConfiguration().DefaultFeatureLanguage ?? "en";
+        var language = ProjectFeatureLanguage.For(_scopeManager.ResolvePrimaryOwner(uri));
         var dialectProvider = ReqnrollGherkinDialectProvider.Get(language);
         var parser = new IdeSupportGherkinParser(dialectProvider, NullLspTelemetryService.Instance);
         parser.ParseAndCollectErrors(text, _logger, out var gherkinDocument, out _);
         return gherkinDocument;
     }
 
-    // A rejected format still counts as a use of the command (issue #1132), flagged like a rejected
+    // A rejected format still counts as a use of the command, flagged like a rejected
     // rename: Erroneous + Reason. EditCount is omitted (nothing was computed); the line bucket is only
     // sent when the document is known.
     private void SendRejectedTelemetry(bool isSelection, string reason, int? lineCount)
@@ -305,7 +311,7 @@ public sealed class FormattingHandler
         if (lineCount != null)
             properties[TelemetryProperties.DocumentLineBucket] = TelemetryBuckets.LineCount(lineCount.Value);
 
-        _telemetryService?.SendEvent(TelemetryEvents.AutoFormatDocumentCommandExecuted, properties);
+        _telemetryService?.SendEvent(TelemetryEvents.CommandAutoFormatDocument, properties);
     }
 
     private static bool IsFeatureFile(OmniSharp.Extensions.LanguageServer.Protocol.DocumentUri uri) =>

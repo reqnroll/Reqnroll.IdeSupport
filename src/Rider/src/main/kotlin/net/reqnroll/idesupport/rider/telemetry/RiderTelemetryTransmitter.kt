@@ -1,9 +1,10 @@
 package net.reqnroll.idesupport.rider.telemetry
 
-import com.intellij.ide.plugins.PluginManagerCore
-import com.intellij.ide.util.PropertiesComponent
+import net.reqnroll.idesupport.rider.lsp.ReqnrollServerEvents
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.components.service
+import net.reqnroll.idesupport.rider.ReqnrollPlugin
 import com.intellij.openapi.application.ApplicationInfo
-import com.intellij.openapi.extensions.PluginId
 import net.reqnroll.idesupport.rider.logging.ReqnrollDebugLogger
 import java.net.URI
 import java.net.http.HttpClient
@@ -11,7 +12,6 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.time.Instant
-import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
  * `Reqnroll.IdeSupport.VisualStudio.Extension.LspInterception.TelemetryEventInterceptor` +
  * `TelemetryTransmitter.cs`) and VS Code (`src/VSCode/src/telemetry.ts`), which both already
  * forward every server-emitted event to this same Application Insights resource — Rider was the
- * one client with no consumer for `telemetry/event` at all (see issue #255).
+ * one client with no consumer for `telemetry/event` at all.
  *
  * Posts directly to the public Application Insights ingestion REST endpoint via the JDK's built-in
  * `java.net.http.HttpClient` rather than pulling in the (Java, not Kotlin/Gradle-friendly)
@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit
 object RiderTelemetryTransmitter {
     // Same Application Insights resource VS's TelemetryTransmitter.cs and VS Code's telemetry.ts
     // use (see TelemetryConnections.kt), so usage events from every Reqnroll IDE client land in the
-    // same place. Which resource (dev or prod) is fixed at build time (issue #1160), except that the
+    // same place. Which resource (dev or prod) is fixed at build time, except that the
     // `runIde` dev sandbox (`reqnroll.devSandbox`, see build.gradle.kts) is always dev.
     private val ENVIRONMENT = effectiveEnvironment(TelemetryBuildConfig.ENVIRONMENT, System.getProperty("reqnroll.devSandbox") == "true")
     private val INSTRUMENTATION_KEY = TelemetryConnections.instrumentationKey(ENVIRONMENT)
@@ -43,7 +43,7 @@ object RiderTelemetryTransmitter {
     internal fun effectiveEnvironment(buildEnvironment: String, isDevSandbox: Boolean): String =
         if (isDevSandbox) "dev" else buildEnvironment
 
-    /** Developer override (issue #889), shared with VS and VS Code: an Application Insights connection string. */
+    /** Developer override, shared with VS and VS Code: an Application Insights connection string. */
     internal const val CONNECTION_STRING_ENV_VAR = "REQNROLL_DEBUG_TELEMETRY_CONNECTION_STRING"
 
     internal data class Connection(val instrumentationKey: String, val endpoint: String)
@@ -91,27 +91,35 @@ object RiderTelemetryTransmitter {
      * (forwarded by [ReqnrollTelemetryEventInterceptor]) need no entries here. Keep the three
      * copies in sync.
      */
-    internal const val GO_TO_HOOK_COMMAND_EXECUTED = "GoToHook command executed"
+    internal const val COMMAND_GO_TO_HOOK = "Command.GoToHook"
 
-    /** A clickable tag's link was followed (issue #755). No properties: the URL and tag text are never sent. */
-    internal const val TAG_LINK_COMMAND_EXECUTED = "TagLink command executed"
+    /** A genuine Go To Definition (F12 / Ctrl+click) on a step. Property `LocationCount`: navigable bindings offered, 0 when there was nowhere to go. */
+    internal const val COMMAND_GO_TO_STEP_DEFINITION = "Command.GoToStepDefinition"
 
-    // Server-lifecycle events (issue #845): sent by the client because a dead server cannot report
+    /** Server-originated lookup event; read by [net.reqnroll.idesupport.rider.navigation.GoToStepDefinitionTelemetry]. */
+    internal const val LOOKUP_FIND_STEP_DEFINITIONS = "Lookup.FindStepDefinitions"
+
+    /** A clickable tag's link was followed. No properties: the URL and tag text are never sent. */
+    internal const val COMMAND_TAG_LINK = "Command.TagLink"
+
+    // Server-lifecycle events: sent by the client because a dead server cannot report
     // itself. `Reason` is always one of the SERVER_FAILURE_REASON_* values below, `AttemptNumber` the
     // 1-based start attempt in this IDE session. Mirror of ServerLifecycleTelemetry.cs.
-    internal const val SERVER_START_FAILED = "ServerStartFailed"
-    internal const val SERVER_EXITED_UNEXPECTEDLY = "ServerExitedUnexpectedly"
-    internal const val SERVER_RESTARTED = "ServerRestarted"
+    internal const val SERVER_PROCESS_START_FAILED = "Server.Process.StartFailed"
+    internal const val SERVER_PROCESS_EXITED_UNEXPECTEDLY = "Server.Process.ExitedUnexpectedly"
+    internal const val SERVER_PROCESS_CONNECTION_LOST = "Server.Process.ConnectionLost"
+    internal const val SERVER_PROCESS_RESTARTED = "Server.Process.Restarted"
 
     internal const val SERVER_FAILURE_REASON_START_FAILED = "StartFailed"
     internal const val SERVER_FAILURE_REASON_PROCESS_EXITED = "ProcessExited"
+    internal const val SERVER_FAILURE_REASON_CONNECTION_LOST = "ConnectionLost"
     internal const val SERVER_FAILURE_REASON_SESSION_ENDED = "SessionEnded"
 
-    /** Exception caught in the plugin's own code (issue #621); same event the server sends for its exceptions. See [ClientExceptionTelemetry]. */
-    internal const val UNHANDLED_EXCEPTION = "UnhandledException"
+    /** Exception caught in the plugin's own code; same event the server sends for its exceptions. See [ClientExceptionTelemetry]. */
+    internal const val ERROR_UNHANDLED_EXCEPTION = "Error.UnhandledException"
 
     /**
-     * `Source` property of [GO_TO_HOOK_COMMAND_EXECUTED] (issue #861): how the navigation was
+     * `Source` property of [COMMAND_GO_TO_HOOK]: how the navigation was
      * started. Closed set shared with VS and VS Code (`GoToHookSources.cs` / `GoToHookSource` in
      * `telemetryEvents.ts`); keep the copies in sync. Event-scoped key: the LSP server's
      * `TelemetryProperties.Source` uses the same literal for a class name on `UnhandledException`.
@@ -121,19 +129,18 @@ object RiderTelemetryTransmitter {
     internal const val GO_TO_HOOK_SOURCE_CONTEXT_MENU = "ContextMenu"
     internal const val GO_TO_HOOK_SOURCE_CODE_LENS = "CodeLens"
 
-    // Extension lifecycle events (issue #875), parity with VS's WelcomeService. Mirror of the same
-    // constants in TelemetryEvents.cs; the "{N} day usage" name is built by [ExtensionLifecycleTelemetry].
-    internal const val EXTENSION_LOADED = "Extension loaded"
-    internal const val EXTENSION_INSTALLED = "Extension installed"
-    internal const val EXTENSION_UPGRADED = "Extension upgraded"
+    // Extension lifecycle events, parity with VS's WelcomeService. Mirror of the same
+    // constants in TelemetryEvents.cs.
+    internal const val LIFECYCLE_EXTENSION_LOADED = "Lifecycle.Extension.Loaded"
+    internal const val LIFECYCLE_EXTENSION_INSTALLED = "Lifecycle.Extension.Installed"
+    internal const val LIFECYCLE_EXTENSION_UPGRADED = "Lifecycle.Extension.Upgraded"
+    internal const val LIFECYCLE_USAGE_RECORDED = "Lifecycle.Usage.Recorded"
     internal const val OLD_EXTENSION_VERSION_PROPERTY = "OldExtensionVersion"
+    internal const val USAGE_DAYS_PROPERTY = "UsageDays"
 
     internal const val IDE_CLIENT = "rider"
 
-    private val PLUGIN_ID = PluginId.getId("net.reqnroll.idesupport")
-    private const val USER_ID_PROPERTY_KEY = "net.reqnroll.idesupport.telemetry.userId"
-
-    // Bounded timeouts (#859): without them a black-holed endpoint leaves one pending request and
+    // Bounded timeouts: without them a black-holed endpoint leaves one pending request and
     // socket per event until the OS gives up.
     internal val CONNECT_TIMEOUT: Duration = Duration.ofSeconds(5)
     internal val REQUEST_TIMEOUT: Duration = Duration.ofSeconds(5)
@@ -149,10 +156,32 @@ object RiderTelemetryTransmitter {
 
     /**
      * Transmits [eventName]/[properties] to Application Insights unless telemetry is disabled;
-     * always mirrors the attempt (sent or not) to the local debug log (issue #799), matching VS's
+     * always mirrors the attempt (sent or not) to the local debug log, matching VS's
      * `TelemetryTransmitter.TransmitEvent` and VS Code's `telemetry.ts#sendTelemetryEvent`.
      */
-    fun transmit(eventName: String, properties: Map<String, Any?>) {
+    fun transmit(eventName: String, properties: Map<String, Any?>) =
+        transmitNow(eventName, properties, Instant.now())
+
+    /**
+     * Transmits an event that belongs to [project]'s solution: held by that project's
+     * [ReqnrollProjectTelemetryGate] until its language server reports a Reqnroll project (errors,
+     * server start failures, install and upgrade excepted). A held event keeps the time it was raised.
+     * Use this for anything a solution without Reqnroll must not send; the plain [transmit] above is
+     * only for events that are never held or that are sent after a gate has opened.
+     */
+    fun transmit(project: Project, eventName: String, properties: Map<String, Any?>) {
+        // A closing solution's services are gone; its project-scoped events go with it.
+        if (project.isDisposed) return
+        transmit(project.service<ReqnrollServerEvents>().telemetryGate, eventName, properties)
+    }
+
+    /** [transmit] through [gate] directly, for the owner of the gate (no service lookup). */
+    fun transmit(gate: ReqnrollProjectTelemetryGate, eventName: String, properties: Map<String, Any?>) {
+        val timestamp = Instant.now()
+        gate.send(eventName) { transmitNow(eventName, properties, timestamp) }
+    }
+
+    private fun transmitNow(eventName: String, properties: Map<String, Any?>, timestamp: Instant) {
         val debugLog = RiderTelemetryDebugLog.fromEnvironment()
         val enabled = isEnabled(System.getenv(TELEMETRY_ENV_VAR))
         val stringProps = stampedProperties(properties)
@@ -169,7 +198,7 @@ object RiderTelemetryTransmitter {
         }
 
         try {
-            val body = buildEnvelope(eventName, userId(), stringProps, Instant.now(), connection.instrumentationKey)
+            val body = buildEnvelope(eventName, installationId(), stringProps, timestamp, connection.instrumentationKey)
             post(httpClient, URI.create(connection.endpoint), body, breaker) { reason ->
                 debugLog.record("host", eventName, stringProps, enabled = true, transmitted = false, error = reason)
             }
@@ -185,7 +214,7 @@ object RiderTelemetryTransmitter {
     }
 
     /**
-     * The properties as transmitted: stringified with the host identity stamped (issue #844, #1199). The debug-log
+     * The properties as transmitted: stringified with the host identity stamped. The debug-log
      * mirror records this too, so it shows `IdeClient`/`ClientSessionId` like the envelope does. A failure to read
      * the IDE or plugin version falls back to the unstamped properties rather than failing the caller.
      */
@@ -223,7 +252,7 @@ object RiderTelemetryTransmitter {
      * `GOAWAY`, TLS, timeout) and retryable statuses (see [isRetryableStatus]) are retried per
      * [retryPolicy]; once those are exhausted -- or for any non-retryable failure such as a proxy's
      * 403/407 -- [breaker] opens and [onFailure] is told, so an unreachable endpoint costs at most
-     * the first in-flight requests (#859). No retry is scheduled once the breaker is open.
+     * the first in-flight requests. No retry is scheduled once the breaker is open.
      */
     internal fun post(
         client: HttpClient,
@@ -288,7 +317,7 @@ object RiderTelemetryTransmitter {
     }
 
     /**
-     * Stamps the host's client identity on every event (issue #844). `IdeClient` is the canonical
+     * Stamps the host's client identity on every event. `IdeClient` is the canonical
      * cross-IDE key, also stamped by the LSP server on server-originated events with the same
      * `visualstudio`/`vscode`/`rider` vocabulary; it is only added when absent so a server-stamped
      * value is never overridden, and covers host-originated events (GoToHook) the server never sees.
@@ -302,19 +331,18 @@ object RiderTelemetryTransmitter {
         properties["Ide"] = "JetBrains Rider"
         properties["IdeVersion"] = ideVersion
         properties["ExtensionVersion"] = extensionVersion
-        properties.putIfAbsent(ClientSession.PROPERTY_NAME, ClientSession.id) // issue #1199
+        properties.putIfAbsent(ClientSession.PROPERTY_NAME, ClientSession.id) // identifies this IDE process
     }
 
-    private fun userId(): String {
-        val store = PropertiesComponent.getInstance()
-        return store.getValue(USER_ID_PROPERTY_KEY) ?: UUID.randomUUID().toString().also {
-            store.setValue(USER_ID_PROPERTY_KEY, it)
-        }
-    }
+    /**
+     * The anonymous installation id sent as `ai.user.id` (see [InstallationIdStore]). Only called after the
+     * opt-out check in [transmitNow], so nothing is created while telemetry is off.
+     */
+    private fun installationId(): String = InstallationIdStore.default.get()
 
     private fun ideVersion(): String = ApplicationInfo.getInstance().fullVersion
 
-    private fun extensionVersion(): String = PluginManagerCore.getPlugin(PLUGIN_ID)?.version ?: "unknown"
+    private fun extensionVersion(): String = ReqnrollPlugin.descriptor()?.version ?: "unknown"
 
     /**
      * Opt-in check (issue #1239): telemetry is on only when the env var is exactly "1"; unset or any
@@ -331,14 +359,14 @@ object RiderTelemetryTransmitter {
      */
     internal fun buildEnvelope(
         eventName: String,
-        userId: String,
+        installationId: String,
         properties: Map<String, String>,
         timestamp: Instant,
         instrumentationKey: String = INSTRUMENTATION_KEY,
     ): String {
         val propsJson = properties.entries.joinToString(",") { (key, value) -> "${jsonString(key)}:${jsonString(value)}" }
         return """
-            {"name":"Microsoft.ApplicationInsights.Event","time":"$timestamp","iKey":${jsonString(instrumentationKey)},"tags":{"ai.user.id":${jsonString(userId)}},"data":{"baseType":"EventData","baseData":{"ver":2,"name":${jsonString(eventName)},"properties":{$propsJson}}}}
+            {"name":"Microsoft.ApplicationInsights.Event","time":"$timestamp","iKey":${jsonString(instrumentationKey)},"tags":{"ai.user.id":${jsonString(installationId)}},"data":{"baseType":"EventData","baseData":{"ver":2,"name":${jsonString(eventName)},"properties":{$propsJson}}}}
         """.trimIndent()
     }
 

@@ -9,6 +9,8 @@ import com.intellij.openapi.ui.Messages
 import net.reqnroll.idesupport.rider.logging.ReqnrollDebugLogger
 import net.reqnroll.idesupport.rider.lsp.ReqnrollNotificationSender
 import net.reqnroll.idesupport.rider.lsp.ReqnrollRequestSender
+import net.reqnroll.idesupport.rider.lsp.noAnswerMessage
+import net.reqnroll.idesupport.rider.lsp.valueOrNull
 import net.reqnroll.idesupport.rider.lsp.RenameOutcome
 import net.reqnroll.idesupport.rider.lsp.isDocumentStale
 import net.reqnroll.idesupport.rider.lsp.protocol.RenameAppliedParams
@@ -18,7 +20,7 @@ import org.eclipse.lsp4j.Position
 
 /**
  * Shared "disambiguate, prompt, rename" logic for [RenameFeatureStepAction]/[RenameCSharpStepAction]
- * — the Rider-side surface for the Step Rename refactoring (issue #160). Mirrors VS's
+ * — the Rider-side surface for the Step Rename refactoring. Mirrors VS's
  * `RenameStepCommand`/VS Code's `renameDisambiguation.ts`: `reqnroll/renameTargets` picks the
  * candidate binding (skipping straight past `textDocument/prepareRename` and seeding the prompt
  * from the target's own `expression` field, exactly like VS's command does), then
@@ -30,16 +32,16 @@ import org.eclipse.lsp4j.Position
  */
 object RenameStepRunner {
     fun run(project: Project, uri: String, line: Int, character: Int) {
-        ReqnrollDebugLogger.info("RenameStepRunner: invoked for $uri at $line:$character")
+        ReqnrollDebugLogger.info("RenameStepRunner: invoked for $uri at $line:$character", project = project)
         ProgressManager.getInstance().run(object : Task.Backgroundable(
             project, "Reqnroll: Renaming Step", true) {
             override fun run(indicator: ProgressIndicator) {
-                val response = ReqnrollRequestSender.renameTargets(project, uri, line, character)
+                val result = ReqnrollRequestSender.renameTargets(project, uri, line, character)
+                val response = result.valueOrNull()
 
                 if (response == null) {
                     showOnEdt(project) {
-                        ReqnrollNotify.error(
-                            project, "The Reqnroll LSP server is not running or did not respond.", "Rename Step")
+                        ReqnrollNotify.error(project, result.noAnswerMessage, "Rename Step")
                     }
                     return
                 }
@@ -104,8 +106,7 @@ object RenameStepRunner {
         val newExpression = if (isValidNewExpression(target.expression, input)) input else null
         if (newExpression == null) return
 
-        // Captured here, immediately before the request — NOT when the action was invoked
-        // (issue #671, R4; originally #326).
+        // Captured here, immediately before the request — NOT when the action was invoked.
         //
         // The server computes the edit's offsets fresh inside `textDocument/rename`, from its own
         // current view of the document, and that request is dispatched on its Serial lane, so any
@@ -114,16 +115,16 @@ object RenameStepRunner {
         // them is therefore only the request's own round trip — not the arbitrarily long stretch
         // the modal dialog was open for.
         //
-        // Spanning the modal made this fire on changes that could not invalidate the edit, and
+        // Spanning the modal would fire on changes that could not invalidate the edit, and
         // (via a stamp bumped by a VFS reload rather than a real edit) on changes that had not
         // happened at all — discarding the user's rename and leaving the server's registry
-        // describing a step present in no file, since the discard went unreported (issue #670).
+        // describing a step present in no file, since the discard went unreported.
         val requestModificationStamp =
             RenameWorkspaceEditApplier.documentForUriWithoutRefresh(uri)?.modificationStamp
 
         val outcome = ReqnrollRequestSender.rename(project, uri, line, character, newExpression)
         val edit = when (outcome) {
-            // A server rejection (-32803) the user can fix: its reason, in the shared modal (issue #1132).
+            // A server rejection (-32803) the user can fix: its reason, in the shared modal.
             is RenameOutcome.Rejected -> {
                 showOnEdt(project) {
                     ReqnrollNotify.editRejected(project, outcome.message, "Rename Step")
@@ -149,12 +150,13 @@ object RenameStepRunner {
                 ReqnrollDebugLogger.warn(
                     "RenameStepRunner: $uri changed while the rename request was in flight; " +
                         "discarding the edit to avoid applying it at stale offsets.",
+                        project = project,
                 )
                 // The server has staged the binding-registry/match-cache updates this edit implies
                 // and is waiting to hear whether we applied it. Reporting the discard drops them;
-                // staying silent is what used to leave the registry describing a step expression
+                // staying silent would leave the registry describing a step expression
                 // present in no file — "0 step usages" plus unbound-step diagnostics surviving a
-                // rebuild and a close/reopen (issue #670).
+                // rebuild and a close/reopen.
                 reportRenameApplied(project, uri, applied = false)
                 showOnEdt(project) {
                     ReqnrollNotify.error(
@@ -170,6 +172,7 @@ object RenameStepRunner {
                 ReqnrollDebugLogger.warn(
                     "RenameStepRunner: the rename edit for $uri was not applied in full; " +
                         "reporting renameApplied=false so the server drops the staged update.",
+                        project = project,
                 )
             }
             reportRenameApplied(project, uri, applied = applied)
@@ -188,7 +191,7 @@ object RenameStepRunner {
 
     /**
      * Tells the server whether the returned edit was applied, so it can commit or drop the cache
-     * updates it staged (issue #671 R3).
+     * updates it staged.
      *
      * Dispatched off the EDT because both call sites sit inside the `invokeLater` block that owns
      * the document write — matching every other notification in this flow, which is sent from a

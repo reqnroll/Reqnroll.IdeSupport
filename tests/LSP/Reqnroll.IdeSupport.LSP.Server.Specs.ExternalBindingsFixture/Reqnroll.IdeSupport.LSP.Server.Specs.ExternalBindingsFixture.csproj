@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A Reqnroll project whose bindings live in other assemblies, in the two shapes Visual Studio's
+       navigation by method identity supports, each named in reqnroll.json's bindingAssemblies:
+         - ReqnrollExternalDllBindings: a DLL referenced by path, which the build copies next to
+           this assembly;
+         - ReqnrollPackagedBindings: a NuGet package. A class library does not copy package
+           assemblies to its output, so the connector loads it from the NuGet cache through
+           deps.json, as it does Reqnroll itself.
+       Neither carries a PDB. Like ReqnrollBindingsFixture, the specs locate this output by path. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <AssemblyName>ReqnrollExternalBindingsFixture</AssemblyName>
+    <RestoreAdditionalProjectSources>$(MSBuildThisFileDirectory)..\LocalNuGetFeed</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Reqnroll" Version="3.2.0" />
+    <PackageReference Include="Reqnroll.IdeSupport.Specs.PackagedBindings" Version="1.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Builds the external DLL first without referencing it as a project. -->
+    <ProjectReference Include="../Reqnroll.IdeSupport.LSP.Server.Specs.ExternalDllBindings/Reqnroll.IdeSupport.LSP.Server.Specs.ExternalDllBindings.csproj"
+                      ReferenceOutputAssembly="false"
+                      Private="false" />
+    <Reference Include="ReqnrollExternalDllBindings">
+      <HintPath>$(MSBuildThisFileDirectory)..\Reqnroll.IdeSupport.LSP.Server.Specs.ExternalDllBindings\bin\$(Configuration)\net10.0\ReqnrollExternalDllBindings.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="reqnroll.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

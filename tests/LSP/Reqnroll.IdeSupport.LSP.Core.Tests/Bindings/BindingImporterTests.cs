@@ -67,7 +67,7 @@ public class BindingImporterTests
     [Fact]
     public void MethodIdentifierLocation_overrides_the_PDB_derived_source_location()
     {
-        // Regression guard (issue #471 follow-up): ConnectorDiscoveryService backfills the AST-based
+        // Regression guard: ConnectorDiscoveryService backfills the AST-based
         // method-identifier location to replace the PDB sequence point, which can land inside the
         // method body rather than on the declaration itself. ImportStepDefinition must actually
         // apply that override, not just accept the parameter.
@@ -462,14 +462,14 @@ public class BindingImporterTests
         result.Should().BeNull();
     }
 
-    // ── Source-path resolution state (issue #540 F1/F2) ───────────────────────────────────
+    // ── Source-path resolution state ───────────────────────────────────
 
     [Fact]
     public void An_unresolvable_source_path_is_imported_as_an_unresolved_location()
     {
         // This is the incident: the assembly was built in a devcontainer, so every binding's source
-        // path was /workspaces/... . The registry used to store it verbatim with nothing marking it
-        // as unusable, and every navigation feature then handed it to the IDE.
+        // path was /workspaces/... . Storing it verbatim with nothing marking it
+        // as unusable would hand it to the IDE from every navigation feature.
         var sut = CreateSut();
 
         var result = sut.ImportStepDefinition(
@@ -560,7 +560,7 @@ public class BindingImporterTests
     [Fact]
     public void A_backfilled_hook_identifier_location_replaces_the_pdb_position()
     {
-        // Hooks now get the same method-identifier backfill step definitions have had since #471:
+        // Hooks get the same method-identifier backfill as step definitions:
         // the PDB sequence point is the first executable statement, not the declaration line.
         var path = System.IO.Path.GetTempFileName();
         try
@@ -624,6 +624,82 @@ public class BindingImporterTests
         {
             try { System.IO.Directory.Delete(projectFolder, recursive: true); } catch { /* best effort */ }
         }
+    }
+
+    // ── Method identity ──────────────────────────────────────────────────────────
+
+    private static MethodIdentity Identity(string documentationCommentId) =>
+        new("Bindings, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null", documentationCommentId);
+
+    [Fact]
+    public void Same_named_methods_in_different_namespaces_stay_distinct_when_identified()
+    {
+        var sut = CreateSut();
+        var first = CreateStepDefinition("first", method: "Steps.Bind(Int32)");
+        first.MethodIdentity = Identity("M:First.Steps.Bind(System.Int32)");
+        var second = CreateStepDefinition("second", method: "Steps.Bind(Int32)");
+        second.MethodIdentity = Identity("M:Second.Steps.Bind(System.Int32)");
+
+        var firstBinding = sut.ImportStepDefinition(first);
+        var secondBinding = sut.ImportStepDefinition(second);
+
+        firstBinding.Implementation.Should().NotBeSameAs(secondBinding.Implementation);
+        firstBinding.Implementation.Identity.Should().Be(first.MethodIdentity);
+        secondBinding.Implementation.Identity.Should().Be(second.MethodIdentity);
+    }
+
+    [Fact]
+    public void Bindings_on_one_identified_method_share_its_implementation()
+    {
+        var sut = CreateSut();
+        var given = CreateStepDefinition("one", type: "Given", method: "Steps.Bind(Int32)");
+        given.MethodIdentity = Identity("M:First.Steps.Bind(System.Int32)");
+        var when = CreateStepDefinition("two", type: "When", method: "Steps.Bind(Int32)");
+        when.MethodIdentity = Identity("M:First.Steps.Bind(System.Int32)");
+
+        sut.ImportStepDefinition(given).Implementation
+            .Should().BeSameAs(sut.ImportStepDefinition(when).Implementation);
+    }
+
+    [Fact]
+    public void Hooks_carry_the_method_identity()
+    {
+        var hook = new Hook { Type = "BeforeScenario", Method = "Hooks.Setup()", MethodIdentity = Identity("M:First.Hooks.Setup") };
+
+        CreateSut().ImportHook(hook).Implementation.Identity.Should().Be(hook.MethodIdentity);
+    }
+
+    [Theory]
+    [InlineData("", "M:First.Steps.Bind")]
+    [InlineData("Bindings", "T:First.Steps")]
+    [InlineData("Bindings", "M:")]
+    [InlineData("Bindings", null)]
+    public void A_malformed_identity_is_ignored(string assemblyIdentity, string? documentationCommentId)
+    {
+        var stepDefinition = CreateStepDefinition(method: "Steps.Bind()");
+        stepDefinition.MethodIdentity = new MethodIdentity(assemblyIdentity, documentationCommentId!);
+
+        CreateSut().ImportStepDefinition(stepDefinition).Implementation.Identity.Should().BeNull();
+    }
+
+    [Fact]
+    public void Without_an_identity_the_wire_method_still_keys_the_implementation()
+    {
+        var sut = CreateSut();
+
+        sut.ImportStepDefinition(CreateStepDefinition("one", method: "Steps.Bind(Int32)")).Implementation
+            .Should().BeSameAs(sut.ImportStepDefinition(CreateStepDefinition("two", method: "Steps.Bind(Int32)")).Implementation);
+    }
+
+    [Fact]
+    public void GroupByAttribute_keeps_identified_methods_with_equal_wire_data_apart()
+    {
+        var first = CreateStepDefinition("same", method: "Steps.Bind()");
+        first.MethodIdentity = Identity("M:First.Steps.Bind");
+        var second = CreateStepDefinition("same", method: "Steps.Bind()");
+        second.MethodIdentity = Identity("M:Second.Steps.Bind");
+
+        BindingImporter.GroupByAttribute(new[] { first, second }).Should().HaveCount(2);
     }
 }
 
@@ -869,7 +945,7 @@ public class BindingImporterTryGetMethodIdentifierLocationTests : IDisposable
     [Fact]
     public void Returns_the_method_identifiers_own_line_and_column_not_the_attributes()
     {
-        // Regression guard (issue #471 follow-up): the connector's own wire-format location is a
+        // Regression guard: the connector's own wire-format location is a
         // PDB sequence point, which can land a line or more into the method body. This backfill
         // must resolve to the method identifier's own position — the same convention
         // StepDefinitionFileParser.GetSourceLocation already uses for Roslyn-discovered bindings —

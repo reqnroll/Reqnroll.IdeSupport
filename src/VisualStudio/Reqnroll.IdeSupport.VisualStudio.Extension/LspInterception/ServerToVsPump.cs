@@ -3,11 +3,12 @@ using System.IO.Pipelines;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Newtonsoft.Json.Linq;
 
 namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspInterception;
 
 /// <summary>
-/// The persistent, single-instance pump for the server → VS direction (issue #587, step 3): reads
+/// The persistent, single-instance pump for the server → VS direction: reads
 /// the real server process's stdout for the lifetime of the connection and forwards each frame to
 /// whichever VS-facing pipe is <i>current</i> at that moment.
 /// </summary>
@@ -24,7 +25,7 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspInterception;
 /// <para>
 /// The destination is looked up per frame (<see cref="VsFacingSessionManager.CurrentToVsWriter"/>)
 /// rather than captured once, since <see cref="VsFacingSessionManager.StartNewSession"/> can replace
-/// it from under this long-running pump at any time (issue #156).
+/// it from under this long-running pump at any time.
 /// </para>
 /// </remarks>
 internal sealed class ServerToVsPump
@@ -36,6 +37,7 @@ internal sealed class ServerToVsPump
     private readonly InterceptorPipeline    _receiveInterceptors;
     private readonly Func<bool>             _connectionDisposed;
     private readonly ILogger                _logger;
+    private readonly SemaphoreSlim          _vsWriteLock = new(1, 1);
 
     /// <summary>Creates the pump over the server's stdout and the collaborators it routes through.</summary>
     /// <param name="connectionDisposed">
@@ -95,7 +97,7 @@ internal sealed class ServerToVsPump
 
                 // Consume correlated responses before *forwarding* to VS (they must never reach
                 // VS's own JsonRpc, which never sent them) — but still run them through the receive
-                // interceptors first (issue #491) so LspInspectorLogger sees this traffic like
+                // interceptors first so LspInspectorLogger (when enabled) sees this traffic like
                 // everything else on the pipe. Without this, every owned-RPC response (e.g.
                 // reqnroll/resolveTestTargets) is invisible to the inspector log even though it
                 // genuinely crossed the wire, which made a real N+1 request-storm bug look like
@@ -109,8 +111,8 @@ internal sealed class ServerToVsPump
                     continue;
                 }
 
-                // Drop a response that does not belong to the session currently in effect (issue
-                // #395) — forwarding it would hand an unmatched response to a JsonRpc instance that
+                // Drop a response that does not belong to the session currently in effect —
+                // forwarding it would hand an unmatched response to a JsonRpc instance that
                 // never sent that request, which VS treats as a fatal protocol violation and closes
                 // the brand-new connection over. Nothing is listening on an abandoned session's own
                 // pipe either, so there is no destination to correctly deliver it to.
@@ -181,6 +183,9 @@ internal sealed class ServerToVsPump
     /// </summary>
     private async Task ForwardToCurrentVsWriterAsync(byte[] rawFrame, CancellationToken cancellationToken)
     {
+        // Serialised against InjectToVsAsync: a PipeWriter takes one writer at a time, and two
+        // frames written concurrently would interleave on the wire.
+        await _vsWriteLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             await LspFrameCodec.WriteFrameAsync(_sessions.CurrentToVsWriter, rawFrame, cancellationToken)
@@ -194,5 +199,17 @@ internal sealed class ServerToVsPump
                 "ServerToVsPump: forwarding a frame to the current VS-facing pipe failed (tolerated -- " +
                 "likely raced a session swap; the next frame goes to whatever pipe is current then).");
         }
+        finally
+        {
+            _vsWriteLock.Release();
+        }
     }
+
+    /// <summary>
+    /// Writes a server message that a receive interceptor held back to whichever VS-facing pipe is
+    /// current, from outside this pump's loop. Messages the pump read after it have usually gone
+    /// ahead of it by then.
+    /// </summary>
+    public Task InjectToVsAsync(JObject body, CancellationToken cancellationToken) =>
+        ForwardToCurrentVsWriterAsync(LspFrameCodec.EncodeFrame(body), cancellationToken);
 }

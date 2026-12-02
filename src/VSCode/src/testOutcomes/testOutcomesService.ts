@@ -2,6 +2,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { State } from 'vscode-languageclient';
 import { LanguageClient } from 'vscode-languageclient/node';
 import { ReqnrollMethods } from '../lsp/lspMethods';
 import { resolveApplicationDirectory } from '../logging/logPaths';
@@ -16,8 +17,8 @@ import {
 import { resolveTestLoggerDirectory } from './testLoggerPath';
 
 /**
- * LSP-server outcome pipeline (#700/#702), VS Code leg. C# Dev Kit owns test discovery/execution
- * in VS Code (issue #504) — confirmed against the real `dotnet/vscode-csharp` source, the
+ * LSP-server outcome pipeline, VS Code leg. C# Dev Kit owns test discovery/execution
+ * in VS Code — confirmed against the real `dotnet/vscode-csharp` source, the
  * `ms-dotnettools.csharp` extension it builds its testing UI on contributes a genuine,
  * general-purpose `dotnet.unitTests.runSettingsPath` setting: an ordinary shared VS Code
  * configuration key, not gated behind any C# Dev Kit-specific API, which any extension can read
@@ -33,10 +34,12 @@ import { resolveTestLoggerDirectory } from './testLoggerPath';
  * confirmed VS Code event for "a test run is about to start" that this extension could hook to
  * refresh the runsettings file's content just beforehand — `vscode.tests` exports no such signal,
  * and C# Dev Kit's own run lifecycle isn't observable from outside it (same "no cross-controller"
- * finding recorded in docs/Test-Runner-Integration-Design.md for issue #504). Registration happens
- * once per extension activation instead (effectively: once per VS Code window session, refreshed on
- * reload/restart) and is merged into a Reqnroll-managed runsettings file that
- * `dotnet.unitTests.runSettingsPath` then points at for the rest of that session. This works safely
+ * finding recorded in docs/Test-Runner-Integration-Design.md). Registration happens
+ * once per server start instead (the first start at activation, then again each time the language
+ * client restarts the server — see {@link registerTestOutcomes}) and is merged into a
+ * Reqnroll-managed runsettings file that `dotnet.unitTests.runSettingsPath` then points at until the
+ * next server start. A restarted server listens on a new endpoint and knows nothing of the old
+ * run id, so a registration made with the previous server is useless to it. This works safely
  * because the server's endpoint doesn't expire and carries no per-connection secret to go stale —
  * see `TestOutcomeTcpListener`'s remarks on the server side for why a per-run token was tried and
  * removed (it broke exactly this one-registration-many-connections shape).
@@ -50,15 +53,13 @@ import { resolveTestLoggerDirectory } from './testLoggerPath';
  * setting *value* itself does change, which is enough of a visible side effect on shared state to
  * warrant requiring explicit opt-in rather than defaulting to on.
  *
- * **Opt-out cleanup and per-workspace file naming (issue #749).** Turning the feature off used to
- * leave the setting pointing at the generated file forever — there was no record of what the
- * setting held before this module first took it over, so there was nothing to restore it to, and
- * the file itself was shared by every open workspace (one fixed name under
- * `resolveApplicationDirectory()`), so two windows on different workspaces stomped on each other's
- * registration (whichever activated last "won", and the other's VSTest runs silently reported into
- * the wrong window). Both are fixed together: the generated file's name is now keyed by a hash of
- * the first workspace folder's path (`generatedFileName` below), so each
- * workspace gets its own file and windows on different workspaces stop colliding, and the setting's
+ * **Opt-out cleanup and per-workspace file naming.** Turning the feature off must not
+ * leave the setting pointing at the generated file forever, and the file must not be shared by
+ * every open workspace (one fixed name under `resolveApplicationDirectory()` would let two windows
+ * on different workspaces stomp on each other's registration: whichever activated last "wins",
+ * and the other's VSTest runs silently report into the wrong window). So the generated file's name
+ * is keyed by a hash of the first workspace folder's path (`generatedFileName` below), giving each
+ * workspace its own file, and the setting's
  * value *before* this module ever wrote to it — including "it was unset" as a distinct state from
  * "it held path X" — is recorded once in `context.workspaceState` (`PRIOR_SETTING_STATE_KEY`) and
  * replayed back when the feature is next found disabled at activation, after which the recorded
@@ -71,7 +72,7 @@ import { resolveTestLoggerDirectory } from './testLoggerPath';
 const RUNSETTINGS_CONFIG_SECTION = 'dotnet';
 const RUNSETTINGS_CONFIG_KEY = 'unitTests.runSettingsPath';
 // Deliberately lives in the application directory's root, not under resolveLogDirectory()'s
-// `logs` subfolder (issue #726): this is a generated config file the user's own
+// `logs` subfolder: this is a generated config file the user's own
 // `dotnet.unitTests.runSettingsPath` setting points at, not a log, and its name starting with
 // "reqnroll-" would otherwise make it eligible for pruneOldLogs' 10-day sweep if it ever sat in
 // that directory.
@@ -113,6 +114,49 @@ function defaultRunSettingsConfigAccessor(): RunSettingsConfigAccessor {
   };
 }
 
+/**
+ * Wires the outcome pipeline to the language client's lifecycle. Call before `client.start()`.
+ *
+ * - When the feature is disabled at activation, runs `activate` at once, so the opt-out cleanup
+ *   does not depend on the server ever starting.
+ * - Runs `activate` on every transition to `Running` — the first start and each restart the
+ *   language client performs on the same `LanguageClient` — so the runsettings file always carries
+ *   the endpoint and run id of the server that is actually running.
+ *
+ * Runs are chained, so a restart that lands while the previous registration is still writing the
+ * runsettings file waits for it rather than racing it. `activate` re-reads the opt-in setting
+ * each time, so a restart after the user turns the feature off performs the cleanup. A
+ * transition fires before `initialized` has been sent; `client.sendRequest` waits for the start to
+ * finish, so the registration request reaches the new server after its `initialized`.
+ * `activate` is injectable for testing.
+ */
+export function registerTestOutcomes(
+  context: Pick<vscode.ExtensionContext, 'extensionMode' | 'extensionPath' | 'workspaceState'>,
+  client: LanguageClient,
+  activate: typeof activateTestOutcomes = activateTestOutcomes,
+  isEnabled: () => boolean = isTestOutcomesEnabled,
+): vscode.Disposable {
+  let queue: Promise<void> = Promise.resolve();
+  const run = (): void => {
+    // activate never throws; the catch only keeps one unexpected rejection from wedging the chain.
+    queue = queue
+      .then(() => activate(context, client))
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        logWarn(`testOutcomes: registration failed unexpectedly — ${msg}`);
+      });
+  };
+
+  if (client.state === State.Running || !isEnabled()) run();
+  return client.onDidChangeState((event) => {
+    if (event.newState === State.Running) run();
+  });
+}
+
+function isTestOutcomesEnabled(): boolean {
+  return vscode.workspace.getConfiguration('reqnroll').get<boolean>('testOutcomes.enabled', false);
+}
+
 interface RegisterTestRunResponse {
   success: boolean;
   runId?: string;
@@ -127,7 +171,7 @@ interface RegisterTestRunResponse {
  * this runs unprompted at activation and a popup would be disproportionate to a background,
  * opt-in convenience feature.
  *
- * When the feature is disabled, this now also undoes a prior opt-in (issue #749): if the setting
+ * When the feature is disabled, this also undoes a prior opt-in: if the setting
  * still points at our generated file, the value recorded before this module first took it over is
  * restored (or the key is cleared entirely if it was unset back then), and the generated file is
  * removed. See {@link cleanupRunSettingsOnOptOut}.
@@ -136,10 +180,7 @@ export async function activateTestOutcomes(
   context: Pick<vscode.ExtensionContext, 'extensionMode' | 'extensionPath' | 'workspaceState'>,
   client: LanguageClient,
 ): Promise<void> {
-  const enabled = vscode.workspace
-    .getConfiguration('reqnroll')
-    .get<boolean>('testOutcomes.enabled', false);
-  if (!enabled) {
+  if (!isTestOutcomesEnabled()) {
     try {
       await cleanupRunSettingsOnOptOut(context.workspaceState);
     } catch (err: unknown) {
@@ -190,7 +231,7 @@ export async function activateTestOutcomes(
  * somewhere else; our own previously-generated file if it already points there; nothing if unset),
  * merges the logger in, writes the result to our managed file, and points the setting at it.
  * Records the setting's pre-takeover value in `workspaceState` the first time this runs for a
- * workspace that isn't already pointed at our file (issue #749), so a later opt-out can restore it.
+ * workspace that isn't already pointed at our file, so a later opt-out can restore it.
  * `internal` shape kept as a plain function (not a class) — no state to hold beyond one call.
  */
 async function mergeRunSettings(
@@ -245,7 +286,7 @@ export async function recordPriorSettingIfNeeded(
 }
 
 /**
- * Undoes a prior opt-in (issue #749): if `dotnet.unitTests.runSettingsPath` still points at our
+ * Undoes a prior opt-in: if `dotnet.unitTests.runSettingsPath` still points at our
  * generated file, restores the value recorded before this module first took it over (or clears the
  * key entirely if it was unset back then), then clears the recorded state so a later re-enable
  * records a fresh baseline. Always attempts to delete the generated file afterwards, regardless of
@@ -276,7 +317,7 @@ export async function cleanupRunSettingsOnOptOut(
 }
 
 /**
- * The per-workspace generated runsettings file name (issue #749): a short hash of the first
+ * The per-workspace generated runsettings file name: a short hash of the first
  * workspace folder's path, so two windows on different workspaces never share a file and stomp on
  * each other's registration (endpoint/run id/IDE process id). Exported for testing.
  */
@@ -352,8 +393,7 @@ export interface GetTestOutcomeResponse {
  * response with `found: false`, which means "no run has reported this method yet."
  *
  * Called from `testOutcomeCodeLens.ts`'s read-only outcome lens — see that module's doc comment
- * for why it carries no Run/Debug action (issue #504's history of reverted `.feature`-file UI
- * surfaces).
+ * for why it carries no Run/Debug action (C# Dev Kit already owns running tests).
  */
 export async function getTestOutcome(
   client: LanguageClient,

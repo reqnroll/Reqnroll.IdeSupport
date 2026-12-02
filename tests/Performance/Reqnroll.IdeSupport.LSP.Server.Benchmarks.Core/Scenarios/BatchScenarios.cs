@@ -107,11 +107,14 @@ public static class BatchScenarios
             new SkippedBatchScenario(PerfTargets.StepRename, reason),
             new SkippedBatchScenario(PerfTargets.FindUnusedStepDefinitions, reason),
             new SkippedBatchScenario(PerfTargets.CSharpRapidEditBurst, reason),
+            new SkippedBatchScenario(PerfTargets.MembershipBaseline, reason),
+            new SkippedBatchScenario(PerfTargets.MembershipFeatureDelta, reason),
+            new SkippedBatchScenario(PerfTargets.MembershipBindingRemoved, reason),
         };
     }
 
     /// <summary>
-    /// Step rename, workspace-wide (issue #119): renames the shared "precondition N is met" step
+    /// Step rename, workspace-wide: renames the shared "precondition N is met" step
     /// pattern — bound once, referenced by every generated feature file (see
     /// <c>CorpusGenerator.BuildFeature</c>) — the highest-blast-radius rename case, where the
     /// resulting <c>WorkspaceEdit</c> touches every open feature file at once. Coarse wall-clock,
@@ -121,17 +124,14 @@ public static class BatchScenarios
     /// <para>
     /// <b>Repetitions are idempotent</b> because the harness never applies the returned edit and
     /// never sends <c>reqnroll/renameApplied</c>, so the server discards the registry/match-cache
-    /// updates it staged for each rename (issue #671, R3) and every repetition starts from the
+    /// updates it staged for each rename and every repetition starts from the
     /// same state.
     /// </para>
     /// <para>
-    /// That was <i>not</i> true before #671. The server committed those updates unconditionally
-    /// for any non-Visual-Studio client — the harness included — so each repetition patched the
+    /// This matters because committing those updates without a confirmation would patch the
     /// registry with the new <c>.cs</c> text while the corpus files on disk still held the old
-    /// step, exactly the desync issue #670 reported. Repetitions after the first were therefore
-    /// measuring a rename against a registry that no longer matched the corpus, not the same
-    /// operation as the first. Expect this number to have risen when #671 landed: it is the
-    /// scenario starting to measure five real renames rather than one.
+    /// step. Repetitions after the first would then measure a rename against a registry that no
+    /// longer matched the corpus, not the same operation as the first.
     /// </para>
     /// <para>
     /// <b>Still narrower than a real client's rename.</b> The registry refresh the edit implies (a
@@ -153,8 +153,8 @@ public static class BatchScenarios
             // Rename by appending to the step's own expression rather than substituting fixed
             // wording: NewNameReconciler only accepts a new name whose parameter placeholders
             // line up with the binding's, so a hard-coded "precondition renamed {rep} is met"
-            // (a word inserted before the {int}) was rejected on every corpus step (issue #678).
-            await harness.RequestRenameAsync(f.Uri, line, character, $"{f.FirstStepExpression} (renamed {rep})")
+            // (a word inserted before the {int}) is rejected on every corpus step.
+            await harness.RequestRenameAsync(f.Uri, line, character, f.RenameNameWithSuffix("renamed", rep))
                 .ConfigureAwait(false);
             recorder.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         }
@@ -162,13 +162,13 @@ public static class BatchScenarios
     }
 
     /// <summary>
-    /// Rename's confirmed-apply commit (issue #671, R3): the registry/match-cache work a rename
-    /// implies moved off the measured <c>textDocument/rename</c> round trip onto the client's
-    /// <c>reqnroll/renameApplied</c> confirmation, so <see cref="StepRenameAsync"/> above no longer
-    /// measures it at all — its own remarks record why. This scenario measures that other half: a
+    /// Rename's confirmed-apply commit: the registry/match-cache work a rename
+    /// implies runs on the client's <c>reqnroll/renameApplied</c> confirmation, not in the
+    /// <c>textDocument/rename</c> round trip, so <see cref="StepRenameAsync"/> above does not
+    /// measure it — its own remarks record why. This scenario measures that other half: a
     /// full Roslyn parse of the renamed <c>.cs</c> text, the registry patch, and the reparse
-    /// cascade it triggers for every open <c>.feature</c> file (<c>BindingRegistryChangedHandler
-    /// .ReparseOpenFilesAsync</c>), timed end to end via the resulting <c>publishDiagnostics</c>
+    /// it triggers for every open <c>.feature</c> file (<c>ProjectFeatureFileReconciler</c>, reached
+    /// through <c>BindingRegistryChangedHandler</c>), timed end to end via the resulting <c>publishDiagnostics</c>
     /// push — the same "trigger a notification with no response, wait for its observable side
     /// effect" pattern <see cref="WatchedFilesReconfigAsync"/> uses for the same reason
     /// (<c>renameApplied</c> is also a notification).
@@ -209,10 +209,9 @@ public static class BatchScenarios
     /// <para>
     /// The confirmed rename is never written back into the appended block's own text — only the
     /// registry is updated to match it (a real desync between live text and registry, the same
-    /// kind #670 reported for a genuine client). Harmless here: nothing reads this block again
+    /// kind a genuine client would produce). Harmless here: nothing reads this block again
     /// after its repetition's diagnostics push lands, and the whole block is discarded by the
-    /// final restore regardless. The desync exists only to give
-    /// <c>BindingRegistryChangedHandler</c> real reparse work to do.
+    /// final restore regardless. The desync exists only to give the reconciler real reparse work to do.
     /// </para>
     /// </remarks>
     public static async Task<LatencySummary> RenameApplyCommitAsync(
@@ -313,7 +312,7 @@ public static class BatchScenarios
     }
 
     /// <summary>
-    /// Find unused step definitions, workspace-wide (issue #119): a full scan comparing every
+    /// Find unused step definitions, workspace-wide: a full scan comparing every
     /// step-definition binding against every step usage across the corpus. Coarse wall-clock, like
     /// the other workspace-wide batch scenarios.
     /// </summary>
@@ -331,33 +330,65 @@ public static class BatchScenarios
     }
 
     /// <summary>
-    /// <c>reqnroll.json</c> change reaction, workspace-wide (issue #119 follow-up): simulates the
+    /// <c>reqnroll.json</c> change reaction, workspace-wide: simulates the
     /// client's file-watcher reporting a config change (<c>workspace/didChangeWatchedFiles</c>),
-    /// which drives <c>WatchedFilesHandler</c> → <c>ReqnrollConfigChangedHandler</c> → per-file
-    /// re-diagnose. There's no direct request/response for this — the client only ever sends the
-    /// notification — so this waits for the resulting <c>publishDiagnostics</c> push on the first
-    /// open feature as the completion signal, the same "trigger, then wait for the observable
-    /// side-effect" pattern <c>InteractiveScenarios.DiagnosticsPushAsync</c> uses for edits.
-    /// <c>BindingRegistryChangedHandler</c> and <c>FeatureRescanDebouncer</c> sit downstream of this
-    /// same reconciliation pipeline and have no protocol identity of their own to time separately —
-    /// their cost is folded into this number (and into the Roslyn/reflection discovery scenarios,
-    /// which exercise the same pipeline from a different trigger).
+    /// which drives <c>WatchedFilesHandler</c> → <c>ProjectConfigurationChangedHandler</c> (config
+    /// generation bump) → <c>ProjectFeatureFileReconciler</c> (open files reparsed at once, closed files
+    /// rescanned after the <c>FeatureRescanDebouncer</c> window). There's no direct request/response for
+    /// this — the client only ever sends the notification — so this waits for the resulting
+    /// <c>publishDiagnostics</c> push on the first open feature as the completion signal, the same
+    /// "trigger, then wait for the observable side-effect" pattern
+    /// <c>InteractiveScenarios.DiagnosticsPushAsync</c> uses for edits. The debounced closed-file rescan
+    /// finishes after that push, so it is not part of this number. The same reconciler serves registry
+    /// changes (the Roslyn/reflection discovery scenarios) and membership changes
+    /// (<see cref="MembershipScenarios"/>).
     /// </summary>
+    /// <remarks>
+    /// Needs the corpus project to be loaded: a <c>reqnroll.json</c> event that no loaded project owns
+    /// is ignored, and this scenario then records no samples.
+    /// </remarks>
     public static async Task<LatencySummary> WatchedFilesReconfigAsync(
         BenchmarkLspHarness harness, string corpusRoot, OpenFeature signalFeature, int repetitions = 5)
     {
         var recorder = new LatencyRecorder(PerfTargets.WatchedFilesReconfig.Operation);
-        var configUri = DocumentUri.FromFileSystemPath(Path.Combine(corpusRoot, "reqnroll.json"));
+        var configPath = Path.Combine(corpusRoot, "reqnroll.json");
+        var configUri = DocumentUri.FromFileSystemPath(configPath);
 
-        for (var rep = 0; rep < repetitions; rep++)
+        // The server only reconciles when the resolved configuration really changed — a change
+        // event for an identical file is a no-op that publishes nothing — so each repetition
+        // rewrites the feature language to a value the server has not just seen. The checked-in
+        // file is restored afterwards, and the server told, so later scenarios start from the
+        // original configuration.
+        var original = await File.ReadAllTextAsync(configPath).ConfigureAwait(false);
+        try
         {
-            var start = Stopwatch.GetTimestamp();
+            for (var rep = 0; rep < repetitions; rep++)
+            {
+                var language = rep % 2 == 0 ? "de" : "en";
+                await File.WriteAllTextAsync(configPath, WithFeatureLanguage(original, language)).ConfigureAwait(false);
+
+                var start = Stopwatch.GetTimestamp();
+                harness.SendConfigFileChanged(configUri);
+                var ms = await harness.WaitForDiagnosticsAsync(signalFeature.Uri, start).ConfigureAwait(false);
+                if (ms is not null) recorder.Add(ms.Value);
+            }
+        }
+        finally
+        {
+            await File.WriteAllTextAsync(configPath, original).ConfigureAwait(false);
+            var restoreStart = Stopwatch.GetTimestamp();
             harness.SendConfigFileChanged(configUri);
-            var ms = await harness.WaitForDiagnosticsAsync(signalFeature.Uri, start).ConfigureAwait(false);
-            if (ms is not null) recorder.Add(ms.Value);
+            await harness.WaitForDiagnosticsAsync(signalFeature.Uri, restoreStart).ConfigureAwait(false);
         }
 
         return recorder.Summarize();
+    }
+
+    private static string WithFeatureLanguage(string configJson, string language)
+    {
+        var root = Newtonsoft.Json.Linq.JObject.Parse(configJson);
+        root["language"] = new Newtonsoft.Json.Linq.JObject { ["feature"] = language };
+        return root.ToString();
     }
 
     // Both refresh handlers debounce match-cache changes into a single request 500ms after the
@@ -365,10 +396,10 @@ public static class BatchScenarios
     // drains any refresh still in flight from an earlier scenario (e.g. WatchedFilesReconfigAsync's
     // own edits) — otherwise that leftover request can land just after this repetition's "start" and
     // read as an implausibly fast sample.
-    private static readonly TimeSpan RefreshSettleDelay = TimeSpan.FromMilliseconds(700);
+    internal static readonly TimeSpan RefreshSettleDelay = TimeSpan.FromMilliseconds(700);
 
     /// <summary>
-    /// Server-initiated <c>workspace/semanticTokens/refresh</c> push (issue #119 follow-up):
+    /// Server-initiated <c>workspace/semanticTokens/refresh</c> push:
     /// <c>SemanticTokensRefreshHandler</c> only fires when the client advertised
     /// <c>workspace.semanticTokens.refreshSupport</c> (declared by
     /// <see cref="BenchmarkLspHarness"/>'s client capabilities); edits a feature and waits for the
@@ -398,7 +429,7 @@ public static class BatchScenarios
     }
 
     /// <summary>
-    /// Server-initiated <c>workspace/inlayHint/refresh</c> push (issue #119 follow-up). Mirrors
+    /// Server-initiated <c>workspace/inlayHint/refresh</c> push. Mirrors
     /// <see cref="SemanticTokensRefreshAsync"/> for <c>InlayHintRefreshHandler</c>.
     /// </summary>
     public static async Task<LatencySummary> InlayHintRefreshAsync(
@@ -421,9 +452,9 @@ public static class BatchScenarios
     }
 
     /// <summary>
-    /// Server-initiated <c>workspace/codeLens/refresh</c> push (issue #256 — the other two refresh
-    /// pushes above were benchmarked, this one wasn't). Unlike them, it isn't triggered by a plain
-    /// <c>.feature</c> edit: <c>BindingRegistryChangedHandler</c> only requests it after an
+    /// Server-initiated <c>workspace/codeLens/refresh</c> push (the third of the refresh
+    /// pushes benchmarked here). Unlike them, it isn't triggered by a plain
+    /// <c>.feature</c> edit: here the refresh comes from <c>ProjectFeatureFileReconciler</c> after an
     /// incremental Roslyn patch that changes a binding's matched expression (see
     /// <see cref="RoslynReDiscoveryAsync"/>'s identical edit shape), so this opens a synthetic
     /// <c>.cs</c> binding file with a non-matching pattern, then edits it to match one of the
@@ -440,8 +471,8 @@ public static class BatchScenarios
         for (var rep = 0; rep < Math.Min(repetitions, undefinedSteps.Count); rep++)
         {
             // Unlike the plain .feature edit behind Semantic/InlayHintRefreshAsync, a single
-            // BindingRegistryChanged notification here races two independent 500ms debounce
-            // timers (BindingRegistryChangedHandler's rescan debouncer and
+            // registry patch here races two independent 500ms debounce
+            // timers (ProjectFeatureFileReconciler's closed-file rescan debouncer and
             // CodeLensRefreshHandler's own match-cache-notification debounce), both eventually
             // sending the same workspace/codeLens/refresh. Without draining them first, a
             // leftover refresh from the prior rep (or from the no-op open below) can land inside
@@ -469,8 +500,8 @@ public static class BatchScenarios
     /// one of the corpus's deliberately-unbound steps ("undefined step F-S occurs" — see
     /// <c>CorpusGenerator.BuildFeature</c>) — the F2 live-editing path (source-level re-discovery, no
     /// build). Measures wall-clock from the <c>didChange</c> to the moment
-    /// <c>textDocument/definition</c> on that step resolves to a real location, i.e. the previously
-    /// unbound step becomes bound.
+    /// <c>textDocument/definition</c> on that step resolves to a real location, i.e. the unbound
+    /// step becomes bound.
     /// </summary>
     public static async Task<LatencySummary> RoslynReDiscoveryAsync(
         BenchmarkLspHarness harness, string corpusRoot, DocumentUri featureUri, string featureText,
@@ -501,7 +532,7 @@ public static class BatchScenarios
     // Finds every "When undefined step ... occurs" line (the corpus's deliberately-unbound steps —
     // see CorpusGenerator.BuildFeature) and returns a cursor position partway into the step text
     // plus the exact step text (minus the leading keyword) to bind against.
-    private static List<(int Line, int Character, string StepText)> FindUndefinedStepPositions(string featureText)
+    internal static List<(int Line, int Character, string StepText)> FindUndefinedStepPositions(string featureText)
     {
         var results = new List<(int, int, string)>();
         var lines = featureText.Replace("\r\n", "\n").Split('\n');
@@ -519,14 +550,15 @@ public static class BatchScenarios
 
     /// <summary>
     /// Regression guard for the staleness short-circuit in
-    /// <c>CSharpBindingDiscoveryService.UpdateFromSourceAsync</c> (issue #531): fires a rapid burst of
+    /// <c>CSharpBindingDiscoveryService.UpdateFromSourceAsync</c>: fires a rapid burst of
     /// superseded <c>.cs</c> edits — no delay between them, faster than Roslyn can parse a single one,
     /// modelling fast typing — against a synthetic binding file, then a final edit that actually
     /// matches one of the corpus's deliberately-unbound steps, and measures wall-clock from that FINAL
-    /// edit to the step resolving. <c>IParseCoordinator</c> chains every queued call rather than
-    /// cancelling superseded ones (by design), so before #531 every junk edit in the burst still did a
+    /// edit to the step resolving. <c>IParseCoordinator</c> keeps at most one call waiting per file
+    /// (a newer call replaces it), but the call already running cannot be cancelled, so without the
+    /// short-circuit that call, and one that started just before a later edit, would still do a
     /// full, uncancellable Roslyn re-parse + registry patch; the short-circuit instead compares each
-    /// queued call's text against the current cache entry and skips the parse once a later edit has
+    /// call's text against the current cache entry and skips the parse once a later edit has
     /// already overwritten it. A regression that reintroduces the uncancellable pile-up should show up
     /// here as this number growing with <paramref name="burstSize"/> instead of staying close to
     /// <see cref="RoslynReDiscoveryAsync"/>'s single-edit number.
@@ -604,7 +636,7 @@ public static class BatchScenarios
         return recorder.Summarize();
     }
 
-    private static async Task<bool> PollDefinitionAsync(
+    internal static async Task<bool> PollDefinitionAsync(
         BenchmarkLspHarness harness, DocumentUri uri, int line, int character, int timeoutMs)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
@@ -643,7 +675,7 @@ public static class BatchScenarios
         return (0, 0);
     }
 
-    private static string BindingSource(string className, string pattern) => $$"""
+    internal static string BindingSource(string className, string pattern) => $$"""
         using Reqnroll;
 
         namespace Benchmark.RoslynReDiscovery;

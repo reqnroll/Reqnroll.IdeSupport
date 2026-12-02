@@ -136,7 +136,7 @@ public class VsProjectScope : IProjectScope
         }
         catch (NuGetProjectNotReadyException e) when (e.TimedOut)
         {
-            // Issue #1031: NuGet's brokered service stalled. Null means "not known yet", which the
+            // NuGet's brokered service stalled. Null means "not known yet", which the
             // project-settings provider retries, same as for ProjectNotReady.
             Logger.LogWarning($"Loading package references for {ProjectName} failed: {e.Message}");
             return null;
@@ -153,12 +153,6 @@ public class VsProjectScope : IProjectScope
 
     /// <summary>Returns <see cref="ProjectName"/>.</summary>
     public override string ToString() => ProjectName;
-
-    /// <summary>Not implemented.</summary>
-    public ProjectSettings GetProjectSettings()
-    {
-        throw new NotImplementedException();
-    }
 
     /// <summary>Registers the configuration provider and project-settings provider for this project scope.</summary>
     public void InitializeServices()

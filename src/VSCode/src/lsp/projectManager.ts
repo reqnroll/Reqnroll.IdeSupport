@@ -69,10 +69,43 @@ export function findOwningProjectFile(
   return best;
 }
 
-/** Workspace scanning and MSBuild evaluation, injectable so tests needn't run `dotnet msbuild`. */
+/** Top-level project folders that hold build output: the SDK's default `bin/` and `obj/`. */
+const BUILD_OUTPUT_FOLDER_NAMES: ReadonlySet<string> = new Set(['bin', 'obj']);
+
+/**
+ * Whether `filePath` sits under its project's own `bin/` or `obj/` folder — the default build
+ * output locations, which the SDK's default item excludes keep out of the project's file set. A
+ * file created or deleted there (a generated `*.AssemblyInfo.cs`, a code-behind that Reqnroll
+ * writes under `obj/` when `ReqnrollUseIntermediateOutputPathForCodeBehind` is `true`) therefore
+ * can't change the project's membership, and re-evaluating the project for it would be wasted work.
+ *
+ * Deliberately narrow: only the first path segment below the project folder counts, so a
+ * `bin`/`obj` folder nested deeper in the source tree, or a code-behind written next to its
+ * `.feature` file (the default), is still treated as a membership change. Case-insensitive, like
+ * {@link findOwningProjectFile}. Pure function so it's directly testable without an Extension Host.
+ */
+export function isInProjectBuildOutput(filePath: string, projectFile: string): boolean {
+  const folder = path.dirname(projectFile) + path.sep;
+  if (!filePath.toLowerCase().startsWith(folder.toLowerCase())) return false;
+
+  const firstSegment = filePath.slice(folder.length).split(/[\\/]/, 1)[0];
+  return BUILD_OUTPUT_FOLDER_NAMES.has(firstSegment.toLowerCase());
+}
+
+/**
+ * Workspace scanning, file watching and MSBuild evaluation, injectable so tests needn't run
+ * `dotnet msbuild` or touch the real file system. Tests pass stand-ins here rather than
+ * overwriting the shared `vscode.workspace` members: the extension's own ProjectManager is
+ * constructed whenever its language client finishes starting, which can fall inside a test, and
+ * a manager built while `vscode.workspace` is stubbed keeps the stub watchers for good.
+ */
 export interface ProjectManagerDeps {
   findProjectFiles(): Promise<vscode.Uri[]>;
   evaluateProject(projectFile: string): Promise<ProjectProperties | null>;
+  createFileSystemWatcher(globPattern: string): vscode.FileSystemWatcher;
+  onDidChangeWorkspaceFolders(
+    listener: (event: vscode.WorkspaceFoldersChangeEvent) => unknown,
+  ): vscode.Disposable;
 }
 
 async function findWorkspaceProjectFiles(): Promise<vscode.Uri[]> {
@@ -92,6 +125,8 @@ async function findWorkspaceProjectFiles(): Promise<vscode.Uri[]> {
 const defaultDeps: ProjectManagerDeps = {
   findProjectFiles: findWorkspaceProjectFiles,
   evaluateProject,
+  createFileSystemWatcher: (globPattern) => vscode.workspace.createFileSystemWatcher(globPattern),
+  onDidChangeWorkspaceFolders: (listener) => vscode.workspace.onDidChangeWorkspaceFolders(listener),
 };
 
 /**
@@ -111,32 +146,22 @@ const defaultDeps: ProjectManagerDeps = {
  *     own `workspace/didChangeWorkspaceFolders` LSP notification is already sent automatically
  *     by vscode-languageclient's WorkspaceFoldersFeature; this only covers *our* project
  *     discovery, which the library has no knowledge of).
- * v5 (added, then reverted — see below): forwarded output-assembly (re)build events to the server
- *     as a client-side `RelativePattern(outputDir, '*.dll')` watcher per project, sending a
- *     synthetic `workspace/didChangeWatchedFiles` notification directly. This was added by PR #26
- *     to fix issue #2 (a project registered before its first `dotnet build` — DLL missing —
- *     permanently failed Connector-based binding discovery with no retry), on the assumption that
- *     the server's own standard dynamic registration for `**\/bin/**\/*.dll`
- *     (`WatchedFilesHandler.cs`) wasn't reliably delivered by `vscode-languageclient`'s generic
- *     `FileSystemWatcherFeature` — specifically that VS Code's `files.watcherExclude` (which many
- *     users add for `bin/`/`obj/`) suppresses it.
- *
- *     Issue #31 (Q9) investigated that assumption directly. Two findings: (1) `files.watcherExclude`
- *     covering `bin/` does suppress *any* `createFileSystemWatcher`-based approach, including this
- *     client-side glue — narrowing the glob doesn't route around it, so the glue provided no
- *     resilience against the one confirmed failure mode. (2) Issue #2's original symptom does not
- *     reproduce today: an Extension-Host recreation (a real, unbuilt project registered before its
- *     first build, then built) recovered correctly with this client-side glue *disabled* — the
- *     canonical path (server dynamic registration + `vscode-languageclient`'s own watcher) is
- *     sufficient on its own under default settings. Confirmed again in live manual testing (real
- *     `dotnet build`s against a real multi-project solution, one incremental and one full/clean
- *     rebuild producing 150+ dependency-DLL noise) — both correctly detected and filtered by the
- *     server using canonical registration alone, per the server's own file log
- *     (`HandleOutputAssemblyChange: ... triggering discovery for '<project>'`). This class was
- *     reverted to that canonical path; VS's `VsProjectEventMonitor` doesn't need any of this — it
- *     hooks `DTE.Events.BuildEvents.OnBuildDone` directly.
+ * No client-side output-assembly watcher: a `RelativePattern(outputDir, '*.dll')` watcher per
+ *     project that sent a synthetic `workspace/didChangeWatchedFiles` notification would not make
+ *     binding discovery any more reliable, so output-assembly (re)build events reach the server
+ *     only through its own standard dynamic registration for `**\/bin/**\/*.dll`
+ *     (`WatchedFilesHandler.cs`) and `vscode-languageclient`'s generic `FileSystemWatcherFeature`.
+ *     Two facts support this. (1) `files.watcherExclude` covering `bin/` (which many users add)
+ *     suppresses *any* `createFileSystemWatcher`-based approach, client-side glue included, and
+ *     narrowing the glob does not route around it. (2) A project registered before its first
+ *     `dotnet build` (DLL missing) is still discovered correctly once it is built, with the
+ *     canonical registration alone under default settings; a real multi-project solution with
+ *     incremental and full/clean rebuilds (150+ dependency-DLL changes) was correctly detected and
+ *     filtered by the server (`HandleOutputAssemblyChange: ... triggering discovery for
+ *     '<project>'` in its file log). VS's `VsProjectEventMonitor` needs no equivalent: it hooks
+ *     `DTE.Events.BuildEvents.OnBuildDone` directly.
  * v6: re-registers every project when vscode-languageclient restarts a crashed server on the same
- *     client (issue #997) — the new server starts with no project state; see {@link onServerRestarted}.
+ *     client — the new server starts with no project state; see {@link onServerRestarted}.
  */
 export class ProjectManager {
   private readonly _client: LanguageClient;
@@ -146,7 +171,7 @@ export class ProjectManager {
   private readonly _outputAssemblyPaths = new Map<string, string>();
   private readonly _resendTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private _disposables: vscode.Disposable[] = [];
-  /** Bumped on each server restart; work started under an older value must not send (issue #997). */
+  /** Bumped on each server restart; work started under an older value must not send. */
   private _serverGeneration = 0;
   /**
    * Projects whose first registration is in flight, with the generation it runs under. `registerProject`
@@ -156,38 +181,39 @@ export class ProjectManager {
    */
   private readonly _registering = new Map<string, number>();
 
-  constructor(
-    client: LanguageClient,
-    private readonly _deps: ProjectManagerDeps = defaultDeps,
-  ) {
+  private readonly _deps: ProjectManagerDeps;
+
+  /** `deps` replaces any subset of the real workspace/MSBuild dependencies (tests only). */
+  constructor(client: LanguageClient, deps: Partial<ProjectManagerDeps> = {}) {
     this._client = client;
+    this._deps = { ...defaultDeps, ...deps };
 
     // Watch for project/solution file changes across all workspace folders. Their FileSystemWatcher.dispose()
     // (below) already tears down these listeners, so their per-listener Disposables aren't tracked separately.
-    this._watcher = vscode.workspace.createFileSystemWatcher('**/*.{csproj,slnx,sln}');
+    this._watcher = this._deps.createFileSystemWatcher('**/*.{csproj,slnx,sln}');
     this._watcher.onDidCreate((uri) => void this.onProjectCreated(uri));
     // Editing a .csproj (TFM, package references, Include/Remove globs, linked files) changes
     // what belongs to the project, so re-evaluate it through the same debounced resend path the
-    // .cs/.feature watcher uses below (issue #1009).
+    // .cs/.feature watcher uses below.
     this._watcher.onDidChange((uri) => this.scheduleResend(uri));
     this._watcher.onDidDelete((uri) => void this.onProjectDeleted(uri));
 
     // Re-evaluate a project's file membership when a .cs/.feature file is added or removed
     // under it, so the server's membership index doesn't go stale after the initial baseline
-    // (e.g. a new step-definition file, or a deleted/renamed .feature file).
-    this._fileWatcher = vscode.workspace.createFileSystemWatcher('**/*.{cs,feature}');
-    this._fileWatcher.onDidCreate((uri) => this.scheduleResend(uri));
-    this._fileWatcher.onDidDelete((uri) => this.scheduleResend(uri));
+    // (e.g. a new step-definition file, or a deleted/renamed .feature file). Files a build writes
+    // under the project's bin/ or obj/ are ignored: the SDK's default excludes keep them out of
+    // the membership set, so re-evaluating for them would only repeat the last result.
+    this._fileWatcher = this._deps.createFileSystemWatcher('**/*.{cs,feature}');
+    this._fileWatcher.onDidCreate((uri) => this.scheduleResendUnlessBuildOutput(uri));
+    this._fileWatcher.onDidDelete((uri) => this.scheduleResendUnlessBuildOutput(uri));
 
     // Re-run discovery when a workspace folder is added (e.g. a multi-root workspace gains a
     // folder with its own .csproj/.feature files), and drop projects under a removed folder.
     this._disposables.push(
-      vscode.workspace.onDidChangeWorkspaceFolders(
-        (event) => void this.onWorkspaceFoldersChanged(event),
-      ),
+      this._deps.onDidChangeWorkspaceFolders((event) => void this.onWorkspaceFoldersChanged(event)),
     );
 
-    // A restarted server knows nothing the old one was told; re-prime it (issue #997).
+    // A restarted server knows nothing the old one was told; re-prime it.
     this._disposables.push(onServerRestarted(client, () => this.onServerRestarted()));
 
     // Discover any projects already present in the workspace
@@ -201,7 +227,7 @@ export class ProjectManager {
 
   /**
    * The last MSBuild-evaluated output assembly path for `projectFile` (LSP-server outcome
-   * pipeline, #700/#702) — the same value already sent to the server as
+   * pipeline) — the same value already sent to the server as
    * `reqnroll/projectLoaded`'s `outputAssemblyPath`, cached here so a client-side consumer (the
    * test-outcome CodeLens) doesn't re-run MSBuild evaluation itself. `undefined` before the
    * project's first successful evaluation, or if MSBuild was unavailable for it (v1 compat path).
@@ -287,7 +313,7 @@ export class ProjectManager {
 
   /**
    * Clears any pending debounced membership resend queued for `projectFile`, if one is queued.
-   * Used on unregister (issue #1010) so a timer armed before the project was removed can't fire
+   * Used on unregister so a timer armed before the project was removed can't fire
    * afterwards and re-announce it; also used by {@link scheduleResend} to coalesce a burst.
    */
   private clearResendTimer(projectFile: string): void {
@@ -307,6 +333,21 @@ export class ProjectManager {
     const projectFile = findOwningProjectFile(uri.fsPath, this._knownProjects);
     if (!projectFile) return;
 
+    this.scheduleProjectResend(projectFile);
+  }
+
+  /**
+   * {@link scheduleResend} for a `.cs`/`.feature` file event, skipping files under the owning
+   * project's own `bin/` or `obj/` (see {@link isInProjectBuildOutput}).
+   */
+  private scheduleResendUnlessBuildOutput(uri: vscode.Uri): void {
+    const projectFile = findOwningProjectFile(uri.fsPath, this._knownProjects);
+    if (!projectFile || isInProjectBuildOutput(uri.fsPath, projectFile)) return;
+
+    this.scheduleProjectResend(projectFile);
+  }
+
+  private scheduleProjectResend(projectFile: string): void {
     this.clearResendTimer(projectFile);
 
     this._resendTimers.set(
@@ -327,7 +368,7 @@ export class ProjectManager {
     // A debounce timer may fire — or a resend may still be in flight — after the project was
     // unregistered or the manager was disposed. Never re-announce a project that is no longer
     // known: `sendProjectLoaded` sends even when MSBuild evaluation fails, so without this the
-    // removed project would be resurrected on the server's side (issue #1010).
+    // removed project would be resurrected on the server's side.
     if (!this._knownProjects.has(projectFile)) return;
 
     const generation = this._serverGeneration;
@@ -482,7 +523,7 @@ export class ProjectManager {
     if (!this._knownProjects.has(projectFile)) return;
 
     // Cancel any debounced membership resend queued for this project so a timer armed before
-    // the unload can't fire afterwards and re-announce the removed project (issue #1010).
+    // the unload can't fire afterwards and re-announce the removed project.
     this.clearResendTimer(projectFile);
 
     const params = { projectFile };

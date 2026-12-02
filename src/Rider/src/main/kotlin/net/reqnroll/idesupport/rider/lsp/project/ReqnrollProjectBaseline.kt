@@ -1,5 +1,7 @@
 package net.reqnroll.idesupport.rider.lsp.project
 
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
 import com.jetbrains.rider.model.RdTargetFrameworkId
 import com.jetbrains.rider.model.RunnableProject
@@ -14,7 +16,6 @@ import net.reqnroll.idesupport.rider.lsp.protocol.ProjectFilesKind
 import net.reqnroll.idesupport.rider.lsp.protocol.ReqnrollProjectFilesParams
 import net.reqnroll.idesupport.rider.lsp.protocol.ReqnrollProjectLoadedParams
 import java.io.File
-import kotlin.concurrent.thread
 
 /**
  * Builds and (re-)sends the `reqnroll/projectLoaded` + `reqnroll/projectFiles` baseline for every
@@ -52,11 +53,49 @@ object ReqnrollProjectBaseline {
             ReqnrollDebugLogger.verbose("pushForAllRunnableProjects: projectLoaded ${runnableProject.projectFilePath}")
             ReqnrollNotificationSender.sendProjectLoaded(project, buildProjectLoadedParams(project, runnableProject))
         }
-        // sendProjectFilesBaseline does a synchronous walkTopDown — run on a background
-        // thread so the EDT is not blocked.
-        thread(name = "reqnroll-baseline-walk") {
-            runnableProjects.forEach { runnableProject ->
-                ReqnrollProjectBaseline.sendProjectFilesBaseline(project, runnableProject)
+        sendProjectFilesBaselinesInBackground(project, runnableProjects)
+    }
+
+    /**
+     * Sends the `reqnroll/projectFiles` baseline for each of [runnableProjects] on a pooled
+     * background thread: each baseline is a synchronous filesystem walk, which must not block the
+     * caller's thread (typically the EDT). See [sendEachIsolated] for the per-project isolation.
+     */
+    fun sendProjectFilesBaselinesInBackground(project: Project, runnableProjects: List<RunnableProject>) {
+        if (runnableProjects.isEmpty()) return
+        ApplicationManager.getApplication().executeOnPooledThread {
+            sendEachIsolated(
+                runnableProjects,
+                isCancelled = { project.isDisposed },
+                describe = { it.projectFilePath },
+                project = project,
+            ) { sendProjectFilesBaseline(project, it) }
+        }
+    }
+
+    /**
+     * Runs [send] for each of [items] in order, stopping as soon as [isCancelled] reports true
+     * (the project was closed while the walk was queued or running) and containing any exception
+     * to the item that threw — logged as a Warning; platform cancellation still propagates — so one unreadable project folder does not
+     * cost every later project its baseline. `internal` and generic purely so it's unit-testable
+     * without a `Project` or `RunnableProject`.
+     */
+    internal fun <T> sendEachIsolated(
+        items: List<T>,
+        isCancelled: () -> Boolean,
+        describe: (T) -> String,
+        project: Project? = null,
+        send: (T) -> Unit,
+    ) {
+        for (item in items) {
+            if (isCancelled()) return
+            try {
+                send(item)
+            } catch (e: ProcessCanceledException) {
+                // Platform cancellation must propagate, never be logged as a failure.
+                throw e
+            } catch (e: Exception) {
+                ReqnrollDebugLogger.warn("projectFiles baseline failed for ${describe(item)}", e, project = project)
             }
         }
     }
@@ -91,7 +130,7 @@ object ReqnrollProjectBaseline {
      * (project file, TFM), so a `projectFiles` sent with a different TFM than the project registered
      * with is stored under a key the project never looks up — every per-project membership query then
      * falls back to a folder-prefix scan, which never sees files outside the project folder such as a
-     * shared project's (issue #736). Before #736 `projectFiles` always sent `""`.
+     * shared project's, so `projectFiles` must send the same TFM, never `""`.
      */
     fun targetFrameworkMoniker(runnableProject: RunnableProject): String =
         runnableProject.projectOutputs.firstOrNull()?.tfm?.let(::toClassicMoniker) ?: ""
@@ -115,15 +154,17 @@ object ReqnrollProjectBaseline {
 
     /**
      * The feature/binding files of [projectFile]: everything under its folder, plus the files it
-     * compiles from the shared projects it imports (issue #736) — those live outside its folder by
+     * compiles from the shared projects it imports — those live outside its folder by
      * definition, so the walk alone never finds them. The walk skips the project's own `bin/` and
-     * `obj/` (see [isBuildOutput]). Null when [projectFile] has no parent folder. `internal` purely
-     * so it's unit-testable without a `Project` fixture.
+     * `obj/` (see [isBuildOutput]) and tool folders anywhere below it (see [isSkippedFolder]); a
+     * folder it cannot read is skipped rather than failing the walk. Null when [projectFile] has no
+     * parent folder. `internal` purely so it's unit-testable without a `Project` fixture.
      */
     internal fun buildProjectFileEntries(projectFile: String): List<ProjectFileEntry>? {
         val folder = File(projectFile).parent ?: return null
         val folderFiles = File(folder).walkTopDown()
-            .onEnter { dir -> !isBuildOutput(dir.path, folder) }
+            .onEnter { dir -> !isBuildOutput(dir.path, folder) && !isSkippedFolder(dir.name) }
+            .onFail { dir, e -> ReqnrollDebugLogger.verbose("projectFiles baseline: skipped unreadable folder ${dir.path}: ${e.message}") }
             .filter { it.isFile }
             .map { it.path }
             .toList()
@@ -143,17 +184,27 @@ object ReqnrollProjectBaseline {
     }
 
     /**
+     * Folder names the baseline walk never enters, at any depth: package-manager and VCS
+     * folders that can hold tens of thousands of files and never contain a project's own feature
+     * or binding files. Case-insensitive, like the rest of this plugin's path matching.
+     */
+    private val skippedFolderNames = setOf("node_modules", ".git")
+
+    internal fun isSkippedFolder(name: String): Boolean =
+        skippedFolderNames.any { it.equals(name, ignoreCase = true) }
+
+    /**
      * Whether [path] is, or is inside, [projectFolder]'s `bin/` or `obj/` — MSBuild's default
      * `BaseOutputPath`/`BaseIntermediateOutputPath`, which default item globs exclude and VS's DTE
      * never lists. Without this Rider's membership included generated sources such as
      * `obj/…/<Project>.AssemblyInfo.cs` and `<Project>.GlobalUsings.g.cs`, which the server then
      * Roslyn-reconciled as binding files on every registry change for no result. Only the
      * project-root `bin`/`obj` count: a `bin` folder deeper down is ordinary source.
-     * Case-insensitive, like the rest of this plugin's path matching (issue #328).
+     * Case-insensitive, like the rest of this plugin's path matching.
      */
     internal fun isBuildOutput(path: String, projectFolder: String): Boolean {
-        // Both "/" (VFileEvent.path) and "\\" (File.path on Windows) spellings arrive here
-        // (issue #978): compare in "/" form.
+        // Both "/" (VFileEvent.path) and "\\" (File.path on Windows) spellings arrive here:
+        // compare in "/" form.
         val normalizedPath = path.replace('\\', '/')
         val normalizedFolder = projectFolder.replace('\\', '/').trimEnd('/')
         return listOf("bin", "obj").any { name ->

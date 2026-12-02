@@ -98,6 +98,64 @@ public sealed class NavigationSteps
             "at least one location should carry step text extracted from the in-memory snapshot");
     }
 
+    // ── reqnroll/findStepDefinitions ──────────────────────────────────────────
+
+    [When(@"step definitions are requested at line (\d+) column (\d+) in ""(.*)""")]
+    public async Task WhenStepDefinitionsAreRequestedAt(int line, int column, string fileName)
+    {
+        _ctx.LastFindStepDefinitions = await _ctx.Harness.Client
+            .RequestFindStepDefinitionsAsync(_ctx.UriFor(fileName), line, column)
+            .ConfigureAwait(false);
+    }
+
+    [Then(@"the only step definition result is identified as ""(.*)""")]
+    public void ThenTheOnlyStepDefinitionResultIsIdentifiedAs(string documentationCommentId)
+    {
+        _ctx.LastFindStepDefinitions.Should().NotBeNull();
+        var item = _ctx.LastFindStepDefinitions!.Items.Should().ContainSingle().Subject;
+        item.MethodIdentity.Should().NotBeNull("the connector identifies every binding it discovers");
+        item.MethodIdentity!.DocumentationCommentId.Should().Be(documentationCommentId);
+        item.MethodIdentity.AssemblyIdentity.Should().StartWith("ReqnrollBindingsFixture,");
+    }
+
+    [Then(@"the only step definition result has no local source and is identified as ""(.*)"" in the ""(.*)"" assembly")]
+    public void ThenTheOnlyStepDefinitionResultIsIdentifiedOnly(string documentationCommentId, string assemblyName)
+    {
+        _ctx.LastFindStepDefinitions.Should().NotBeNull();
+        var item = _ctx.LastFindStepDefinitions!.Items.Should().ContainSingle().Subject;
+        item.SourceFile.Should().BeNullOrEmpty("the binding assembly carries no PDB, so no source location is known");
+        item.MethodIdentity.Should().NotBeNull("the method identity is the only way to navigate to this binding");
+        item.MethodIdentity!.DocumentationCommentId.Should().Be(documentationCommentId);
+        item.MethodIdentity.AssemblyIdentity.Should().StartWith(assemblyName + ", Version=1.0.0.0,");
+    }
+
+    [When(@"go to hooks, including hooks with no local source, is requested at line (\d+) column (\d+) in ""(.*)""")]
+    public async Task WhenFindHooksIncludingUnresolvedIsRequestedAt(int line, int column, string fileName)
+    {
+        _ctx.LastFindHooks = await _ctx.Harness.Client
+            .RequestFindHooksIncludingUnresolvedAsync(_ctx.UriFor(fileName), line, column)
+            .ConfigureAwait(false);
+    }
+
+    [Then(@"the hook results include a hook with no local source identified as ""(.*)"" in the ""(.*)"" assembly")]
+    public void ThenTheHookResultsIncludeAnUnresolvedHookIdentifiedAs(string documentationCommentId, string assemblyName)
+    {
+        _ctx.LastFindHooks.Should().NotBeNull();
+        _ctx.LastFindHooks!.Hooks.Should().Contain(h =>
+            !h.IsResolved &&
+            h.MethodIdentity != null &&
+            h.MethodIdentity.DocumentationCommentId == documentationCommentId &&
+            h.MethodIdentity.AssemblyIdentity.StartsWith(assemblyName + ", Version=1.0.0.0,"));
+    }
+
+    [Then(@"the hook results include a hook identified as ""(.*)""")]
+    public void ThenTheHookResultsIncludeAHookIdentifiedAs(string documentationCommentId)
+    {
+        _ctx.LastFindHooks.Should().NotBeNull();
+        _ctx.LastFindHooks!.Hooks.Should().Contain(
+            h => h.MethodIdentity != null && h.MethodIdentity.DocumentationCommentId == documentationCommentId);
+    }
+
     // ── reqnroll/findHooks (F17 — Hook Navigation) ────────────────────────────
 
     [When(@"go to hooks is requested at line (\d+) column (\d+) in ""(.*)""")]
@@ -192,7 +250,7 @@ public sealed class NavigationSteps
     }
 
     /// <summary>
-    /// Follows up with <c>codeLens/resolve</c> (issue #471) for a lens whose <c>Command</c> came
+    /// Follows up with <c>codeLens/resolve</c> for a lens whose <c>Command</c> came
     /// back unset from <c>textDocument/codeLens</c>, exactly as a spec-compliant client would.
     /// <para>
     /// This is a passthrough in practice today: the server only hands out unresolved placeholder

@@ -18,6 +18,9 @@ below).
 * **All IDEs** — a project that targets more than one framework
   (`<TargetFrameworks>`) is analysed for a single target framework only. See
   [Multi-targeted projects](#multi-targeted-projects-use-a-single-target-framework).
+* **All IDEs** — while you edit a `.cs` file, binding attribute arguments are only understood
+  when they are plain string literals. See
+  [Bindings that use constants or other non-literal arguments](#bindings-that-use-constants-or-other-non-literal-arguments).
 
 ## A dialog explains why a rename, format or comment did nothing
 
@@ -58,6 +61,47 @@ listing the framework you want analysed first in `TargetFrameworks` selects it.
 
 Full support for multi-targeted projects is not planned for the Beta; the reasoning is recorded
 in [issue #1177](https://github.com/reqnroll/Reqnroll.IdeSupport/issues/1177).
+
+## Bindings that use constants or other non-literal arguments
+
+```{note}
+While you edit a `.cs` file, Reqnroll IDE Support reads its binding attributes from the source
+text alone, without compiling it. It only understands arguments written as a **string literal**
+(`"..."`, `@"..."` or `"""..."""`). A `const` reference, `nameof(...)`, a concatenation
+(`"a" + "b"`) or an interpolated string (`$"..."`) cannot be evaluated until the project is built.
+```
+
+**Before the project has been built**, a binding with such an argument is set aside until its value
+is known. For example, `[Given(Texts.Login)] public void UserLogsIn()` is never matched by its
+method name. You may see:
+
+* **"Undefined step" diagnostics.** Steps that match the constant's real text are reported as
+  undefined, with an offer to create a new step definition. They are not hidden, because a step
+  that really is undefined must stay visible.
+* **No CodeLens count, hover or navigation** for that binding.
+* **Scoped bindings and tagged hooks set aside.** The same applies to `[Scope(Tag = ...)]`,
+  `[Scope(Feature = ...)]` and `[Scope(Scenario = ...)]`, and to the tag arguments of hook
+  attributes such as `[BeforeScenario("...")]`. A hook whose `Order` is not a literal still
+  applies, but runs in the default order until the project is built.
+
+**After a successful build**, bindings come from the compiled assembly and have their real values.
+When you then edit the `.cs` file, the bindings keep those values, while their locations follow
+your edits. If you change the value of the constant itself, or replace an argument with a different
+constant, the editor keeps showing the value from the last build until you build again.
+
+This also holds when the build fails. If you delete or comment out the constant, the project no
+longer compiles, so no new assembly is produced, and the binding keeps the value from the last
+successful build: steps still match it and Go to Definition still goes to it. It is updated once a
+build succeeds again.
+
+A few bindings are set aside again once their file is open or edited, even after a build: a method
+with several binding attributes of the same kind whose arguments are not literals (the editor cannot
+tell which value belongs to which attribute), and a binding you have added since the last build.
+
+**Rename Step** cannot rewrite an attribute argument that is not a literal and reports that the
+step definition expression cannot be detected.
+
+**Workaround:** write the arguments as string literals, or build the project.
 
 ## Can I have both extensions installed at once?
 
@@ -159,6 +203,12 @@ dropdown), which comes to the front automatically on a warning or error. The
 pane shows a one-line summary of each message; the full details, including
 stack traces, are only in the log files above. The pane doesn't show the LSP
 server's logs — check those files directly.
+
+**Inspector trace (protocol problems):** off by default. Set the `REQNROLLVS_TRACE_SERVER`
+environment variable to `messages` (or `verbose`, `1`, `true`) before starting Visual Studio and
+it writes `reqnroll-vs-inspector-<timestamp>.log` under `%LOCALAPPDATA%\Reqnroll\logs\`, recording
+every message between Visual Studio and the language server. The file is never rotated and grows
+quickly with large `.feature` files, so turn it off again when done.
 
 **Changing the log level:** there's no in-product setting. A normal
 (released, VSIX-installed) build logs the LSP server at `Warning` level and the
@@ -307,7 +357,10 @@ prioritizing it.
 The extension sends anonymous usage and diagnostic telemetry to help the
 maintainers locate bugs and performance problems. It consists of event names,
 counts, flags, durations and coarse duration buckets, plus the IDE kind and
-extension/server versions. It never includes file paths, step text, test
+extension/server versions. Events carry an anonymous installation id, a random
+value generated for each installation of the extension on a machine (in VS Code,
+VS Code's own machine id); it does not identify you and is not created while
+telemetry is turned off. It never includes file paths, step text, test
 names or source content. Exception messages are scrubbed of paths, URLs and quoted text, and
 the stack trace sent with an error keeps only frames from Reqnroll IDE Support itself: any other
 type, including your own, is replaced by `[external]`. The exception's own type name is sent as it is.

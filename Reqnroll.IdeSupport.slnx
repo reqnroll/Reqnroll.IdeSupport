@@ -8,6 +8,7 @@
         <Project Path="src/Core/Reqnroll.IdeSupport.Common/Reqnroll.IdeSupport.Common.csproj" Id="9b9365f9-b9e0-48cf-a611-af594033611e" />
         <Project Path="src/Core/Reqnroll.IdeSupport.TestReporter.Common/Reqnroll.IdeSupport.TestReporter.Common.csproj" />
         <Project Path="src/Core/Reqnroll.IdeSupport.TestReporter.MTP/Reqnroll.IdeSupport.TestReporter.MTP.csproj" />
+        <Project Path="src/Core/Reqnroll.IdeSupport.TestReporter.Session/Reqnroll.IdeSupport.TestReporter.Session.shproj" />
         <Project Path="src/Core/Reqnroll.IdeSupport.TestLogger/Reqnroll.IdeSupport.TestLogger.csproj" />
     </Folder>
     <Folder Name="/LSP/">
@@ -48,6 +49,8 @@
         <Project Path="tests/LSP/Reqnroll.IdeSupport.LSP.TestStubs/Reqnroll.IdeSupport.LSP.TestStubs.csproj" />
         <Project Path="tests/LSP/Reqnroll.IdeSupport.LSP.Server.Specs/Reqnroll.IdeSupport.LSP.Server.Specs.csproj" />
         <Project Path="tests/LSP/Reqnroll.IdeSupport.LSP.Server.Specs.BindingsFixture/Reqnroll.IdeSupport.LSP.Server.Specs.BindingsFixture.csproj" />
+        <Project Path="tests/LSP/Reqnroll.IdeSupport.LSP.Server.Specs.ExternalBindingsFixture/Reqnroll.IdeSupport.LSP.Server.Specs.ExternalBindingsFixture.csproj" />
+        <Project Path="tests/LSP/Reqnroll.IdeSupport.LSP.Server.Specs.ExternalDllBindings/Reqnroll.IdeSupport.LSP.Server.Specs.ExternalDllBindings.csproj" />
     </Folder>
     <Folder Name="/Tests/">
         <Project Path="tests/Reqnroll.SampleProjectGenerator.Core/Reqnroll.SampleProjectGenerator.Core.csproj" />

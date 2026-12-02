@@ -3,7 +3,7 @@ using Reqnroll.IdeSupport.LSP.Core.Rename;
 namespace Reqnroll.IdeSupport.LSP.Core.Tests.Rename;
 
 /// <summary>
-/// Issue #568: <see cref="StepExpressionParameters"/> is the slot-extraction/counting logic that
+/// <see cref="StepExpressionParameters"/> is the slot-extraction/counting logic that
 /// both <c>NewNameReconciler</c> and <c>FeatureStepTextBuilder</c> depend on for rename
 /// correctness, with zero direct test coverage anywhere in the codebase.
 /// </summary>
@@ -144,7 +144,7 @@ public class StepExpressionParametersTests
         segments.Should().HaveCount(slots.Count + 1);
     }
 
-    // ── IsEscaped / SlotLengthAt: backslash parity (issue #591) ────────────────────
+    // ── IsEscaped / SlotLengthAt: backslash parity ────────────────────
 
     [Fact]
     public void IsEscaped_is_false_for_a_character_with_no_preceding_backslash()
@@ -180,7 +180,7 @@ public class StepExpressionParametersTests
         StepExpressionParameters.SlotLengthAt(s, 3).Should().Be(@"(\d+)".Length);
     }
 
-    // ── ReplaceSlotsWithValues (issue #591) ─────────────────────────────────────────
+    // ── ReplaceSlotsWithValues ─────────────────────────────────────────
 
     [Fact]
     public void ReplaceSlotsWithValues_returns_the_expression_unchanged_when_it_has_no_slots()
@@ -219,5 +219,45 @@ public class StepExpressionParametersTests
     {
         StepExpressionParameters.ReplaceSlotsWithValues("{int}{string}", new List<string> { "5", "\"x\"" })
             .Should().Be("5\"x\"");
+    }
+
+    // ── Cucumber optional text is not a parameter slot ──────────────────────────────
+
+    [Fact]
+    public void SlotLengthAt_returns_zero_for_optional_text_when_told_the_expression_is_cucumber()
+    {
+        StepExpressionParameters.SlotLengthAt("I have (an) apple", 7, isCucumber: true).Should().Be(0);
+    }
+
+    [Fact]
+    public void ExtractSlots_ignores_optional_text_in_a_cucumber_expression()
+    {
+        StepExpressionParameters.ExtractSlots("I have {int} cuke(s)").Should().Equal("{int}");
+    }
+
+    [Fact]
+    public void ExtractSlots_ignores_optional_text_in_a_cucumber_expression_without_placeholders()
+    {
+        StepExpressionParameters.ExtractSlots("I have (an) apple").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ReplaceSlotsWithValues_keeps_optional_text_in_a_cucumber_expression()
+    {
+        StepExpressionParameters.ReplaceSlotsWithValues("I have {int} cuke(s)", new[] { "5" })
+            .Should().Be("I have 5 cuke(s)");
+    }
+
+    [Fact]
+    public void StaticSegments_keeps_optional_text_in_a_cucumber_expression()
+    {
+        StepExpressionParameters.StaticSegments("I have {int} cuke(s)")
+            .Should().Equal("I have ", " cuke(s)");
+    }
+
+    [Fact]
+    public void ExtractSlots_still_treats_a_regex_group_as_a_slot()
+    {
+        StepExpressionParameters.ExtractSlots(@"^I have (\d+) cuke(s)?$").Should().Equal(@"(\d+)", "(s)");
     }
 }

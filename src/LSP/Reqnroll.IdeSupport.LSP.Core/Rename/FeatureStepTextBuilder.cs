@@ -62,7 +62,7 @@ public static class FeatureStepTextBuilder
     /// <paramref name="stepText"/> and injects them into the parameter slots of
     /// <paramref name="newExpression"/>, via <see cref="StepExpressionParameters.ReplaceSlotsWithValues"/>
     /// — the same slot model <see cref="TryBuildViaOutlinePlaceholders"/> uses, rather than a
-    /// second, independent scan for slot boundaries (issue #591). Returns <c>null</c> when the
+    /// second, independent scan for slot boundaries. Returns <c>null</c> when the
     /// regex is absent, does not match, or yields no captures, so the caller can try another
     /// strategy.
     /// </summary>
@@ -75,10 +75,20 @@ public static class FeatureStepTextBuilder
         if (!match.Success || match.Groups.Count <= 1)
             return null;
 
+        // Only outermost groups correspond to parameter slots; a group nested inside another
+        // captured group would otherwise add an extra value and shift every later one.
         var capturedValues = new List<string>();
+        Group? outer = null;
         for (int i = 1; i < match.Groups.Count; i++)
-            if (match.Groups[i].Success)
-                capturedValues.Add(match.Groups[i].Value);
+        {
+            var group = match.Groups[i];
+            if (!group.Success)
+                continue;
+            if (outer != null && group.Index >= outer.Index && group.Index + group.Length <= outer.Index + outer.Length)
+                continue;
+            outer = group;
+            capturedValues.Add(group.Value);
+        }
 
         if (capturedValues.Count == 0)
             return null;

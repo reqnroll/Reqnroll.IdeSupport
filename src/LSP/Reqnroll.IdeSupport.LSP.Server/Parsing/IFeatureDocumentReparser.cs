@@ -5,10 +5,11 @@ namespace Reqnroll.IdeSupport.LSP.Server.Parsing;
 
 /// <summary>
 /// Formalizes the "re-parse an open <c>.feature</c> document, then publish
-/// <see cref="MatchCacheChangedNotification"/>" pair (issue #578) that four independent call
-/// sites previously each implemented as their own private <c>ParseAndNotifyAsync</c> copy:
-/// <see cref="Features.TextSync.TextDocumentSyncHandler"/>, <see cref="BindingRegistryChangedHandler"/>,
-/// <see cref="ReqnrollConfigChangedHandler"/>, and <see cref="Features.DocumentActivated.DocumentActivatedHandler"/>.
+/// <see cref="MatchCacheChangedNotification"/>" pair that four independent call
+/// sites would otherwise each implement as their own private copy:
+/// <see cref="Features.TextSync.TextDocumentSyncHandler"/>, <see cref="ProjectFeatureFileReconciler"/>
+/// (for registry, configuration and membership changes), and
+/// <see cref="Features.DocumentActivated.DocumentActivatedHandler"/>.
 /// </summary>
 /// <remarks>
 /// Two distinct methods, not one with an optional parameter, because the four call sites split
@@ -22,15 +23,15 @@ namespace Reqnroll.IdeSupport.LSP.Server.Parsing;
 ///   </item>
 ///   <item>
 ///   <c>DocumentActivatedHandler</c> is reached from a client-side activation signal that can
-///   race ahead of <c>textDocument/didOpen</c> (issue #85), so it does not know in advance
+///   race ahead of <c>textDocument/didOpen</c>, so it does not know in advance
 ///   whether the document is open at all, let alone at what version.
 ///   <see cref="ReparseIfOpenAsync"/> re-checks the buffer <em>after</em> parsing and publishes
 ///   only if one still exists, using its actual current version — and is a safe no-op otherwise.
 ///   </item>
 /// </list>
 /// Collapsing these into one parameterized method would hide that distinction behind a
-/// nullable-version convention, which is exactly the kind of implicit contract issue #578 set
-/// out to make explicit instead of merely deduplicating four copies of the same two lines.
+/// nullable-version convention, which is exactly the kind of implicit contract this interface exists to make
+/// explicit instead of merely deduplicating four copies of the same two lines.
 /// </remarks>
 public interface IFeatureDocumentReparser
 {
@@ -48,4 +49,12 @@ public interface IFeatureDocumentReparser
     /// buffer for <paramref name="uri"/> at all.
     /// </summary>
     Task ReparseIfOpenAsync(DocumentUri uri, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Rewrites the match sets of <paramref name="uri"/>, which has just been closed, from the file on
+    /// disk and publishes <see cref="ClosedFileMatchCacheChangedNotification"/>, so the step usage code
+    /// lenses that counted the file's editor text are refreshed. Published whether or not the rescan
+    /// found a file: the cache entries were already dropped, so the counts changed either way.
+    /// </summary>
+    Task RescanClosedDocumentAsync(DocumentUri uri, CancellationToken cancellationToken);
 }

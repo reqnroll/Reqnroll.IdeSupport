@@ -6,3 +6,5 @@ testlogger/
 mtpreporter/
 *.vsix
 src/generated/
+# Written from the repository CHANGELOG.md by `npm run changelog` (tools/Changelog.ps1)
+/CHANGELOG.md

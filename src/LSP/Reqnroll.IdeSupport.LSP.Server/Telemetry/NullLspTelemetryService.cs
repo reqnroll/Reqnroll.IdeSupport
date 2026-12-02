@@ -18,8 +18,6 @@ public sealed class NullLspTelemetryService : ITelemetryService
 
     /// <summary>No-op: the LSP server does not track project-system open telemetry.</summary>
     public void MonitorOpenProjectSystem(IIdeScope ideScope) { }
-    /// <summary>No-op: the LSP server does not track feature-file-open telemetry.</summary>
-    public void MonitorOpenFeatureFile(ProjectSettings projectSettings) { }
     /// <summary>No-op: the LSP server does not track extension-install telemetry.</summary>
     public void MonitorExtensionInstalled() { }
     /// <summary>No-op: the LSP server does not track extension-upgrade telemetry.</summary>
@@ -35,7 +33,7 @@ public sealed class NullLspTelemetryService : ITelemetryService
     /// <summary>No-op: the LSP server does not track project-template-wizard-started telemetry.</summary>
     public void MonitorProjectTemplateWizardStarted() { }
     /// <summary>No-op: the LSP server does not track project-template-wizard-completed telemetry.</summary>
-    public void MonitorProjectTemplateWizardCompleted(string dotNetFramework, string unitTestFramework, bool addFluentAssertions) { }
+    public void MonitorProjectTemplateWizardCompleted(string dotNetFramework, string unitTestFramework) { }
     /// <summary>No-op: the LSP server does not track upgrade-dialog-dismissed telemetry.</summary>
     public void MonitorUpgradeDialogDismissed(Dictionary<string, object> additionalProps) { }
     /// <summary>No-op: the LSP server does not track welcome-dialog-dismissed telemetry.</summary>

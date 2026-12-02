@@ -1,13 +1,17 @@
 package net.reqnroll.idesupport.rider.lsp
 
+import com.intellij.openapi.components.service
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.project.Project
 import com.intellij.platform.lsp.api.Lsp4jClient
 import com.intellij.platform.lsp.api.LspServerNotificationsHandler
+import net.reqnroll.idesupport.rider.lsp.protocol.CopyToClipboardParams
 import net.reqnroll.idesupport.rider.lsp.protocol.ReqnrollEmptyParams
 import net.reqnroll.idesupport.rider.telemetry.ReqnrollTelemetryEventInterceptor
+import net.reqnroll.idesupport.rider.testrunner.GutterRunOutcomes
 import net.reqnroll.idesupport.rider.testrunner.RunTestCodeVisionProvider
+import org.eclipse.lsp4j.MessageParams
 import org.eclipse.lsp4j.jsonrpc.services.JsonNotification
 
 /**
@@ -16,8 +20,11 @@ import org.eclipse.lsp4j.jsonrpc.services.JsonNotification
  * [com.intellij.platform.lsp.api.LspClientDescriptor.createLsp4jClient] and return their subclass
  * of this Lsp4jClient... annotated functions... called via reflection by the lsp4j library" —
  * confirmed against the actual platform source, `platform/lsp/src/api/Lsp4jClient.kt` in
- * intellij-community, not assumed): adds the one reqnroll-custom server-to-client push this plugin
- * needs, `reqnroll/testOutcomes/changed` (LSP-server outcome pipeline, #700/#702).
+ * intellij-community, not assumed): adds the reqnroll-custom server-to-client pushes this plugin
+ * needs, `reqnroll/testOutcomes/changed` (LSP-server outcome pipeline), `reqnroll/logMessage`
+ * (messages for the Reqnroll tool window), `reqnroll/copyToClipboard` (a picked "Copy step
+ * definition(s) to clipboard" quick fix) and `reqnroll/reqnrollProjectDetected` (releases held
+ * telemetry).
  *
  * A decorator of [LspServerNotificationsHandler] — the approach [ReqnrollCodeLensRefreshInterceptor]
  * and [ReqnrollInlayHintRefreshInterceptor] use for the *standard* LSP pushes — cannot add this: every
@@ -40,6 +47,7 @@ class ReqnrollLsp4jClient(
     handler: LspServerNotificationsHandler,
 ) : Lsp4jClient(
     ReqnrollTelemetryEventInterceptor(
+        project,
         ReqnrollCodeLensRefreshInterceptor(project, ReqnrollInlayHintRefreshInterceptor(project, handler)),
     ),
 ) {
@@ -49,5 +57,25 @@ class ReqnrollLsp4jClient(
             { if (!project.isDisposed) RunTestCodeVisionProvider.refreshOpenFeatureEditors(project) },
             ModalityState.any(),
         )
+        // Results of runs Rider started itself reach the editor only through this push.
+        GutterRunOutcomes.scheduleRefresh(project)
     }
+
+    /**
+     * `reqnroll/logMessage`: a message for the user, written to the Reqnroll tool window. Not named
+     * `logMessage`, which [Lsp4jClient] already declares (final) for the standard `window/logMessage`.
+     */
+    @JsonNotification("reqnroll/logMessage")
+    fun reqnrollLogMessage(params: MessageParams) = ServerLogMessages.write(params, project)
+
+    /** `reqnroll/copyToClipboard`: text for the IDE clipboard, which LSP itself has no API for. */
+    @JsonNotification("reqnroll/copyToClipboard")
+    fun copyToClipboard(params: CopyToClipboardParams?) = ServerClipboard.copy(params, project)
+
+    /**
+     * `reqnroll/reqnrollProjectDetected` (no params): the solution contains a project that uses
+     * Reqnroll, so the telemetry held until then may be sent.
+     */
+    @JsonNotification("reqnroll/reqnrollProjectDetected")
+    fun reqnrollProjectDetected() = project.service<ReqnrollServerEvents>().telemetryGate.open()
 }

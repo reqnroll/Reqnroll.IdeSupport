@@ -99,6 +99,12 @@ Operations that are measured but carry no threshold include the test-outcome pip
 variants exist because a hit and a miss cost differently. A threshold is proposed from reference-machine data before it
 is asserted.
 
+The feature-file reconcile is measured from each of its triggers, again without thresholds: a registry change (the
+discovery scenarios), a `reqnroll.json` change (`workspace/didChangeWatchedFiles#reqnroll.json`) and project membership
+(`reqnroll/projectFiles#baseline`, `#delta-feature` and `#delta-binding-removed`). The membership scenarios run on a
+server of their own, because a baseline makes the membership index the only judge of ownership and would change what the
+other scenarios measure.
+
 ## 7. Pitfalls and design decisions
 
 1. **Do not time services in isolation to claim a target.** Interactive targets include serialization, transport and

@@ -182,4 +182,20 @@ public class TestOutcomePersistenceTests : IDisposable
         outcome.Rows.Should().HaveCount(2);
         outcome.Rows.Single(r => r.DisplayName == "row 1").Outcome.Should().Be(TestOutcomeKind.Failed, "the imported row is newer");
     }
+
+    [Fact]
+    public void Save_and_Load_drop_rows_recorded_before_the_container_was_last_built()
+    {
+        // A Scenario Outline row whose example values were edited: its old display name lingers from
+        // a run against the previous build while the current rows come from a run after the rebuild.
+        var key = TestOutcomeKey.From(SourceA, "Ns.Feature", "Outline()", "Ns.Feature.Outline")!;
+        RowOutcome Row(string display, DateTime recorded) => new(display, TestOutcomeKind.Passed, 5, null, null, null, false, "run-x", recorded, Array.Empty<StepTraceEntry>());
+        var rows = new[] { Row("Outline(1)", T0), Row("Outline(2,3)", T0.AddHours(-2)), Row("Outline(2,3.5)", T0) };
+        var outcome = new MethodOutcome(key, TestOutcomeKind.Passed, rows, T0);
+
+        Persistence().Save(new[] { outcome }, nowUtc: T0);
+
+        Persistence().Load().Single().Rows.Select(r => r.DisplayName).Should().Equal("Outline(1)", "Outline(2,3.5)");
+        File.ReadAllText(Path.Combine(_dir, "test-outcomes.json")).Should().NotContain("Outline(2,3)\"", "the stale row is pruned from the file too");
+    }
 }

@@ -4,23 +4,33 @@ using OmniSharp.Extensions.LanguageServer.Protocol;
 namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 
 /// <summary>
-/// Published after a feature document has been (re)parsed and its binding matches recomputed
-/// and stored in <see cref="Core.Matching.IBindingMatchService"/> — i.e. whenever the match
-/// cache for <see cref="Uri"/> changes, whether triggered by a text edit, a binding-registry
-/// replacement, or a configuration change.
+/// Effect: an open feature document at <see cref="Uri"/> was re-parsed, and its tags and binding matches
+/// in <see cref="Core.Matching.IBindingMatchService"/> were replaced.
 /// </summary>
 /// <remarks>
-/// This is the <c>MatchCacheChangedNotification</c> of section 3 / section 6 of the LSP IDE
-/// Support design. Consumers re-read the current tags / match set rather than receiving them
-/// <see cref="Pipeline.SemanticTokensRefreshHandler"/>
-/// asks the client to refresh semantic tokens, and the (future) diagnostics aggregator pushes
-/// <c>textDocument/publishDiagnostics</c>.
 /// <para>
-/// <b>Consumers must be idempotent (issue #578):</b> handling the same notification twice must
-/// leave the same observable end state as handling it once — every current handler re-reads
-/// current state and pushes a full result rather than an incremental delta, so this holds today,
-/// but it is an invariant a new handler must preserve, not merely an accident of how the
-/// existing ones happen to be written.
+/// Published only by <see cref="Parsing.FeatureDocumentReparser"/>, the owner of that derived state. It
+/// re-parses for <see cref="Features.TextSync.TextDocumentSyncHandler"/> (text edits),
+/// <see cref="Features.DocumentActivated.DocumentActivatedHandler"/> (document activation) and
+/// <see cref="ProjectFeatureFileReconciler"/> (binding-registry, membership and project configuration
+/// changes).
+/// </para>
+/// <para>
+/// Consumers re-read the current tags and match set rather than receiving them:
+/// <see cref="DiagnosticsPublishHandler"/> pushes <c>textDocument/publishDiagnostics</c>;
+/// <see cref="SemanticTokensPushHandler"/> pushes semantic tokens (Visual Studio only);
+/// <see cref="SemanticTokensRefreshHandler"/>, <see cref="InlayHintRefreshHandler"/> and
+/// <see cref="CodeLensRefreshHandler"/> ask the client to refresh semantic tokens, inlay hints and
+/// step-usage code lenses.
+/// </para>
+/// <para>
+/// <b>Consumers must be idempotent:</b> handling the same notification twice must leave the same
+/// observable end state as handling it once. Every current handler re-reads current state and pushes a
+/// full result or a refresh request rather than an incremental delta. A new handler must keep it so.
+/// </para>
+/// <para>
+/// A closed file whose matches were rewritten raises <see cref="ClosedFileMatchCacheChangedNotification"/>
+/// instead.
 /// </para>
 /// </remarks>
 public record MatchCacheChangedNotification(

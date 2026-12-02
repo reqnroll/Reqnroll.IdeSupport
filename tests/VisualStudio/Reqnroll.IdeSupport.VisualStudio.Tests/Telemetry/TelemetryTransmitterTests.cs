@@ -20,11 +20,20 @@ public class TelemetryTransmitterTests
 {
     private InMemoryTelemetryChannel _telemetryChannel;
     // VS writes no user-facing notice when the endpoint is unreachable, and its "flush did not
-    // finish" notes are verbose-only (#859 asymmetry), so both levels are captured separately.
+    // finish" notes are verbose-only, so both levels are captured separately.
     private readonly List<string> _infoLogLines = new();
     private readonly List<string> _verboseLogLines = new();
     private IEnableTelemetryChecker _enableTelemetryCheckerStub;
     private readonly CapturingDebugLog _debugLog = new();
+    // Open unless a test closes it, so tests about transmission are not held by the Reqnroll-project gate.
+    private ReqnrollProjectTelemetryGate _gate = OpenGate();
+
+    private static ReqnrollProjectTelemetryGate OpenGate()
+    {
+        var gate = new ReqnrollProjectTelemetryGate();
+        gate.Open();
+        return gate;
+    }
 
     [Fact]
     public void Should_NotSendTelemetry_WhenDisabled()
@@ -51,9 +60,9 @@ public class TelemetryTransmitterTests
     }
 
     [Theory]
-    [InlineData("Extension loaded")]
-    [InlineData("Extension installed")]
-    [InlineData("100 day usage")]
+    [InlineData("Lifecycle.Extension.Loaded")]
+    [InlineData("Lifecycle.Extension.Installed")]
+    [InlineData("Lifecycle.Usage.Recorded")]
     public void Should_TransmitEvents(string eventName)
     {
         var sut = CreateSut();
@@ -88,6 +97,39 @@ public class TelemetryTransmitterTests
         var exception = Record.Exception(() => sut.TransmitEvent(FakeTelemetryEvent()));
 
         Assert.Null(exception);
+    }
+
+    [Fact]
+    public void Should_NotCreateTheInstallationId_WhenTelemetryIsDisabled()
+    {
+        var installationIdStore = Substitute.For<IInstallationIdStore>();
+        var sut = CreateSut(installationIdStore: installationIdStore);
+        GivenTelemetryDisabled();
+
+        sut.TransmitEvent(FakeTelemetryEvent());
+        sut.TransmitExceptionEvent(new TimeoutException("slow"), Array.Empty<KeyValuePair<string, object>>());
+        sut.TransmitFatalExceptionEvent(new InvalidOperationException("boom"), true);
+
+        installationIdStore.DidNotReceive().GetInstallationId();
+        _telemetryChannel.SentTelemtries.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Should_SendTheInstallationIdAsTheUserId_WhenTelemetryIsEnabled()
+    {
+        const string installationId = "491ed5c0-9f25-4c27-941a-19b17cc81c87";
+        var installationIdStore = Substitute.For<IInstallationIdStore>();
+        installationIdStore.GetInstallationId().Returns(installationId);
+        var sut = CreateSut(installationIdStore: installationIdStore);
+        GivenTelemetryEnabled();
+
+        sut.TransmitEvent(FakeTelemetryEvent());
+        sut.TransmitFatalExceptionEvent(new InvalidOperationException("boom"), true);
+
+        _telemetryChannel.SentTelemtries.Should().HaveCount(2)
+            .And.OnlyContain(t => t.Context.User.Id == installationId);
+        // Only ai.user.id carries the id; the account id is not sent.
+        _telemetryChannel.SentTelemtries.Should().OnlyContain(t => string.IsNullOrEmpty(t.Context.User.AccountId));
     }
 
     [Fact]
@@ -132,6 +174,60 @@ public class TelemetryTransmitterTests
     // instance the way it does for common collection interfaces, so a bare
     // Substitute.For<ITelemetryEvent>() has a null Properties and blows up in the
     // foreach inside TransmitEvent.
+    [Fact]
+    public void Should_HoldEvents_UntilAReqnrollProjectIsReported()
+    {
+        _gate = new ReqnrollProjectTelemetryGate();
+        var sut = CreateSut();
+        GivenTelemetryEnabled();
+
+        sut.TransmitEvent(FakeTelemetryEvent(TelemetryEvents.LifecycleExtensionLoaded));
+
+        _telemetryChannel.SentTelemtries.Should().BeEmpty();
+        _debugLog.Records.Should().BeEmpty();
+
+        _gate.Open();
+
+        _telemetryChannel.SentTelemtries.Should().ContainSingle()
+            .Which.Should().BeOfType<EventTelemetry>()
+            .Which.Name.Should().Be(TelemetryEvents.LifecycleExtensionLoaded);
+    }
+
+    [Fact]
+    public void Should_KeepTheTimeAHeldEventWasRaised()
+    {
+        _gate = new ReqnrollProjectTelemetryGate();
+        var sut = CreateSut();
+        GivenTelemetryEnabled();
+        var before = DateTime.UtcNow;
+
+        sut.TransmitEvent(FakeTelemetryEvent(TelemetryEvents.LifecycleExtensionLoaded));
+        var after = DateTime.UtcNow;
+        _gate.Open();
+
+        _telemetryChannel.SentTelemtries.Single().Timestamp.UtcDateTime.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
+    }
+
+    [Fact]
+    public void Should_SendErrors_BeforeAReqnrollProjectIsReported()
+    {
+        _gate = new ReqnrollProjectTelemetryGate();
+        var sut = CreateSut();
+        GivenTelemetryEnabled();
+
+        sut.TransmitEvent(FakeTelemetryEvent(TelemetryEvents.ServerProcessStartFailed));
+        sut.TransmitExceptionEvent(new InvalidOperationException("boom"), []);
+
+        _telemetryChannel.SentTelemtries.Should().HaveCount(2);
+    }
+
+    private static ITelemetryEvent FakeTelemetryEvent(string eventName)
+    {
+        var telemetryEvent = FakeTelemetryEvent();
+        telemetryEvent.EventName.Returns(eventName);
+        return telemetryEvent;
+    }
+
     private static ITelemetryEvent FakeTelemetryEvent()
     {
         var telemetryEvent = Substitute.For<ITelemetryEvent>();
@@ -149,7 +245,8 @@ public class TelemetryTransmitterTests
         _enableTelemetryCheckerStub.IsEnabled().Returns(false);
     }
 
-    private VsTelemetryTransmitter CreateSut(Action<TelemetryClient>? configureClient = null)
+    private VsTelemetryTransmitter CreateSut(Action<TelemetryClient>? configureClient = null,
+        IInstallationIdStore? installationIdStore = null)
     {
         _enableTelemetryCheckerStub = Substitute.For<IEnableTelemetryChecker>();
         _telemetryChannel = new InMemoryTelemetryChannel();
@@ -158,6 +255,8 @@ public class TelemetryTransmitterTests
             TelemetryChannel = _telemetryChannel,
             ConnectionString = $"InstrumentationKey={Guid.NewGuid():N}"
         };
+        if (installationIdStore is not null)
+            VsTelemetryTransmitter.ApplyInstallationId(config, installationIdStore);
         var telemetryClient = new TelemetryClient(config);
         configureClient?.Invoke(telemetryClient);
         var logger = Substitute.For<IIdeSupportLogger>();
@@ -168,10 +267,10 @@ public class TelemetryTransmitterTests
             if (m.Level == System.Diagnostics.TraceLevel.Info) _infoLogLines.Add(m.Message);
             else if (m.Level == System.Diagnostics.TraceLevel.Verbose) _verboseLogLines.Add(m.Message);
         });
-        return new VsTelemetryTransmitter(telemetryClient, _enableTelemetryCheckerStub, logger, _debugLog);
+        return new VsTelemetryTransmitter(telemetryClient, _enableTelemetryCheckerStub, logger, _debugLog, _gate);
     }
 
-    // ── Unreachable endpoint (#859) ───────────────────────────────────────────────
+    // ── Unreachable endpoint ───────────────────────────────────────────────
     //
     // Visual Studio's contract differs from VS Code's and Rider's. The Application Insights channel
     // hands events to a background sender and swallows the outcome (ETW/self-diagnostics only), so
@@ -187,7 +286,7 @@ public class TelemetryTransmitterTests
         GivenTelemetryEnabled();
         _telemetryChannel.ThrowOnSend = true;
 
-        sut.TransmitEvent(new VsGenericEvent("Extension loaded"));
+        sut.TransmitEvent(new VsGenericEvent("Lifecycle.Extension.Loaded"));
 
         // One hand-off only: a failed transmission is never re-reported as an exception event to
         // the same unreachable endpoint.
@@ -203,7 +302,7 @@ public class TelemetryTransmitterTests
         _telemetryChannel.SimulateUnreachableEndpoint = true;
 
         for (var i = 0; i < 25; i++)
-            sut.TransmitEvent(new VsGenericEvent("Extension loaded"));
+            sut.TransmitEvent(new VsGenericEvent("Lifecycle.Extension.Loaded"));
         sut.TransmitFatalExceptionEvent(new InvalidOperationException("boom"), isFatal: true);
 
         // No notice: the host cannot see the failure, so it must not claim it can.
@@ -254,14 +353,14 @@ public class TelemetryTransmitterTests
         var sut = CreateSut();
         GivenTelemetryDisabled();
 
-        sut.TransmitEvent(new VsGenericEvent("Extension loaded"));
+        sut.TransmitEvent(new VsGenericEvent("Lifecycle.Extension.Loaded"));
 
         // Not transmitted (opted out) but still mirrored for debugging.
         _telemetryChannel.SentTelemtries.Should().BeEmpty();
         _debugLog.Records.Should().ContainSingle();
         var rec = _debugLog.Records[0];
         rec.Source.Should().Be("host");
-        rec.Event.Should().Be("Extension loaded");
+        rec.Event.Should().Be("Lifecycle.Extension.Loaded");
         rec.Enabled.Should().BeFalse();
         rec.Transmitted.Should().BeFalse();
         rec.Error.Should().BeNull();
@@ -273,7 +372,7 @@ public class TelemetryTransmitterTests
         var sut = CreateSut();
         GivenTelemetryEnabled();
 
-        sut.TransmitEvent(new VsGenericEvent("Extension loaded"));
+        sut.TransmitEvent(new VsGenericEvent("Lifecycle.Extension.Loaded"));
 
         _telemetryChannel.SentTelemtries.Should().HaveCount(1);
         _debugLog.Records.Should().ContainSingle();
@@ -290,7 +389,7 @@ public class TelemetryTransmitterTests
         var sut = CreateSut(client => client.Context.GlobalProperties["ClientSessionId"] = "session-x");
         GivenTelemetryEnabled();
 
-        sut.TransmitEvent(new VsGenericEvent("Extension loaded"));
+        sut.TransmitEvent(new VsGenericEvent("Lifecycle.Extension.Loaded"));
 
         var props = _debugLog.Records.Should().ContainSingle().Which.Props
             .Should().BeAssignableTo<IDictionary<string, object?>>().Which;
@@ -304,7 +403,7 @@ public class TelemetryTransmitterTests
         GivenTelemetryEnabled();
         _telemetryChannel.ThrowOnSend = true;
 
-        sut.TransmitEvent(new VsGenericEvent("Extension loaded"));
+        sut.TransmitEvent(new VsGenericEvent("Lifecycle.Extension.Loaded"));
 
         _debugLog.Records.Should().Contain(r => r.Transmitted == false && r.Error != null);
     }
@@ -349,7 +448,7 @@ public class TelemetryTransmitterTests
         var sent = _telemetryChannel.SentTelemtries.Should().ContainSingle().Subject;
         sent.Should().BeOfType<EventTelemetry>("a raw ExceptionTelemetry would serialise the full message, stack and inner exceptions");
         var evt = (EventTelemetry)sent;
-        evt.Name.Should().Be("UnhandledException");
+        evt.Name.Should().Be("Error.UnhandledException");
         evt.Properties["ExceptionType"].Should().Be(typeof(InvalidOperationException).FullName);
         evt.Properties["IsFatal"].Should().Be("True");
         evt.Properties["Message"].Should().Be("Could not load type <text> from <path>");

@@ -17,20 +17,17 @@ namespace Reqnroll.IdeSupport.VisualStudio.LineCodeLens;
 /// <summary>
 /// Generic classic-CodeLens <see cref="ITagger{T}"/>: supplies one <see cref="ICodeLensTag"/> per
 /// line, built from a live-fetched, line-grouped entry list — the tagger-side half of every
-/// Reqnroll classic CodeLens feature (issue #372/#262). Extracted from what were two near-identical
-/// copies (<c>HookCodeLensTagger</c>, <c>RunTestCodeLensTagger</c>); each feature now only supplies
+/// Reqnroll classic CodeLens feature. Each feature only supplies
 /// the fetch/group/encode functions, not the tag-lifecycle machinery itself.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Exactly one tag per line, even when a feature reports more than one entry kind for it (e.g. a
-/// Scenario: line carrying both an own-level hooks lens and a step-hooks lens) — the classic
-/// CodeLens engine renders one adornment row per location and lets every registered
-/// <c>IAsyncCodeLensDataPointProvider</c> contribute an indicator to it (the same shape Roslyn uses
-/// for "N references | N changes" on a C# member). A feature that needs several entry kinds on one
-/// line groups them under this same tag and lets its own data-point providers pick out their kind —
-/// see <c>HookLensSupport</c>'s original remarks (now folded into that feature's own code) for why
-/// splitting them into separate tags never worked.
+/// Exactly one tag per line, even when the entries report more than one lens kind for it (e.g. a
+/// Scenario: line carrying a Run lens, an own-level hooks lens and a step-hooks lens) — the classic
+/// CodeLens engine renders one adornment row per location, keeps only one tag for it, and offers
+/// that tag to every registered <c>IAsyncCodeLensDataPointProvider</c> (the same shape Roslyn uses
+/// for "N references | N changes" on a C# member). Every lens kind on a line therefore has to be
+/// described by this one tag; see <see cref="FeatureCodeLensTaggerProvider"/>.
 /// </para>
 /// <para>
 /// Keyed by 0-based line so <see cref="GetTags"/> returns the *same* <see cref="ICodeLensTag"/>
@@ -41,7 +38,7 @@ namespace Reqnroll.IdeSupport.VisualStudio.LineCodeLens;
 /// every scroll.
 /// </para>
 /// <para>
-/// Deliberately not <see cref="IDisposable"/> (issue #1028). The tagger providers hand every consumer
+/// Deliberately not <see cref="IDisposable"/>. The tagger providers hand every consumer
 /// of a buffer the same instance (a singleton in <see cref="ITextBuffer.Properties"/>), and VS's tag
 /// aggregator disposes each <see cref="IDisposable"/> tagger it got from a provider when that
 /// aggregator goes away (its view closes) or the buffer's content type changes, regardless of who
@@ -53,12 +50,16 @@ namespace Reqnroll.IdeSupport.VisualStudio.LineCodeLens;
 internal sealed class LineKeyedCodeLensTagger<TEntry> : ITagger<ICodeLensTag>
 {
     private readonly ITextBuffer _buffer;
-    private readonly string _filePath;
-    private readonly string _fileUri;
     private readonly Func<string, CancellationToken, Task<IReadOnlyList<TEntry>?>> _fetch;
     private readonly Func<TEntry, int> _lineSelector;
     private readonly Func<int, IEnumerable<TEntry>, string> _elementDescriptionEncoder;
+    private readonly WeakTaggerRegistry<LineKeyedCodeLensTagger<TEntry>> _registry;
 
+    // Guards the swap of _location and _tagsByLine together, so a refresh that fetched for the old
+    // location can't publish its tags after a rename has replaced that location. Both fields are
+    // still read without it (volatile) on the GetTags / fetch paths.
+    private readonly object _gate = new();
+    private volatile FileLocation _location;
     private volatile IReadOnlyDictionary<int, LineCodeLensTag> _tagsByLine = EmptyTags;
     private int _refreshInFlight;
     private int _refreshPending;
@@ -77,14 +78,118 @@ internal sealed class LineKeyedCodeLensTagger<TEntry> : ITagger<ICodeLensTag>
         WeakTaggerRegistry<LineKeyedCodeLensTagger<TEntry>> registry)
     {
         _buffer = buffer;
-        _filePath = filePath;
-        _fileUri = fileUri;
+        _location = new FileLocation(filePath, fileUri);
         _fetch = fetch;
         _lineSelector = lineSelector;
         _elementDescriptionEncoder = elementDescriptionEncoder;
+        _registry = registry;
         registry.RegisterTagger(this, fileUri);
         RequestRefresh();
     }
+
+    /// <summary>
+    /// Returns the buffer's shared tagger, creating it on first use. Returns <see langword="null"/>
+    /// when the buffer has no <see cref="ITextDocument"/> or its path can't be turned into a URI.
+    /// The new tagger follows the document's renames (including Save As) so it keeps fetching for,
+    /// and registering under, the file's current URI rather than the one it was created with.
+    /// </summary>
+    internal static LineKeyedCodeLensTagger<TEntry>? GetOrCreateForBuffer(
+        ITextBuffer buffer,
+        Func<string, CancellationToken, Task<IReadOnlyList<TEntry>?>> fetch,
+        Func<TEntry, int> lineSelector,
+        Func<int, IEnumerable<TEntry>, string> elementDescriptionEncoder,
+        WeakTaggerRegistry<LineKeyedCodeLensTagger<TEntry>> registry)
+    {
+        if (buffer.Properties.TryGetProperty(typeof(LineKeyedCodeLensTagger<TEntry>), out LineKeyedCodeLensTagger<TEntry> existing))
+            return existing;
+
+        if (!buffer.Properties.TryGetProperty(typeof(ITextDocument), out ITextDocument doc))
+            return null;
+
+        var filePath = doc.FilePath;
+        var fileUri = TryCreateFileUri(filePath);
+        if (fileUri is null)
+            return null;
+
+        return buffer.Properties.GetOrCreateSingletonProperty(
+            typeof(LineKeyedCodeLensTagger<TEntry>),
+            () =>
+            {
+                var tagger = new LineKeyedCodeLensTagger<TEntry>(
+                    buffer, filePath, fileUri, fetch, lineSelector, elementDescriptionEncoder, registry);
+                // The document lives exactly as long as the buffer that owns this tagger, so the
+                // subscription keeps nothing alive that wasn't already.
+                doc.FileActionOccurred += tagger.OnFileActionOccurred;
+                return tagger;
+            });
+    }
+
+    /// <summary>The URI this tagger currently fetches for and is registered under.</summary>
+    internal string FileUri => _location.FileUri;
+
+    private static string? TryCreateFileUri(string? filePath)
+    {
+        if (string.IsNullOrEmpty(filePath))
+            return null;
+        try
+        {
+            return new Uri(filePath).AbsoluteUri;
+        }
+        catch (UriFormatException)
+        {
+            return null;
+        }
+    }
+
+    private void OnFileActionOccurred(object? sender, TextDocumentFileActionEventArgs e)
+    {
+        if ((e.FileActionType & FileActionTypes.DocumentRenamed) != 0)
+            OnDocumentRenamed(e.FilePath);
+    }
+
+    /// <summary>
+    /// Re-keys the tagger to <paramref name="newFilePath"/>: moves its registry entry to the new
+    /// URI, drops every tag (their descriptors carry the old path), and re-fetches for the new URI.
+    /// A path that can't be turned into a URI leaves the tagger as it was.
+    /// </summary>
+    internal void OnDocumentRenamed(string? newFilePath)
+    {
+        if (newFilePath is null || TryCreateFileUri(newFilePath) is not { } newUri)
+        {
+            LogVerbose($"document renamed to '{newFilePath}', which is not a valid URI; keeping {_location.FileUri}");
+            return;
+        }
+
+        FileLocation old;
+        IReadOnlyDictionary<int, LineCodeLensTag> dropped;
+        lock (_gate)
+        {
+            old = _location;
+            if (string.Equals(old.FilePath, newFilePath, StringComparison.Ordinal))
+                return;
+            _location = new FileLocation(newFilePath, newUri);
+            dropped = _tagsByLine;
+            _tagsByLine = EmptyTags;
+        }
+
+        _registry.UnregisterTagger(this, old.FileUri);
+        _registry.RegisterTagger(this, newUri);
+
+        LogVerbose($"document renamed; re-keyed from {old.FileUri} to {newUri}, dropped {dropped.Count} tag(s)");
+
+        foreach (var tag in dropped.Values)
+            tag.RaiseDisconnected();
+
+        var snapshot = _buffer.CurrentSnapshot;
+        TagsChanged?.Invoke(this, new SnapshotSpanEventArgs(new SnapshotSpan(snapshot, 0, snapshot.Length)));
+
+        RequestRefresh();
+    }
+
+    private void LogVerbose(string message) =>
+        (Logger ?? ExtensionHostLogger.Instance).Log(new LogMessage(TraceLevel.Verbose,
+            $"LineKeyedCodeLensTagger<{typeof(TEntry).Name}>: {message}",
+            nameof(OnDocumentRenamed), null, nameof(LineKeyedCodeLensTagger<TEntry>)));
 
     /// <inheritdoc />
     public event EventHandler<SnapshotSpanEventArgs>? TagsChanged;
@@ -114,7 +219,7 @@ internal sealed class LineKeyedCodeLensTagger<TEntry> : ITagger<ICodeLensTag>
     }
 
     /// <summary>
-    /// Test seam (issue #1032): invoked by <see cref="RequestRefresh"/> on the calling thread right after
+    /// Test seam: invoked by <see cref="RequestRefresh"/> on the calling thread right after
     /// it finds another refresh already in flight, before it returns. Lets a test complete that in-flight
     /// refresh at exactly this point to drive the lost-wakeup interleaving deterministically. Always
     /// <see langword="null"/> in production.
@@ -136,9 +241,9 @@ internal sealed class LineKeyedCodeLensTagger<TEntry> : ITagger<ICodeLensTag>
     /// </summary>
     /// <remarks>
     /// The request is recorded in <c>_refreshPending</c> <em>before</em> trying to claim
-    /// <c>_refreshInFlight</c> (issue #1032). Recording it only after a failed claim left a window in
+    /// <c>_refreshInFlight</c>. Recording it only after a failed claim would leave a window in
     /// which the in-flight refresh could clear <c>_refreshInFlight</c>, find nothing pending and stop,
-    /// and only then would the pending flag be set, with no one left to act on it. Now a failed claim
+    /// and only then would the pending flag be set, with no one left to act on it. A failed claim
     /// means the owner had not yet cleared <c>_refreshInFlight</c>, so its later read of
     /// <c>_refreshPending</c> (all accesses are interlocked, so fully ordered) is bound to see this
     /// request. The caller that does claim the slot clears the flag before fetching: its fetch starts
@@ -161,48 +266,61 @@ internal sealed class LineKeyedCodeLensTagger<TEntry> : ITagger<ICodeLensTag>
 
     private async Task RefreshAsync()
     {
+        var location = _location;
         try
         {
-            var entries = await _fetch(_fileUri, CancellationToken.None).ConfigureAwait(false);
+            var entries = await _fetch(location.FileUri, CancellationToken.None).ConfigureAwait(false);
             if (entries is null)
                 return;
 
             var snapshot = _buffer.CurrentSnapshot;
-            var previous = _tagsByLine;
-            var next = new Dictionary<int, LineCodeLensTag>();
-
-            foreach (var group in entries.GroupBy(_lineSelector))
+            var stale = new List<LineCodeLensTag>();
+            lock (_gate)
             {
-                var elementDescription = _elementDescriptionEncoder(group.Key, group);
+                // The document was renamed while this fetch ran: these entries belong to the old URI.
+                // The rename queued its own refresh, which the finally block below runs.
+                if (!ReferenceEquals(location, _location))
+                    return;
 
-                // Reuse the previous refresh's tag instance when this line's data hasn't actually
-                // changed, so an unrelated line's content changing doesn't churn every lens.
-                if (previous.TryGetValue(group.Key, out var existing)
-                    && existing.Descriptor.ElementDescription == elementDescription)
+                var previous = _tagsByLine;
+                var next = new Dictionary<int, LineCodeLensTag>();
+
+                foreach (var group in entries.GroupBy(_lineSelector))
                 {
-                    next[group.Key] = existing;
-                    continue;
+                    var elementDescription = _elementDescriptionEncoder(group.Key, group);
+
+                    // Reuse the previous refresh's tag instance when this line's data hasn't actually
+                    // changed, so an unrelated line's content changing doesn't churn every lens.
+                    if (previous.TryGetValue(group.Key, out var existing)
+                        && existing.Descriptor.ElementDescription == elementDescription)
+                    {
+                        next[group.Key] = existing;
+                        continue;
+                    }
+
+                    var line = group.Key >= 0 && group.Key < snapshot.LineCount
+                        ? snapshot.GetLineFromLineNumber(group.Key)
+                        : (ITextSnapshotLine?)null;
+                    var span = line is null
+                        ? new Span(0, 0)
+                        : new Span(line.Start, 0);
+
+                    var descriptor = new LineCodeLensDescriptor(location.FilePath, span, elementDescription);
+                    next[group.Key] = new LineCodeLensTag(descriptor);
                 }
 
-                var line = group.Key >= 0 && group.Key < snapshot.LineCount
-                    ? snapshot.GetLineFromLineNumber(group.Key)
-                    : (ITextSnapshotLine?)null;
-                var span = line is null
-                    ? new Span(0, 0)
-                    : new Span(line.Start, 0);
+                // Tags that are gone — the line has no entry any more, or its description changed and a
+                // new tag instance replaced it — get Disconnected so the host drops their data points
+                // instead of keeping a stale lens alongside the new one.
+                foreach (var kvp in previous)
+                    if (!next.TryGetValue(kvp.Key, out var replacement) || !ReferenceEquals(replacement, kvp.Value))
+                        stale.Add(kvp.Value);
 
-                var descriptor = new LineCodeLensDescriptor(_filePath, span, elementDescription);
-                next[group.Key] = new LineCodeLensTag(descriptor);
+                _tagsByLine = next;
             }
 
-            // Tags that are gone — the line has no entry any more, or its description changed and a
-            // new tag instance replaced it — get Disconnected so the host drops their data points
-            // instead of keeping a stale lens alongside the new one.
-            foreach (var kvp in previous)
-                if (!next.TryGetValue(kvp.Key, out var replacement) || !ReferenceEquals(replacement, kvp.Value))
-                    kvp.Value.RaiseDisconnected();
-
-            _tagsByLine = next;
+            foreach (var tag in stale)
+                tag.RaiseDisconnected();
 
             TagsChanged?.Invoke(this, new SnapshotSpanEventArgs(new SnapshotSpan(snapshot, 0, snapshot.Length)));
         }
@@ -212,7 +330,7 @@ internal sealed class LineKeyedCodeLensTagger<TEntry> : ITagger<ICodeLensTag>
             // empty) entry set in place until the next successful refresh. Info rather than Warning:
             // a Warning would bring the Output window to the front for a background lens refresh.
             (Logger ?? ExtensionHostLogger.Instance).Log(new LogMessage(TraceLevel.Info,
-                $"CodeLens refresh for {_fileUri} failed; keeping the previous lenses until the next refresh",
+                $"CodeLens refresh for {location.FileUri} failed; keeping the previous lenses until the next refresh",
                 nameof(RefreshAsync), ex, nameof(LineKeyedCodeLensTagger<TEntry>)));
         }
         finally
@@ -224,5 +342,17 @@ internal sealed class LineKeyedCodeLensTagger<TEntry> : ITagger<ICodeLensTag>
             if (Interlocked.Exchange(ref _refreshPending, 0) == 1)
                 RequestRefresh();
         }
+    }
+
+    private sealed class FileLocation
+    {
+        public FileLocation(string filePath, string fileUri)
+        {
+            FilePath = filePath;
+            FileUri = fileUri;
+        }
+
+        public string FilePath { get; }
+        public string FileUri { get; }
     }
 }

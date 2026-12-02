@@ -7,7 +7,7 @@ namespace Reqnroll.IdeSupport.VisualStudio.Tests;
 
 /// <summary>
 /// <see cref="SupersedingCancellation"/>: the per-view "newer press cancels the older one" coordination
-/// behind <see cref="GoToDefinitionCommandFilter"/> (issue #757), tested here because the filter's
+/// behind <see cref="GoToDefinitionCommandFilter"/>, tested here because the filter's
 /// <c>Exec</c> itself needs VS's UI thread.
 /// </summary>
 public class SupersedingCancellationTests
@@ -63,6 +63,21 @@ public class SupersedingCancellationTests
         var begin = () => sut.Begin();
 
         begin.Should().NotThrow();
+    }
+
+    [Fact]
+    public void Beginning_does_not_throw_when_a_cancellation_callback_of_the_previous_operation_throws()
+    {
+        var sut = new SupersedingCancellation(CancellationToken.None);
+        var first = sut.Begin();
+        first.Token.Register(() => throw new InvalidOperationException("callback failure"));
+
+        CancellationTokenSource? second = null;
+        var begin = () => second = sut.Begin();
+
+        begin.Should().NotThrow();
+        first.IsCancellationRequested.Should().BeTrue();
+        second!.IsCancellationRequested.Should().BeFalse();
     }
 
     [Fact]

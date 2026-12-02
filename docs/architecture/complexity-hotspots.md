@@ -1,6 +1,9 @@
 # Complexity Hot Spots — Reqnroll.IdeSupport
 
 **Status:** Reference (point-in-time measurement, 2026-10-18). The code wins if it disagrees.
+**Update (2026-11-14):** `TestOutcomeTcpListener.HandleConnectionAsync` has been split into a per-connection
+state object (§4, §10). The tables below still show the 2026-10-18 numbers; with that method gone no
+method in the product is above CX 20.
 **Scope:** C# under `src/LSP`, `src/Core` and `src/VisualStudio`; TypeScript under `src/VSCode/src`
 (excluding `src/VSCode/src/test`); Kotlin under `src/Rider/src/main`. Generated files (`obj/`, `bin/`,
 `*.Designer.cs`, `*.g.cs`, `*.d.ts`) are excluded.
@@ -94,8 +97,8 @@ knows they were looked at.
 
 | Method | LOC | CX | Assessment |
 |---|---|---|---|
-| `TestOutcomeTcpListener.HandleConnectionAsync` (`LSP.Server/Features/TestOutcomes/TestOutcomeTcpListener.cs:212`) | 148 | 33 | **The only method above CX 20.** One method handles the whole NDJSON connection lifecycle: it parses the hello line and infers the reporter kind, dispatches `runStart`/`result`/`runComplete` messages, keeps per-run counters, sends telemetry, and finalizes aborted runs in `finally`. It carries ten mutable locals across those stages. The seam is a per-connection state object with `OnHello` / `OnMessage` / `OnClosed` methods, which leaves the listener with accept-and-dispatch only. About 8 points of the CX are `??` defaults, so the real branching is closer to 25. It still ranks first |
-| `RunTestRunner.run` / `runDotnetTest` / `detectDotnetTestMode` (Rider `testrunner/RunTestRunner.kt:69, :416, :587`) | 91 / 120 / 49 | 20 / 16 / 16 | Three of the five branchiest Kotlin methods are in this one 756-line file, the largest in the plugin. It also has the most history narrative of any file (§7). Branching comes from the test-runner mode (VSTest logger or MTP reporter) and from failure handling. A mode-strategy split would follow the existing `detectDotnetTestMode` result |
+| `TestOutcomeTcpListener.HandleConnectionAsync` (`LSP.Server/Features/TestOutcomes/TestOutcomeTcpListener.cs`) | 148 → about 45 | 33 → 10 | **Done.** The connection lifecycle moved into `TestRunConnection` (`OnHello` / `OnMessage` / `OnClosed`, with a `ConnectionPhase` enum for the lifecycle). The largest method there is `OnHello` at CX 7. The listener keeps accept, read and dispatch only. `TestRunConnection` is unit-tested without a socket (`TestRunConnectionTests`). The remaining CX 10 is exception handling and the read loop |
+| `RunTestRunner.run` / `runDotnetTest` / `detectDotnetTestMode` (Rider `testrunner/RunTestRunner.kt`) | 91 / 120 / 49 | 20 / 16 / 16 | **Split.** The 767-line file is now four: `RunTestRunner` (orchestration and process launch), `DotnetTestModeDetector` (mode detection, one shared signal walk), `DotnetTestModeStrategy` (one VSTest and one MTP strategy, so the runner branches on the mode once) and `RunOutcomeCollector` (server polling, combination, TRX and exit-code results). The comments now give reasons instead of issue numbers and history |
 | `RunTestOutcomeBridge.GetOrCreateProxyAsync` (VSSDK `RunTestCodeLens/RunTestOutcomeBridge.cs:138`) | 79 | 20 | **Mostly essential.** It is reflection interop against `internal` VS test-window types, and its contract is "never throws", so every reflection step needs a defensive check. Leave it as is |
 | `TestOutcomePersistence.ReadFile` (`LSP.Core/TestOutcomes/TestOutcomePersistence.cs:183`) | 49 | 19 | Reads the persisted outcome file: a format-version check, then validation of each entry before it is accepted. Dense but local |
 | `StepExpressionParameters.SlotLengthAt` (`LSP.Core/Rename/StepExpressionParameters.cs:37`) | 31 | 18 | Cucumber-expression slot scanning, with 18 decision points in 31 lines. It is short enough to read, and it needs good tests rather than a split |
@@ -241,7 +244,7 @@ rather than asking "is this Visual Studio?".
 flowchart LR
     A["--ide argument<br/>or clientInfo.name"] --> B["ClientIdeContext<br/>(MapClientInfoNameToIde)"]
     B --> C["IdeBehavioursResolver<br/>the only IDE-identity switch"]
-    C --> D["IdeBehaviours<br/>9 capability flags"]
+    C --> D["IdeBehaviours<br/>8 capability flags"]
     D --> E["20 read sites<br/>in 11 server files"]
 ```
 
@@ -260,13 +263,9 @@ flowchart LR
 | `UsesCustomCodeLensRefresh` | 1: `CodeLensRefreshRequester` |
 | `HonorsShowDocumentRequests` | 1: `DefineStepsTriggeredHandler` |
 | `NavigatesStepsViaFindStepDefinitions` | 1: `DefinitionHandler` |
-| `RunsVscodeOpenCommandLocally` | **0.** It is set for VS Code and asserted in tests, but no production code reads it |
 
 Findings:
 
-- `RunsVscodeOpenCommandLocally` is dead in production. Either wire it to the code action that emits
-  `vscode.open` (its doc comment describes that guard), or remove it together with its row in
-  [server-protocol.md](server-protocol.md).
 - `SupportsCodeLensResolve` is read five times inside one handler. A single "resolve now or defer"
   helper on the handler would make the VS/non-VS lens difference visible in one place.
 
@@ -295,6 +294,5 @@ None of these has been filed as an issue. In rough order of value for Beta reada
 
 1. **Comment hygiene pass** (§7), file by file starting with the table above, plus a check that
    rejects new `#NNN` references in comments.
-2. **Split `TestOutcomeTcpListener.HandleConnectionAsync`** into a per-connection state object (§4).
-3. **Resolve `RunsVscodeOpenCommandLocally`**: wire it or delete it (§8).
-4. **Rider `RunTestRunner.kt`**: separate the runner modes (§4), together with its comment cleanup.
+2. ~~**Split `TestOutcomeTcpListener.HandleConnectionAsync`** into a per-connection state object (§4).~~ Done.
+3. ~~**Rider `RunTestRunner.kt`**: separate the runner modes (§4), together with its comment cleanup.~~ Done; see §4.

@@ -2,7 +2,7 @@ package net.reqnroll.idesupport.rider.lsp.project
 
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.rd.createLifetime
-import com.intellij.openapi.rd.util.RdCoroutineHost
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.openapi.vfs.AsyncFileListener
 import com.intellij.openapi.vfs.VirtualFileManager
@@ -19,9 +19,9 @@ import net.reqnroll.idesupport.rider.lsp.protocol.ProjectFileEntry
 import net.reqnroll.idesupport.rider.lsp.protocol.ProjectFileRole
 import net.reqnroll.idesupport.rider.lsp.protocol.ProjectFilesKind
 import net.reqnroll.idesupport.rider.lsp.protocol.ReqnrollProjectFilesParams
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.concurrent.thread
 
 /**
  * Feeds `reqnroll/projectFiles` — Phase 3 of
@@ -39,7 +39,7 @@ import kotlin.concurrent.thread
  * files? correctly exclude `Compile Remove` items?) risks sending *incorrect* membership data to
  * the server, which is worse than the honest, well-understood folder-prefix approximation this
  * uses instead. That means this Phase 3, as implemented, does not yet fully solve the
- * linked/excluded-file problem `reqnroll/projectFiles` exists for (issue #32 on the VS side) —
+ * linked/excluded-file problem `reqnroll/projectFiles` exists for —
  * only the "real-time file-event refresh instead of a static/fallback view" part. Revisit with
  * `ProjectModelEntity` if linked-file correctness turns out to matter in practice.
  */
@@ -57,15 +57,14 @@ class ReqnrollProjectFilesSync : ProjectActivity {
         // same-content re-fire of `advise` (see ReqnrollRunnableProjectsListener's doc comment on
         // why that happens repeatedly during solution load) doesn't re-walk and re-send it. Keyed
         // on the TFM too: a project whose outputs (and so TFM) arrive in a later snapshot must be
-        // re-sent, or its baseline stays filed under the stale TFM (issue #736).
-        var previousProjectFiles = emptyMap<String, String>()
+        // re-sent, or its baseline stays filed under the stale TFM.
+        val previousProjectFiles = ProjectSnapshotTracker()
 
         val lifetime = project.createLifetime()
 
         // See ReqnrollRunnableProjectsListener's identical wrapping for why: RD reactive
-        // properties assert an RD-recognized thread, which a plain background ProjectActivity
-        // coroutine is not.
-        withContext(RdCoroutineHost.instance.uiDispatcher) {
+        // properties assert the UI thread, which a plain background ProjectActivity coroutine is not.
+        withContext(Dispatchers.EDT) {
             project.solution.runnableProjectsModel.projects.advise(lifetime) { runnableProjects ->
                 val projects = runnableProjects.orEmpty()
                 projectFolders.set(
@@ -76,19 +75,12 @@ class ReqnrollProjectFilesSync : ProjectActivity {
                 val currentFiles = projects.associate { it.projectFilePath to ReqnrollProjectBaseline.targetFrameworkMoniker(it) }
                 projectTfms.set(currentFiles)
 
-                if (currentFiles == previousProjectFiles) return@advise
-                previousProjectFiles = currentFiles
+                if (!previousProjectFiles.shouldProcess(currentFiles)) return@advise
 
                 // advise() fires immediately at project open, before the server is typically even
                 // started — see ReqnrollLspServerReadiness for why this must be deferred.
                 ReqnrollLspServerReadiness.runWhenRunning(project) {
-                    // sendProjectFilesBaseline does a synchronous filesystem walk —
-                    // run on a background thread to avoid blocking the UI dispatcher.
-                    thread(name = "reqnroll-baseline-walk") {
-                        projects.forEach { runnableProject ->
-                            ReqnrollProjectBaseline.sendProjectFilesBaseline(project, runnableProject)
-                        }
-                    }
+                    ReqnrollProjectBaseline.sendProjectFilesBaselinesInBackground(project, projects)
                 }
             }
         }
@@ -146,7 +138,7 @@ class ReqnrollProjectFilesSync : ProjectActivity {
      */
     internal fun findOwningProject(path: String, folders: List<Pair<String, String>>): String? {
         // VFileEvent.path is always "/"-separated, while the folders come from File(...).parent,
-        // which is "\\"-separated on Windows (issue #978): compare both in "/" form.
+        // which is "\\"-separated on Windows: compare both in "/" form.
         val normalizedPath = path.replace('\\', '/')
         return folders.firstOrNull { (folder, _) ->
             normalizedPath.startsWith(folder.replace('\\', '/').trimEnd('/') + "/", ignoreCase = true)
@@ -178,4 +170,16 @@ class ReqnrollProjectFilesSync : ProjectActivity {
 
         else -> emptyList()
     }
+}
+
+/**
+ * Remembers the last project-file -> TFM snapshot a baseline was triggered for, so a same-content
+ * re-fire of `advise` is skipped. The compare and the update are one atomic `getAndSet`, so the
+ * check stays correct if more than one thread ever reaches it.
+ */
+internal class ProjectSnapshotTracker {
+    private val last = java.util.concurrent.atomic.AtomicReference<Map<String, String>>(emptyMap())
+
+    /** Returns `true` (and records [current]) only if [current] differs from the previously recorded snapshot. */
+    fun shouldProcess(current: Map<String, String>): Boolean = last.getAndSet(current) != current
 }

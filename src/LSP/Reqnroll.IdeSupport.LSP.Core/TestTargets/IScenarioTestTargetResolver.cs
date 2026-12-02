@@ -23,8 +23,8 @@ public interface IScenarioTestTargetResolver
     /// </param>
     /// <param name="projectFolder">
     /// The owning project's directory (the folder containing its <c>.csproj</c>), used to fall back
-    /// to an <c>obj/</c>-relocated code-behind file (Reqnroll 3.3.0+'s
-    /// <c>GenerateFeatureFileCodeBehindInProjectDirectory=false</c> option) when the co-located
+    /// to an <c>obj/</c>-relocated code-behind file (Reqnroll 3.3+'s
+    /// <c>ReqnrollUseIntermediateOutputPathForCodeBehind=true</c> property) when the co-located
     /// <c>&lt;feature&gt;.feature.cs</c> doesn't exist. May be <see langword="null"/> or empty if the
     /// owning project couldn't be resolved — the co-located convention is still tried in that case.
     /// </param>
@@ -38,7 +38,7 @@ public interface IScenarioTestTargetResolver
     /// <summary>
     /// Resolves the test target(s) for every Scenario/Scenario Outline fully contained within
     /// <paramref name="containerRange"/> — the "Run scenarios" case for a <c>Feature:</c> or
-    /// <c>Rule:</c> block (issue #744), as opposed to <see cref="Resolve"/>'s single-scenario
+    /// <c>Rule:</c> block, as opposed to <see cref="Resolve"/>'s single-scenario
     /// resolution. Each contained scenario/Outline contributes every one of its own targets (e.g.
     /// every Outline row), exactly as if <see cref="Resolve"/> had been called on it individually —
     /// this method only broadens which scenarios are considered, it does not change how any one

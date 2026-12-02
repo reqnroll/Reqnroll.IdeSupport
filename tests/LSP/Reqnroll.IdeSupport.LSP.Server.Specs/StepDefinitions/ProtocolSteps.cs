@@ -20,13 +20,13 @@ public sealed class ProtocolSteps
     public async Task GivenTheLspServerIsStarted() => await _ctx.EnsureStartedAsync();
 
     // Bound with [^"] rather than (.*) so a longer step that starts the same way — e.g. "...for IDE
-    // "vscode" with the client identifying itself as "Visual Studio"" (issue #709) — is not also
+    // "vscode" with the client identifying itself as "Visual Studio"" — is not also
     // matched by this one and reported as an ambiguous binding.
     [Given(@"the LSP server is started for IDE ""([^""]*)""")]
     public async Task GivenTheLspServerIsStartedForIde(string ide) => await _ctx.EnsureStartedAsync(ide);
 
     /// <summary>
-    /// Issue #709: starts the server with NO <c>--ide</c> argument, so the only identity it can have
+    /// Starts the server with NO <c>--ide</c> argument, so the only identity it can have
     /// is the one the client self-reports in <c>InitializeParams.ClientInfo</c>. This is the shape
     /// the fallback exists for — a glue component that failed to wire the argument up.
     /// </summary>
@@ -37,14 +37,14 @@ public sealed class ProtocolSteps
             clientInfo: new ClientInfo { Name = clientName, Version = "1.0.0" });
 
     /// <summary>
-    /// Issue #709's cross-check case: an explicit <c>--ide</c> AND a contradicting
+    /// The cross-check case: an explicit <c>--ide</c> AND a contradicting
     /// <c>InitializeParams.ClientInfo</c> in the same handshake. The argument must win.
     /// </summary>
     [Given(@"the LSP server is started for IDE ""([^""]*)"" with the client identifying itself as ""([^""]*)""")]
     public async Task GivenTheLspServerIsStartedForIdeWithClientInfo(string ide, string clientName) =>
         await _ctx.EnsureStartedAsync(ide, clientInfo: new ClientInfo { Name = clientName, Version = "1.0.0" });
 
-    // Issue #70: the harness's simulated client negotiates LSP 3.16 change-annotation support
+    // The harness's simulated client negotiates LSP 3.16 change-annotation support
     // only when a scenario opts in via this step — every other scenario keeps the default
     // (unsupported) capabilities so its assertions against WorkspaceEdit.Changes stay unaffected.
     [Given("the LSP client supports rename change annotations")]
@@ -201,7 +201,7 @@ public sealed class ProtocolSteps
     /// <summary>
     /// Sends a <c>reqnroll/projectFiles</c> delta notification removing the given file from the
     /// project's membership index -- the VS-side notification path for a file deletion/exclusion
-    /// (issue #94), distinct from the VS Code <c>workspace/didChangeWatchedFiles</c> path exercised
+    ///, distinct from the VS Code <c>workspace/didChangeWatchedFiles</c> path exercised
     /// by <see cref="CSharpBindingSteps.WhenTheCsharpFileIsDeleted"/>. The table must have columns
     /// <c>path</c> and <c>role</c> (Feature | Binding). Paths are relative to
     /// <see cref="LspScenarioContext.WorkspaceFolder"/>.
@@ -308,7 +308,7 @@ public sealed class ProtocolSteps
     {
         // Read from the snapshot of the raw initialize response, not ServerSettings: OmniSharp's
         // client merges the later dynamic client/registerCapability into ServerSettings, which
-        // made a missing static entry look present (issue #800).
+        // made a missing static entry look present.
         _ctx.Harness.InitializeResponseSeen.Should().BeTrue();
         var ts = _ctx.Harness.StaticTextDocumentSync;
         ts.Should().NotBeNull(
@@ -367,8 +367,8 @@ public sealed class ProtocolSteps
         extensionData!.Should().ContainKey("reqnrollTestOutcomesProvider");
 
         var provider = extensionData["reqnrollTestOutcomesProvider"];
-        provider.Value<string>("registerRunMethod").Should().Be(CustomLspMethodNames.ReqnrollRegisterTestRun);
-        provider.Value<string>("getOutcomeMethod").Should().Be(CustomLspMethodNames.ReqnrollGetTestOutcome);
+        provider.Value<string>("registerRunMethod").Should().Be(CustomLspMethodNames.ReqnrollTestOutcomesRegisterRun);
+        provider.Value<string>("getOutcomeMethod").Should().Be(CustomLspMethodNames.ReqnrollTestOutcomesGetOutcome);
         provider.Value<string>("changedNotification").Should().Be(CustomLspMethodNames.ReqnrollTestOutcomesChanged);
     }
 
@@ -471,6 +471,44 @@ public sealed class ProtocolSteps
                 uri => uri.EndsWith(fileName, StringComparison.OrdinalIgnoreCase)))
             .Should().BeTrue(
                 $"the server should push a reqnroll/semanticTokens notification for '{fileName}' to the VS client");
+
+    [Then(@"the first semantic tokens push for ""(.*)"" is the complete token set")]
+    public async Task ThenTheFirstPushIsTheCompleteSet(string fileName)
+    {
+        (await _ctx.Harness.WaitForPushCountAsync(
+                uri => uri.EndsWith(fileName, StringComparison.OrdinalIgnoreCase), minCount: 1))
+            .Should().BeTrue("the server should push tokens when the file is opened");
+
+        var first = _ctx.Harness.SemanticTokenPushDetails
+            .First(p => p.Uri.EndsWith(fileName, StringComparison.OrdinalIgnoreCase));
+        first.StartLine.Should().BeNull("the client holds nothing for the document yet, so the first push replaces everything");
+        first.EndLine.Should().BeNull();
+    }
+
+    [Then(@"the second semantic tokens push for ""(.*)"" covers only line (\d+)")]
+    public async Task ThenTheSecondPushCoversOnlyLine(string fileName, int line)
+    {
+        (await _ctx.Harness.WaitForPushCountAsync(
+                uri => uri.EndsWith(fileName, StringComparison.OrdinalIgnoreCase), minCount: 2))
+            .Should().BeTrue("the edit changed the file's tokens or a line that holds tokens, so the server should push again");
+
+        var second = _ctx.Harness.SemanticTokenPushDetails
+            .Where(p => p.Uri.EndsWith(fileName, StringComparison.OrdinalIgnoreCase))
+            .ElementAt(1);
+        second.StartLine.Should().Be(line - 1, "the range is zero-based and the edit changed only that line");
+        second.EndLine.Should().Be(line - 1);
+    }
+
+    [Then(@"no further semantic tokens push for ""(.*)"" arrives")]
+    public async Task ThenNoFurtherPushArrives(string fileName)
+    {
+        // Pushes fire right after the match cache changes, which also drives the debounced (500 ms) refresh;
+        // wait past that window before asserting that only the first push was sent.
+        await Task.Delay(1500);
+        _ctx.Harness.SemanticTokenPushDetails
+            .Count(p => p.Uri.EndsWith(fileName, StringComparison.OrdinalIgnoreCase))
+            .Should().Be(1, "the edit changed no token and touched no line with a token, so the client already holds exactly what the server would send");
+    }
 
     [Then("the client receives no semantic tokens push")]
     public async Task ThenClientReceivesNoPush()

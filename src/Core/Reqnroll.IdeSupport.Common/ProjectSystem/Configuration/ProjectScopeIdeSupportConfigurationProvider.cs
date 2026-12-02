@@ -1,17 +1,14 @@
 ﻿#nullable disable
 using System;
-using System.Xml.XPath;
 using System.Xml.Linq;
 using System.Collections.Generic;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.Telemetry;
-using Reqnroll.IdeSupport.Common.Configuration;
+using Reqnroll.IdeSupport.Common.Configuration.Loading;
+using Reqnroll.IdeSupport.Common.Configuration.Model;
 using System.Linq;
 using System.IO;
-using System.Collections;
 using Newtonsoft.Json;
-using System.Text.RegularExpressions;
-using Newtonsoft.Json.Linq;
 
 namespace Reqnroll.IdeSupport.Common.ProjectSystem.Configuration;
 
@@ -19,15 +16,15 @@ namespace Reqnroll.IdeSupport.Common.ProjectSystem.Configuration;
 public class ProjectScopeIdeSupportConfigurationProvider : IIdeSupportConfigurationProvider, IDisposable
 {
     /// <summary>File name of the modern Reqnroll JSON configuration file.</summary>
-    public const string ReqnrollJsonConfigFileName = "reqnroll.json";
+    public const string ReqnrollJsonConfigFileName = ConfigurationFiles.ReqnrollJson;
     /// <summary>File name of the legacy SpecFlow JSON configuration file.</summary>
-    public const string SpecFlowJsonConfigFileName = "specflow.json";
+    public const string SpecFlowJsonConfigFileName = ConfigurationFiles.SpecFlowJson;
     /// <summary>File name of the legacy SpecFlow XML application configuration file.</summary>
-    public const string SpecFlowAppConfigFileName = "App.config";
+    public const string SpecFlowAppConfigFileName = ConfigurationFiles.SpecFlowAppConfig;
     /// <summary>File name of the SpecSync JSON configuration file.</summary>
-    public const string SpecSyncJsonConfigFileName = "specsync.json";
+    public const string SpecSyncJsonConfigFileName = ConfigurationFiles.SpecSyncJson;
     /// <summary>File name of the legacy Deveroom JSON configuration file.</summary>
-    public const string IdeSupportConfigFileName = "deveroom.json";
+    public const string IdeSupportConfigFileName = ConfigurationFiles.IdeSupportJson;
 
     private readonly IProjectScope _projectScope;
     private ConfigCache _configCache;
@@ -37,33 +34,19 @@ public class ProjectScopeIdeSupportConfigurationProvider : IIdeSupportConfigurat
     {
         _projectScope = projectScope ?? throw new ArgumentNullException(nameof(projectScope));
         InitializeConfiguration();
-
-        //_projectScope.IdeScope.WeakProjectsBuilt += ProjectSystemOnProjectsBuilt;
     }
 
     private IIdeSupportLogger Logger => _projectScope.IdeScope.Logger;
     private ITelemetryService TelemetryService => _projectScope.IdeScope.TelemetryService;
     private IFileSystemForIDE FileSystem => _projectScope.IdeScope.FileSystem;
 
-    //public event EventHandler<EventArgs> WeakConfigurationChanged
-    //{
-    //    add => WeakEventManager<ProjectScopeIdeSupportConfigurationProvider, EventArgs>.AddHandler(this,
-    //        nameof(ConfigurationChanged), value);
-    //    remove => WeakEventManager<ProjectScopeIdeSupportConfigurationProvider, EventArgs>.RemoveHandler(this,
-    //        nameof(ConfigurationChanged), value);
-    //}
-
     /// <summary>Returns the currently cached, resolved configuration for the project.</summary>
     public IdeSupportConfiguration GetConfiguration() => _configCache.Configuration;
 
-    /// <summary>No-op: reserved for unsubscribing project-build event handlers if that wiring is re-enabled.</summary>
+    /// <summary>No-op: the provider holds no resources.</summary>
     public void Dispose()
     {
-        //_projectScope.IdeScope.WeakProjectsBuilt -= ProjectSystemOnProjectsBuilt;
     }
-
-    /// <summary>Raised after the configuration is reloaded and found to have changed.</summary>
-    public event EventHandler ConfigurationChanged;
 
     private void InitializeConfiguration()
     {
@@ -73,64 +56,38 @@ public class ProjectScopeIdeSupportConfigurationProvider : IIdeSupportConfigurat
         _configCache = LoadConfiguration(configSources);
     }
 
-    private void ProjectSystemOnProjectsBuilt(object sender, EventArgs e)
-    {
-        CheckConfiguration(true);
-    }
-
-    /// <summary>Forces a re-check of configuration sources, raising <see cref="ConfigurationChanged"/> if anything changed.</summary>
-    public void Reload() => CheckConfiguration(triggerChanged: true);
-
-    private void CheckConfiguration(bool triggerChanged)
+    /// <summary>Re-reads the configuration sources and returns whether the resolved configuration changed.</summary>
+    public bool Reload()
     {
         Logger.LogVerbose("Checking configuration...");
 
         var configSources = GetConfigSources().ToArray();
         if (_configCache.ConfigSources.SequenceEqual(configSources))
-            return; // no source changed
+            return false; // no source changed
 
         var oldConfiguration = _configCache.Configuration;
         _configCache = LoadConfiguration(configSources);
         Logger.LogVerbose("Configuration loaded");
 
-        if (triggerChanged && !oldConfiguration.Equals(_configCache.Configuration))
-        {
-            Logger.LogInfo("Configuration changed");
-            ConfigurationChanged?.Invoke(this, EventArgs.Empty);
-        }
+        if (oldConfiguration.Equals(_configCache.Configuration))
+            return false;
+
+        Logger.LogInfo("Configuration changed");
+        return true;
     }
 
     private IdeSupportConfiguration GetDefaultConfiguration() => new();
 
     private IEnumerable<ConfigSource> GetConfigSources()
     {
-        var jsonSource = GetProjectConfigFilePath(ReqnrollJsonConfigFileName);
-        if (jsonSource != null)
+        foreach (var group in ConfigurationFiles.Groups)
         {
-            yield return jsonSource;
+            var source = group
+                .Select(definition => GetProjectConfigFilePath(definition.FileName))
+                .FirstOrDefault(candidate => candidate != null);
+            if (source != null)
+                yield return source;
         }
-        else
-        {
-            var specFlowJsonSource = GetProjectConfigFilePath(SpecFlowJsonConfigFileName);
-            if (specFlowJsonSource != null)
-            {
-                yield return specFlowJsonSource;
-            }
-            else
-            {
-                var appConfigSource = GetProjectConfigFilePath(SpecFlowAppConfigFileName);
-                if (appConfigSource != null)
-                    yield return appConfigSource;
-            }
-        }
-
-        var specSyncConfigSource = GetProjectConfigFilePath(SpecSyncJsonConfigFileName);
-        if (specSyncConfigSource != null)
-            yield return specSyncConfigSource;
-
-        var deveroomConfigSource = GetProjectConfigFilePath(IdeSupportConfigFileName);
-        if (deveroomConfigSource != null)
-            yield return deveroomConfigSource;
     }
 
     private ConfigSource GetProjectConfigFilePath(string fileName)
@@ -141,7 +98,10 @@ public class ProjectScopeIdeSupportConfigurationProvider : IIdeSupportConfigurat
             var fileSystem = _projectScope.IdeScope.FileSystem;
             var configFilePath = fileSystem.GetFilePathIfExists(Path.Combine(projectFolder, fileName));
 
-            if (fileName.Equals(SpecFlowAppConfigFileName)) configFilePath ??= GetAppConfigPathFromProject();
+            // The csproj AppConfig property may name a file that does not exist; registering it as a source
+            // would make it fail (with a warning) on every reload, so it is only used when the file is there.
+            if (fileName.Equals(SpecFlowAppConfigFileName))
+                configFilePath ??= fileSystem.GetFilePathIfExists(GetAppConfigPathFromProject());
             if (configFilePath == null)
                 return null;
 
@@ -181,21 +141,11 @@ public class ProjectScopeIdeSupportConfigurationProvider : IIdeSupportConfigurat
                 // Each source is applied to a copy and committed only once it has loaded and validated, so a
                 // failing source can neither leave partial changes behind nor invalidate the other sources.
                 var candidate = CloneConfiguration(configuration);
-                var fileName = Path.GetFileName(configSource.FilePath);
-                if (ReqnrollJsonConfigFileName.Equals(fileName, StringComparison.InvariantCultureIgnoreCase))
-                    LoadFromReqnrollJsonConfig(configSource.FilePath, candidate);
-
-                if (SpecFlowAppConfigFileName.Equals(fileName, StringComparison.InvariantCultureIgnoreCase))
-                    LoadFromSpecFlowXmlConfig(configSource.FilePath, candidate);
-
-                if (SpecFlowJsonConfigFileName.Equals(fileName, StringComparison.InvariantCultureIgnoreCase))
-                    LoadFromSpecFlowJsonConfig(configSource.FilePath, candidate);
-
-                if (SpecSyncJsonConfigFileName.Equals(fileName, StringComparison.InvariantCultureIgnoreCase))
-                    LoadFromSpecSyncJsonConfig(configSource.FilePath, candidate);
-
-                if (IdeSupportConfigFileName.Equals(fileName, StringComparison.InvariantCultureIgnoreCase))
-                    LoadFromIdeSupportConfig(configSource.FilePath, candidate);
+                if (ConfigurationFiles.TryGetDefinition(configSource.FilePath, out var definition))
+                {
+                    Logger.LogVerbose($"Loading configuration from '{configSource.FilePath}'");
+                    new ConfigurationFileLoader(FileSystem).Update(candidate, definition, configSource.FilePath);
+                }
 
                 candidate.CheckConfiguration();
 
@@ -220,82 +170,6 @@ public class ProjectScopeIdeSupportConfigurationProvider : IIdeSupportConfigurat
     // round trip is a faithful deep copy; nulls are kept so that an explicitly null value survives the copy.
     private static IdeSupportConfiguration CloneConfiguration(IdeSupportConfiguration configuration) =>
         JsonConvert.DeserializeObject<IdeSupportConfiguration>(JsonConvert.SerializeObject(configuration));
-
-    private void LoadFromIdeSupportConfig(string configSourceFilePath, IdeSupportConfiguration configuration)
-    {
-        Logger.LogVerbose($"Loading Deveroom config from '{configSourceFilePath}'");
-        var loader = IdeSupportConfigurationLoader.CreateIdeSupportJsonConfigurationLoader(FileSystem);
-        loader.Update(configuration, configSourceFilePath);
-    }
-
-    private string XPathEvaluateAttribute(XDocument doc, string xpath) => (doc.XPathEvaluate(xpath) as IEnumerable)
-        ?.OfType<XAttribute>().FirstOrDefault()?.Value;
-
-    private void LoadFromSpecFlowXmlConfig(string configSourceFilePath, IdeSupportConfiguration configuration)
-    {
-        var fileContent = FileSystem.File.ReadAllText(configSourceFilePath);
-        var configDoc = XDocument.Parse(fileContent);
-        var featureLang = XPathEvaluateAttribute(configDoc, "/configuration/specFlow/language/@feature");
-        if (featureLang != null)
-            configuration.DefaultFeatureLanguage = featureLang;
-        var bindingCulture = XPathEvaluateAttribute(configDoc, "/configuration/specFlow/bindingCulture/@name");
-        if (bindingCulture != null)
-            configuration.ConfiguredBindingCulture = bindingCulture;
-    }
-
-    private void LoadFromReqnrollJsonConfig(string configSourceFilePath, IdeSupportConfiguration configuration)
-    {
-        Logger.LogVerbose($"Loading configuration from '{configSourceFilePath}'");
-        var configLoader = IdeSupportConfigurationLoader.CreateReqnrollJsonConfigurationLoader(FileSystem);
-        configLoader.Update(configuration, configSourceFilePath);
-    }
-
-    private void LoadFromSpecFlowJsonConfig(string configSourceFilePath, IdeSupportConfiguration configuration)
-    {
-        LoadFromReqnrollJsonConfig(configSourceFilePath, configuration);
-    }
-
-    private void LoadFromSpecSyncJsonConfig(string configSourceFilePath, IdeSupportConfiguration configuration)
-    {
-        var fileContent = FileSystem.File.ReadAllText(configSourceFilePath);
-        UpdateFromSpecSyncJsonConfig(configuration, fileContent);
-    }
-
-    internal static void UpdateFromSpecSyncJsonConfig(IdeSupportConfiguration configuration, string fileContent)
-    {
-        var configDoc = JObject.Parse(fileContent);
-
-        var projectUrl = ((string) configDoc["remote"]?["projectUrl"])?.TrimEnd('/');
-        if (string.IsNullOrEmpty(projectUrl))
-            return;
-
-        var testCaseTagPrefix = (string) configDoc["synchronization"]?["testCaseTagPrefix"] ?? "tc";
-
-        var tagLinks = new List<TagLinkConfiguration>(configuration.Traceability.TagLinks);
-        AddSpecSyncTagLinkConfiguration(tagLinks, testCaseTagPrefix, projectUrl);
-
-        var linksArray = configDoc["synchronization"]?["links"] as JArray;
-        if (linksArray != null)
-            foreach (var link in linksArray)
-            {
-                var tagPrefix = (string) link["tagPrefix"];
-                if (string.IsNullOrEmpty(tagPrefix))
-                    continue;
-                AddSpecSyncTagLinkConfiguration(tagLinks, tagPrefix, projectUrl);
-            }
-
-        configuration.Traceability.TagLinks = tagLinks.ToArray();
-    }
-
-    private static void AddSpecSyncTagLinkConfiguration(List<TagLinkConfiguration> tagLinks, string tagPrefix,
-        string projectUrl)
-    {
-        tagLinks.Add(new TagLinkConfiguration
-        {
-            TagPattern = $@"{Regex.Escape(tagPrefix)}\:(?<id>\d+)",
-            UrlTemplate = projectUrl + "/_workitems/edit/{id}"
-        });
-    }
 
     /// <summary>Returns a string identifying this provider and the config sources it loaded from.</summary>
     public override string ToString() =>

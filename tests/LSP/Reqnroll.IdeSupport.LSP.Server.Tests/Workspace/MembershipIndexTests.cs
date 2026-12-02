@@ -17,9 +17,8 @@ namespace Reqnroll.IdeSupport.LSP.Server.Tests.Workspace;
 /// manager wires the index in correctly (folder-prefix fallback, workspace-scope Pending/Unowned
 /// classification); these confirm the index's own bookkeeping (baseline/delta application,
 /// path-key normalisation, the deferred-rescan flag, and the exact shape of the published
-/// notifications (<see cref="BindingRegistryReplacedNotification"/>,
-/// <see cref="BindingRegistryPatchedNotification"/>,
-/// <see cref="ProjectBindingFilesRemovedNotification"/>) without those extra moving parts.
+/// notifications (<see cref="ProjectMembershipBaselineReceivedNotification"/>,
+/// <see cref="ProjectMembershipDeltaAppliedNotification"/>) without those extra moving parts.
 /// </para>
 /// </summary>
 public class MembershipIndexTests
@@ -30,7 +29,7 @@ public class MembershipIndexTests
 
     // Test-controlled stand-in for the lifecycle side's `_scopes` registry: register a project
     // to make it "live" (as if reqnroll/projectLoaded had already registered it), or leave it
-    // unregistered to simulate the baseline racing ahead of that notification (issue #48).
+    // unregistered to simulate the baseline racing ahead of that notification.
     private readonly Dictionary<ProjectKey, LspReqnrollProject> _liveProjects = new();
 
     private MembershipIndex CreateSut() =>
@@ -57,9 +56,9 @@ public class MembershipIndexTests
 
     /// <summary>
     /// Polls until <see cref="_mediator"/> has received at least one <c>Publish</c> call.
-    /// <see cref="MembershipIndex"/> now dispatches its notification via
-    /// <see cref="FireAndForgetExtensions"/> (issue #477) so it genuinely runs on a thread-pool
-    /// thread rather than inline — by design, since the whole point of the fix is that the
+    /// <see cref="MembershipIndex"/> dispatches its notification via
+    /// <see cref="FireAndForgetExtensions"/> so it genuinely runs on a thread-pool
+    /// thread rather than inline — by design, so that the
     /// caller (here, the awaited <c>HandleProjectFilesAsync</c> call) no longer blocks on it.
     /// That means it may not have happened yet the instant <c>HandleProjectFilesAsync</c>
     /// returns, so tests that assert on it (or need it flushed before <c>ClearReceivedCalls</c>)
@@ -68,12 +67,7 @@ public class MembershipIndexTests
     private Task WaitForPublishAsync(TimeSpan? timeout = null) => WaitForPublishAsync(atLeast: 1, timeout);
 
     /// <summary>
-    /// Overload for a delta that removes a binding-role file (issue #577): that path now
-    /// publishes <em>two</em> notifications in sequence within the same background continuation
-    /// (<see cref="ProjectBindingFilesRemovedNotification"/> then <see cref="BindingRegistryPatchedNotification"/>)
-    /// rather than the one combined notification it used to. Both land essentially back-to-back
-    /// since the substitute's <c>Publish</c> completes synchronously, but a poll landing in the
-    /// narrow window between them would otherwise see the first and return early.
+    /// Waits until at least <paramref name="atLeast"/> publishes have been received.
     /// </summary>
     private async Task WaitForPublishAsync(int atLeast, TimeSpan? timeout = null)
     {
@@ -147,6 +141,25 @@ public class MembershipIndexTests
         sut.HasBaseline(new ProjectKey(
                 MembershipIndex.NormaliseFilePath(project.ProjectFullName), project.TargetFrameworkMoniker))
             .Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Project_path_or_tfm_with_different_casing_resolves_to_the_same_project_key()
+    {
+        var sut = CreateSut();
+        var project = MakeProject(@"C:\Proj\My.csproj");
+        Register(project);
+        var feature = @"C:\Proj\A.feature";
+
+        await sut.HandleProjectFilesAsync(
+            BaselineParams(@"c:\PROJ\my.CSPROJ", project.TargetFrameworkMoniker.ToUpperInvariant(),
+                (feature, ProjectFileRole.Feature)),
+            CancellationToken.None);
+
+        sut.HasBaselineForProject(project).Should().BeTrue();
+        sut.GetIndexedFeatureFiles(project).Should()
+            .ContainSingle().Which.Should().Be(MembershipIndex.NormaliseFilePath(feature));
+        sut.GetProjectsForUri(UriFor(feature)).Should().ContainSingle().Which.Should().BeSameAs(project);
     }
 
     [Fact]
@@ -349,7 +362,7 @@ public class MembershipIndexTests
         sut.IsPathOwned(remove).Should().BeFalse();
     }
 
-    // ── Deferred full re-scan (issue #48) ────────────────────────────────────
+    // ── Deferred full re-scan ────────────────────────────────────
 
     [Fact]
     public async Task Baseline_before_the_project_is_live_sets_a_pending_full_rescan_and_does_not_publish()
@@ -421,7 +434,7 @@ public class MembershipIndexTests
         await WaitForPublishAsync();
 
         _ = _mediator.Received(1).Publish(
-            Arg.Is<BindingRegistryReplacedNotification>(n => n.Project == project),
+            Arg.Is<ProjectMembershipBaselineReceivedNotification>(n => n.Project == project),
             Arg.Any<CancellationToken>());
     }
 
@@ -446,8 +459,10 @@ public class MembershipIndexTests
         await WaitForPublishAsync();
 
         _ = _mediator.Received(1).Publish(
-            Arg.Is<BindingRegistryPatchedNotification>(n => n.Project == project),
+            Arg.Is<ProjectMembershipDeltaAppliedNotification>(n => n.Project == project),
             Arg.Any<CancellationToken>());
+        _ = _mediator.DidNotReceive().Publish(
+            Arg.Any<BindingRegistryPatchedNotification>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -496,14 +511,15 @@ public class MembershipIndexTests
             DeltaParams(project.ProjectFullName, project.TargetFrameworkMoniker,
                 (stepsFile, ProjectFileRole.Binding, false)),
             CancellationToken.None);
-        // This delta publishes ProjectBindingFilesRemovedNotification then BindingRegistryPatchedNotification
-        // in sequence (issue #577) -- wait for both before asserting on the first.
-        await WaitForPublishAsync(atLeast: 2);
+        await WaitForPublishAsync();
 
+        // One notification per delta: the purge and the reconcile it precedes are both done by its
+        // handler, so nothing depends on the order of two separate publishes.
         _ = _mediator.Received(1).Publish(
-            Arg.Is<ProjectBindingFilesRemovedNotification>(n =>
-                n.Project == project && n.Paths.Contains(stepsFile)),
+            Arg.Is<ProjectMembershipDeltaAppliedNotification>(n =>
+                n.Project == project && n.RemovedBindingPaths.Contains(stepsFile)),
             Arg.Any<CancellationToken>());
+        _ = _mediator.Received(1).Publish(Arg.Any<INotification>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -527,13 +543,11 @@ public class MembershipIndexTests
             CancellationToken.None);
         await WaitForPublishAsync();
 
-        // A feature-file (not binding-role) removal must not trigger the binding-files-removed
-        // signal at all (issue #577 -- that notification is only published when there ARE
-        // removed binding paths), though the delta's Patched notification still fires.
-        _ = _mediator.DidNotReceive().Publish(
-            Arg.Any<ProjectBindingFilesRemovedNotification>(), Arg.Any<CancellationToken>());
+        // A feature-file (not binding-role) removal has no bindings to purge, but the delta is
+        // still announced so its open buffers are reconciled.
         _ = _mediator.Received(1).Publish(
-            Arg.Is<BindingRegistryPatchedNotification>(n => n.Project == project),
+            Arg.Is<ProjectMembershipDeltaAppliedNotification>(n =>
+                n.Project == project && n.RemovedBindingPaths.Count == 0),
             Arg.Any<CancellationToken>());
     }
 

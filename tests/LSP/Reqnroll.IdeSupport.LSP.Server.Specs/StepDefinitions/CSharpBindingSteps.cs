@@ -59,13 +59,12 @@ public sealed class CSharpBindingSteps
     }
 
     [When(@"the C# step definition file ""(.*)"" is deleted")]
-    public async Task WhenTheCsharpFileIsDeleted(string fileName)
+    public void WhenTheCsharpFileIsDeleted(string fileName)
     {
+        // The server applies the workspace/didChangeWatchedFiles notification asynchronously, so
+        // a step that checks the outcome has to poll for it rather than assume it has landed.
         var uri = _ctx.UriFor(fileName);
         _ctx.Harness.Client.NotifyCsFileDeleted(uri);
-        // Allow the server to process the workspace/didChangeWatchedFiles notification and
-        // update the binding registry before the next request.
-        await Task.Delay(300).ConfigureAwait(false);
     }
 
     // ── Then ───────────────────────────────────────────────────────────────────
@@ -103,7 +102,7 @@ public sealed class CSharpBindingSteps
     /// cold-start rationale as <see cref="ThenTheFeatureStepIsReportedAsBoundWithin"/>, for a
     /// scenario that gates on a step becoming *unbound* (e.g. a step the connector's fixture
     /// deliberately doesn't define, used as a positive signal that connector discovery has
-    /// landed - issue #817) rather than bound.
+    /// landed) rather than bound.
     /// </summary>
     [Then(@"the feature step ""([^""]*)"" is reported as unbound within (\d+) seconds")]
     public async Task ThenTheFeatureStepIsReportedAsUnboundWithin(string stepText, int seconds)

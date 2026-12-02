@@ -90,17 +90,6 @@ public static class VsUtils
     //    VsShellUtilities.IsDocumentOpen(serviceProvider, filePath, Guid.Empty,
     //        out _, out _, out windowFrame);
 
-    /// <summary>Opens <paramref name="filePath"/> in the editor if it is not already open.</summary>
-    public static void OpenIfNotOpened(string filePath, IServiceProvider serviceProvider)
-    {
-        if (VsShellUtilities.IsDocumentOpen(serviceProvider, filePath, Guid.Empty,
-                out _, out _, out _))
-            return;
-
-        VsShellUtilities.OpenDocument(serviceProvider, filePath, Guid.Empty,
-            out _, out _, out _);
-    }
-
     /// <summary>Returns the containing <see cref="Project"/> of <paramref name="projectItem"/>, or <see langword="null"/> on failure.</summary>
     public static Project GetProject(ProjectItem projectItem)
     {
@@ -121,7 +110,7 @@ public static class VsUtils
     /// excluded because, although it does have one, it produces no assembly and owns no files of
     /// its own at build time -- its sources compile into every project that imports its
     /// .projitems, and sending it as a project makes the server treat it as the owner of those
-    /// files (issue #735).
+    /// files.
     /// </remarks>
     public static bool IsSolutionProject(Project project)
     {
@@ -601,7 +590,7 @@ public static class VsUtils
     /// depth. <see cref="EnvDTE.Solution.Projects"/> is flat: it yields solution folders as
     /// <see cref="Project"/> objects, and the projects nested inside them are reachable only via
     /// <see cref="ProjectItem.SubProject"/> — so enumerating it directly silently drops every
-    /// nested project (issue #729). Solution folders themselves are not returned.
+    /// nested project. Solution folders themselves are not returned.
     /// </summary>
     public static IEnumerable<Project> GetAllProjects(Solution solution)
     {
@@ -764,8 +753,8 @@ public static class VsUtils
     }
 
     /// <summary>
-    /// Upper bound on the NuGet brokered-service round trip in <see cref="GetInstalledNuGetPackagesAsync"/>
-    /// (issue #1031). The call normally answers in milliseconds, and when the project isn't restored
+    /// Upper bound on the NuGet brokered-service round trip in <see cref="GetInstalledNuGetPackagesAsync"/>.
+    /// The call normally answers in milliseconds, and when the project isn't restored
     /// yet NuGet answers <c>ProjectNotReady</c> straight away, so this only fires for a stalled
     /// service. Generous rather than tight because a timeout is reported as "not ready" and retried,
     /// while the synchronous <see cref="GetInstalledNuGetPackages"/> blocks the UI thread for up to
@@ -794,10 +783,10 @@ public static class VsUtils
     /// </summary>
     /// <exception cref="NuGetProjectNotReadyException">
     /// NuGet reports <see cref="InstalledPackageResultStatus.ProjectNotReady"/> -- the project
-    /// hasn't been nominated/restored yet. Routine during solution load (issue #690); callers should
+    /// hasn't been nominated/restored yet. Routine during solution load; callers should
     /// treat this as "try again once restore finishes," not as a failure worth surfacing to the user.
     /// Also thrown, with <see cref="NuGetProjectNotReadyException.TimedOut"/> set, when the service
-    /// does not answer within <see cref="NuGetInstalledPackagesTimeout"/> (issue #1031).
+    /// does not answer within <see cref="NuGetInstalledPackagesTimeout"/>.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public static async Task<IReadOnlyCollection<NuGetInstalledPackage>> GetInstalledNuGetPackagesAsync(
@@ -906,7 +895,7 @@ public static class VsUtils
     /// Switches to the UI thread and then shows <paramref name="message"/> in the VS status bar via
     /// <see cref="ShowStatusBarMessage"/>. Use this from background continuations
     /// (<c>ConfigureAwait(false)</c>) -- such as VS.Extensibility command handlers -- where the
-    /// caller is not guaranteed to be on the UI thread (issue #1021).
+    /// caller is not guaranteed to be on the UI thread.
     /// </summary>
     public static Task ShowStatusBarMessageAsync(string message) =>
         ShowStatusBarMessageAsync(message, CancellationToken.None);
@@ -920,7 +909,7 @@ public static class VsUtils
 
     /// <summary>
     /// Shows the language server's reason for rejecting an edit (rename, format, …) in a modal message
-    /// box, so it cannot be missed the way a status bar message can (issue #1132). Switches to the UI
+    /// box, so it cannot be missed the way a status bar message can. Switches to the UI
     /// thread first, so it is safe to call from background continuations. The single place
     /// edit rejections are presented in Visual Studio.
     /// </summary>
@@ -934,5 +923,37 @@ public static class VsUtils
             OLEMSGICON.OLEMSGICON_WARNING,
             OLEMSGBUTTON.OLEMSGBUTTON_OK,
             OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+    }
+
+    /// <summary>
+    /// Asks Visual Studio (and through it the source control provider) whether
+    /// <paramref name="filePaths"/> may be edited, as an editor does before its first change to a
+    /// file. This may prompt the user, for example to check a file out or to make a read-only file
+    /// writable. The files are decided together: editing is allowed for all of them or for none.
+    /// </summary>
+    /// <returns>
+    /// Whether editing is allowed, and the <c>tagVSQueryEditResultFlags</c> that say why not. Allowed
+    /// when the service is not available, so the caller falls back to letting the edit go ahead.
+    /// </returns>
+    public static async Task<(bool Allowed, uint MoreInfo)> QueryEditFilesAsync(
+        IReadOnlyList<string> filePaths, CancellationToken cancellationToken)
+    {
+        if (filePaths.Count == 0)
+            return (true, 0);
+
+        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+        if (ServiceProvider.GlobalProvider.GetService(typeof(SVsQueryEditQuerySave)) is not IVsQueryEditQuerySave2 queryEdit)
+            return (true, 0);
+
+        ErrorHandler.ThrowOnFailure(queryEdit.QueryEditFiles(
+            0, // default flags: the user may be prompted
+            filePaths.Count,
+            filePaths.ToArray(),
+            null,
+            null,
+            out var verdict,
+            out var moreInfo));
+
+        return (verdict == (uint)tagVSQueryEditResult.QER_EditOK, moreInfo);
     }
 }

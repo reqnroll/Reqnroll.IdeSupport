@@ -10,11 +10,9 @@ using Reqnroll.IdeSupport.LSP.Server.Tests.Pipeline;
 namespace Reqnroll.IdeSupport.LSP.Server.Tests.Parsing;
 
 /// <summary>
-/// Covers <see cref="FeatureDocumentReparser"/> (issue #578) — the extraction of the
-/// parse-then-publish pair that four independent handlers each used to implement as their own
-/// private <c>ParseAndNotifyAsync</c> copy. <see cref="TextDocumentSyncHandlerTests"/>,
-/// <see cref="BindingRegistryChangedHandlerTests"/>, <see cref="ReqnrollConfigChangedHandlerTests"/>,
-/// and <c>DocumentActivatedHandlerTests</c> substitute <see cref="IFeatureDocumentReparser"/> and
+/// Covers <see cref="FeatureDocumentReparser"/> — the extraction of the
+/// parse-then-publish pair shared by four handlers. <see cref="TextDocumentSyncHandlerTests"/>,
+/// <see cref="BindingRegistryChangedHandlerTests"/> and <c>DocumentActivatedHandlerTests</c> substitute <see cref="IFeatureDocumentReparser"/> and
 /// verify only that they call it correctly; this class verifies the contract itself.
 /// </summary>
 public class FeatureDocumentReparserTests
@@ -71,9 +69,48 @@ public class FeatureDocumentReparserTests
     }
 
     [Fact]
+    public async Task ReparseOpenDocumentAsync_does_not_publish_for_a_version_the_buffer_has_moved_on_from()
+    {
+        // The buffer is at v8: a newer edit arrived before this reparse for v7 ran. Its own reparse publishes for v8.
+        _bufferService.Update(FeatureUri, version: 8, "Feature: F\n");
+        _taggerService.ParseAsync(FeatureUri, 7).Returns(Array.Empty<IdeSupportTag>());
+
+        await CreateSut().ReparseOpenDocumentAsync(FeatureUri, 7, CancellationToken.None);
+
+        await _mediator.DidNotReceive().Publish(
+            Arg.Any<MatchCacheChangedNotification>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ReparseOpenDocumentAsync_publishes_when_the_buffer_is_still_at_the_version_that_was_parsed()
+    {
+        _bufferService.Update(FeatureUri, version: 7, "Feature: F\n");
+        _taggerService.ParseAsync(FeatureUri, 7).Returns(Array.Empty<IdeSupportTag>());
+
+        await CreateSut().ReparseOpenDocumentAsync(FeatureUri, 7, CancellationToken.None);
+
+        await _mediator.Received(1).Publish(
+            Arg.Is<MatchCacheChangedNotification>(n => n.Uri == FeatureUri && n.Version == 7),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ReparseOpenDocumentAsync_publishes_when_no_version_was_given_whatever_the_buffer_holds()
+    {
+        _bufferService.Update(FeatureUri, version: 8, "Feature: F\n");
+        _taggerService.ParseAsync(FeatureUri, null).Returns(Array.Empty<IdeSupportTag>());
+
+        await CreateSut().ReparseOpenDocumentAsync(FeatureUri, null, CancellationToken.None);
+
+        await _mediator.Received(1).Publish(
+            Arg.Is<MatchCacheChangedNotification>(n => n.Uri == FeatureUri && n.Version == 0),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task ReparseOpenDocumentAsync_is_idempotent_when_called_twice_with_the_same_arguments()
     {
-        // Issue #578: consumers of MatchCacheChangedNotification must be idempotent -- calling
+        // Consumers of MatchCacheChangedNotification must be idempotent -- calling
         // the reparse-then-publish pair twice with identical inputs must not compound into a
         // different observable outcome than calling it once (beyond the expected doubled count).
         _taggerService.ParseAsync(FeatureUri, 1).Returns(Array.Empty<IdeSupportTag>());
@@ -157,5 +194,42 @@ public class FeatureDocumentReparserTests
         await _mediator.Received(2).Publish(
             Arg.Is<MatchCacheChangedNotification>(n => n.Uri == FeatureUri && n.Version == 2),
             Arg.Any<CancellationToken>());
+    }
+
+    // ── RescanClosedDocumentAsync ────────────────────────────────────────────
+
+    [Fact]
+    public async Task RescanClosedDocumentAsync_rescans_from_disk_then_publishes_the_closed_file_notification()
+    {
+        await CreateSut().RescanClosedDocumentAsync(FeatureUri, CancellationToken.None);
+
+        Received.InOrder(() =>
+        {
+            _ = _taggerService.RescanClosedFileAsync(FeatureUri);
+            _ = _mediator.Publish(
+                Arg.Is<ClosedFileMatchCacheChangedNotification>(n => n.Uri == FeatureUri),
+                Arg.Any<CancellationToken>());
+        });
+    }
+
+    [Fact]
+    public async Task RescanClosedDocumentAsync_publishes_even_when_the_rescan_found_nothing_to_store()
+    {
+        // The close already dropped the file's cache entries; a missing file only means nothing replaces them.
+        _taggerService.RescanClosedFileAsync(FeatureUri).Returns(Task.CompletedTask);
+
+        await CreateSut().RescanClosedDocumentAsync(FeatureUri, CancellationToken.None);
+
+        await _mediator.Received(1).Publish(
+            Arg.Any<ClosedFileMatchCacheChangedNotification>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RescanClosedDocumentAsync_does_not_publish_the_open_document_notification()
+    {
+        await CreateSut().RescanClosedDocumentAsync(FeatureUri, CancellationToken.None);
+
+        await _mediator.DidNotReceive().Publish(
+            Arg.Any<MatchCacheChangedNotification>(), Arg.Any<CancellationToken>());
     }
 }

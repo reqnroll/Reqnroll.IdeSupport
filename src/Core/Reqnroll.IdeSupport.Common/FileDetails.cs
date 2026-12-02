@@ -25,5 +25,5 @@ public record FileDetails
     public static implicit operator string(FileDetails path) => path.FullName;
 
     /// <summary>Returns the full path of the file.</summary>
-    public override string ToString() => _file.FullName;
+    public sealed override string ToString() => _file.FullName;
 }

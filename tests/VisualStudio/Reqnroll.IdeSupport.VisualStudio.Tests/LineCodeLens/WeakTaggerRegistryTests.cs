@@ -6,8 +6,7 @@ namespace Reqnroll.IdeSupport.VisualStudio.Tests.LineCodeLens;
 
 /// <summary>
 /// Unit tests for <see cref="WeakTaggerRegistry{TTagger}"/> — the per-file, weakly-held tagger
-/// tracking shared by every Reqnroll classic CodeLens feature (issue #372/#262 follow-up
-/// extraction). <c>TTagger</c> is constrained only to <see langword="class"/>, so a plain fake
+/// tracking shared by every Reqnroll classic CodeLens feature. <c>TTagger</c> is constrained only to <see langword="class"/>, so a plain fake
 /// stands in for the real <c>LineKeyedCodeLensTagger{TEntry}</c> — the registry itself has no
 /// dependency on VS editor types.
 /// </summary>
@@ -172,6 +171,24 @@ public class WeakTaggerRegistryTests
         sut.InvalidateFile("file:///a.feature");
 
         refreshed.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Registering_a_tagger_drops_the_references_of_collected_ones()
+    {
+        var sut = CreateSut(out _);
+        RegisterATaggerThatIsThenAbandoned(sut, "*");
+        RegisterATaggerThatIsThenAbandoned(sut, "*");
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        var live = new FakeTagger();
+        sut.RegisterTagger(live, "*");
+
+        sut.HeldReferenceCount("*").Should().Be(1);
+        GC.KeepAlive(live);
     }
 
     /// <summary>

@@ -92,7 +92,7 @@ public class RenameTargetsHandlerTests
         result!.Targets.Should().BeEmpty();
     }
 
-    // ── Telemetry (issue #581 finding 5) ──────────────────────────────────────
+    // ── Telemetry ──────────────────────────────────────
 
     [Fact]
     public async Task Emits_telemetry_with_zero_target_count_when_no_binding_is_at_the_cursor()
@@ -107,7 +107,7 @@ public class RenameTargetsHandlerTests
             CancellationToken.None);
 
         telemetry.Received(1).SendEvent(
-            "RenameTargets resolved",
+            "Lookup.RenameTargets",
             Arg.Is<Dictionary<string, object?>>(p => (int)p["TargetCount"]! == 0));
     }
 

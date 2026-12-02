@@ -1,4 +1,4 @@
-using Nerdbank.Streams;
+﻿using Nerdbank.Streams;
 using Newtonsoft.Json.Linq;                                            // JToken (custom notification capture)
 using OmniSharp.Extensions.LanguageServer.Client;                      // LanguageClient factory + option extensions
 using OmniSharp.Extensions.LanguageServer.Protocol;                    // WorkspaceNames, DocumentUri
@@ -32,7 +32,7 @@ public sealed class LspServerHarness : IAsyncDisposable
     private TaskCompletionSource<int> _refreshSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private readonly object _pushLock = new();
-    private readonly List<(string Uri, int TokenCount)> _pushes = new();
+    private readonly List<(string Uri, int TokenCount, int? StartLine, int? EndLine)> _pushes = new();
     private TaskCompletionSource<int> _pushSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public ILanguageClient Client =>
@@ -45,7 +45,7 @@ public sealed class LspServerHarness : IAsyncDisposable
     /// <c>textDocumentSync</c> exactly as the server's <c>initialize</c> response carried it,
     /// captured before any dynamic <c>client/registerCapability</c> is processed. Unlike
     /// <see cref="ServerInitializeResult"/>, which OmniSharp's client updates with dynamic
-    /// registrations, this tells a static entry apart from a dynamic one (issue #800).
+    /// registrations, this tells a static entry apart from a dynamic one.
     /// </summary>
     public TextDocumentSyncOptions? StaticTextDocumentSync { get; private set; }
 
@@ -58,7 +58,109 @@ public sealed class LspServerHarness : IAsyncDisposable
     /// <summary>The <c>reqnroll/semanticTokens</c> push notifications received so far (uri + token count).</summary>
     public IReadOnlyList<(string Uri, int TokenCount)> SemanticTokenPushes
     {
+        get { lock (_pushLock) return _pushes.Select(p => (p.Uri, p.TokenCount)).ToArray(); }
+    }
+
+    /// <summary>
+    /// The <c>reqnroll/semanticTokens</c> pushes received so far with the line range each one covers
+    /// (<c>StartLine</c> and <c>EndLine</c> are null for a push carrying the complete token set).
+    /// </summary>
+    public IReadOnlyList<(string Uri, int TokenCount, int? StartLine, int? EndLine)> SemanticTokenPushDetails
+    {
         get { lock (_pushLock) return _pushes.ToArray(); }
+    }
+
+    private int _projectDetectedCount;
+
+    /// <summary>How many <c>reqnroll/reqnrollProjectDetected</c> notifications have arrived so far.</summary>
+    public int ReqnrollProjectDetectedCount => Volatile.Read(ref _projectDetectedCount);
+
+    private readonly object _telemetryLock = new();
+    private readonly List<string> _telemetryEventNames = new();
+
+    /// <summary>The event names of the <c>telemetry/event</c> notifications received so far.</summary>
+    public IReadOnlyList<string> TelemetryEventNames
+    {
+        get { lock (_telemetryLock) return _telemetryEventNames.ToArray(); }
+    }
+
+    private readonly object _logMessageLock = new();
+    private readonly List<(int Type, string Message)> _logMessages = new();
+    private TaskCompletionSource<int> _logMessageSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>The <c>reqnroll/logMessage</c> notifications (for the IDE's Reqnroll output pane) received so far.</summary>
+    public IReadOnlyList<(int Type, string Message)> ReqnrollLogMessages
+    {
+        get { lock (_logMessageLock) return _logMessages.ToArray(); }
+    }
+
+    /// <summary>Waits until a <c>reqnroll/logMessage</c> matching <paramref name="match"/> has arrived.</summary>
+    public async Task<bool> WaitForReqnrollLogMessageAsync(Func<int, string, bool> match, int timeoutMs = 5000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (true)
+        {
+            Task signal;
+            lock (_logMessageLock)
+            {
+                if (_logMessages.Any(m => match(m.Type, m.Message)))
+                    return true;
+                signal = _logMessageSignal.Task;
+            }
+
+            var remaining = deadline - DateTime.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+                return false;
+            await Task.WhenAny(signal, Task.Delay(remaining)).ConfigureAwait(false);
+        }
+    }
+
+    private void RecordReqnrollLogMessage(int type, string message)
+    {
+        TaskCompletionSource<int> previous;
+        lock (_logMessageLock)
+        {
+            _logMessages.Add((type, message));
+            previous = _logMessageSignal;
+            _logMessageSignal = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        previous.TrySetResult(0);
+    }
+
+    private readonly object _clipboardLock = new();
+    private readonly List<string> _clipboardTexts = new();
+    private TaskCompletionSource<int> _clipboardSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>The texts of the <c>reqnroll/copyToClipboard</c> notifications received so far.</summary>
+    public IReadOnlyList<string> ClipboardTexts
+    {
+        get { lock (_clipboardLock) return _clipboardTexts.ToArray(); }
+    }
+
+    /// <summary>Waits until a <c>reqnroll/copyToClipboard</c> notification has arrived.</summary>
+    public async Task<bool> WaitForClipboardTextAsync(int timeoutMs = 5000)
+    {
+        Task signal;
+        lock (_clipboardLock)
+        {
+            if (_clipboardTexts.Count > 0)
+                return true;
+            signal = _clipboardSignal.Task;
+        }
+        await Task.WhenAny(signal, Task.Delay(timeoutMs)).ConfigureAwait(false);
+        lock (_clipboardLock) return _clipboardTexts.Count > 0;
+    }
+
+    private void RecordClipboardText(string text)
+    {
+        TaskCompletionSource<int> previous;
+        lock (_clipboardLock)
+        {
+            _clipboardTexts.Add(text);
+            previous = _clipboardSignal;
+            _clipboardSignal = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        previous.TrySetResult(0);
     }
 
     private readonly object _applyEditLock = new();
@@ -73,7 +175,15 @@ public sealed class LspServerHarness : IAsyncDisposable
     private readonly object _diagnosticsLock = new();
     private readonly Dictionary<string, PublishDiagnosticsParams> _diagnostics =
         new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _diagnosticsPublishCounts = new(StringComparer.OrdinalIgnoreCase);
     private TaskCompletionSource<int> _diagnosticsSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>How many <c>textDocument/publishDiagnostics</c> notifications have arrived for a URI so far.</summary>
+    public int PublishedDiagnosticsCountFor(DocumentUri uri)
+    {
+        lock (_diagnosticsLock)
+            return _diagnosticsPublishCounts.GetValueOrDefault(uri.ToString());
+    }
 
     /// <summary>
     /// The most recent <c>textDocument/publishDiagnostics</c> notification for a URI, or null if
@@ -88,9 +198,9 @@ public sealed class LspServerHarness : IAsyncDisposable
     }
 
     /// <param name="clientInfo">
-    /// Issue #709: the <c>InitializeParams.ClientInfo</c> the simulated client self-reports. Null
+    /// The <c>InitializeParams.ClientInfo</c> the simulated client self-reports. Null
     /// leaves OmniSharp's default (an empty <see cref="ClientInfo"/>, i.e. no name), which is what
-    /// every scenario predating the ClientInfo fallback wants — the server only reads a name that is
+    /// every scenario that does not test the ClientInfo fallback wants — the server only reads a name that is
     /// actually present.
     /// </param>
     public async Task StartAsync(
@@ -102,7 +212,7 @@ public sealed class LspServerHarness : IAsyncDisposable
         var (serverStream, clientStream) = FullDuplexStream.CreatePair();
 
         // Start the server first (do not await yet — From() completes once the client's
-        // initialize handshake lands).  The --ide identifier no longer affects the semantic
+        // initialize handshake lands).  The --ide identifier does not affect the semantic
         // token legend, but is still threaded through to exercise the startup plumbing.
         var serverTask = LanguageServer.From(options =>
         {
@@ -115,14 +225,13 @@ public sealed class LspServerHarness : IAsyncDisposable
             options.WithInput(clientStream).WithOutput(clientStream);
             options.WithRootUri(DocumentUri.FromFileSystemPath(workspaceFolder));
 
-            // Issue #709: what the client claims to be, sent in the initialize request itself.
-            // Deliberately not set by default so the specs that exercise --ide alone keep sending the
-            // same handshake they always did.
+            // What the client claims to be, sent in the initialize request itself.
+            // Not set by default so the specs that exercise --ide alone send a handshake without a name.
             if (clientInfo is not null)
                 options.WithClientInfo(clientInfo);
 
             // Snapshot the static textDocumentSync before the server's dynamic registration
-            // (sent after `initialized`) can be merged into ServerSettings (issue #800).
+            // (sent after `initialized`) can be merged into ServerSettings.
             options.OnInitialized((_, _, response, _) =>
             {
                 var sync = response.Capabilities.TextDocumentSync;
@@ -140,10 +249,10 @@ public sealed class LspServerHarness : IAsyncDisposable
 
             // Declare dynamic registration for text sync, as Visual Studio and vscode-languageclient
             // both do. Without it OmniSharp's server fills textDocumentSync statically for every
-            // client, which hid issue #800 (VS got no static entry) from the specs.
+            // client, which would hide a missing static entry (as Visual Studio needs) from the specs.
             options.WithCapability(new TextSynchronizationCapability { DynamicRegistration = true, DidSave = true });
 
-            // Issue #70: opt-in only (defaults to false) so every other spec keeps negotiating
+            // Opt-in only (defaults to false) so every other spec keeps negotiating
             // the legacy WorkspaceEdit.Changes shape unchanged — only scenarios that explicitly
             // start the harness this way exercise RenameHandler's annotated DocumentChanges path.
             if (supportsChangeAnnotations)
@@ -167,7 +276,41 @@ public sealed class LspServerHarness : IAsyncDisposable
             {
                 var uri = p["uri"]?.Value<string>() ?? string.Empty;
                 var count = (p["data"] as JArray)?.Count / 5 ?? 0;
-                RecordPush(uri, count);
+                int? startLine = p["startLine"]?.Type == JTokenType.Integer ? p["startLine"]!.Value<int>() : null;
+                int? endLine = p["endLine"]?.Type == JTokenType.Integer ? p["endLine"]!.Value<int>() : null;
+                RecordPush(uri, count, startLine, endLine);
+                return Task.CompletedTask;
+            });
+
+            // Sink for the server's messages for the IDE's Reqnroll output pane.
+            options.OnNotification("reqnroll/logMessage", (JToken p) =>
+            {
+                RecordReqnrollLogMessage(
+                    p["type"]?.Value<int>() ?? 0,
+                    p["message"]?.Value<string>() ?? string.Empty);
+                return Task.CompletedTask;
+            });
+
+            // Sink for the server's request to put text on the IDE clipboard.
+            options.OnNotification("reqnroll/copyToClipboard", (JToken p) =>
+            {
+                RecordClipboardText(p["text"]?.Value<string>() ?? string.Empty);
+                return Task.CompletedTask;
+            });
+
+            // Sink for the server's report that the workspace contains a project that uses Reqnroll.
+            // It has no params, so the handler takes none.
+            options.OnNotification("reqnroll/reqnrollProjectDetected", () =>
+            {
+                Interlocked.Increment(ref _projectDetectedCount);
+                return Task.CompletedTask;
+            });
+
+            // Sink for the server's telemetry events, recorded by name only.
+            options.OnNotification("telemetry/event", (JToken p) =>
+            {
+                lock (_telemetryLock)
+                    _telemetryEventNames.Add(p["eventName"]?.Value<string>() ?? string.Empty);
                 return Task.CompletedTask;
             });
 
@@ -200,11 +343,11 @@ public sealed class LspServerHarness : IAsyncDisposable
         }
     }
 
-    private void RecordPush(string uri, int tokenCount)
+    private void RecordPush(string uri, int tokenCount, int? startLine, int? endLine)
     {
         lock (_pushLock)
         {
-            _pushes.Add((uri, tokenCount));
+            _pushes.Add((uri, tokenCount, startLine, endLine));
             var prev = _pushSignal;
             _pushSignal = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
             prev.TrySetResult(_pushes.Count);
@@ -227,6 +370,7 @@ public sealed class LspServerHarness : IAsyncDisposable
         lock (_diagnosticsLock)
         {
             _diagnostics[p.Uri.ToString()] = p;
+            _diagnosticsPublishCounts[p.Uri.ToString()] = _diagnosticsPublishCounts.GetValueOrDefault(p.Uri.ToString()) + 1;
             var prev = _diagnosticsSignal;
             _diagnosticsSignal = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
             prev.TrySetResult(_diagnostics.Count);
@@ -327,6 +471,31 @@ public sealed class LspServerHarness : IAsyncDisposable
             if (completed != wait)
             {
                 lock (_pushLock) return _pushes.Any(p => uriMatch(p.Uri));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Waits until at least <paramref name="minCount"/> <c>reqnroll/semanticTokens</c> pushes whose URI satisfies
+    /// <paramref name="uriMatch"/> have been received, or the timeout elapses. Returns true if that many arrived.
+    /// </summary>
+    public async Task<bool> WaitForPushCountAsync(Func<string, bool> uriMatch, int minCount, int timeoutMs = 5000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (true)
+        {
+            Task<int> wait;
+            lock (_pushLock)
+            {
+                if (_pushes.Count(p => uriMatch(p.Uri)) >= minCount) return true;
+                wait = _pushSignal.Task;
+            }
+            var remaining = (int)(deadline - DateTime.UtcNow).TotalMilliseconds;
+            if (remaining <= 0) return false;
+            var completed = await Task.WhenAny(wait, Task.Delay(remaining)).ConfigureAwait(false);
+            if (completed != wait)
+            {
+                lock (_pushLock) return _pushes.Count(p => uriMatch(p.Uri)) >= minCount;
             }
         }
     }

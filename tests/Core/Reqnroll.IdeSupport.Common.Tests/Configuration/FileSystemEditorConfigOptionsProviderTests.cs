@@ -1,5 +1,5 @@
 ﻿using System.IO.Abstractions.TestingHelpers;
-using Reqnroll.IdeSupport.Common.Configuration;
+using Reqnroll.IdeSupport.Common.Configuration.EditorConfig;
 
 namespace Reqnroll.IdeSupport.Common.Tests.Configuration;
 
@@ -334,7 +334,7 @@ public class FileSystemEditorConfigOptionsProviderTests
         Assert.False(opts.GetBoolOption("gherkin_indent_steps", true));
     }
 
-    // Issue #968: EditorConfig glob semantics (https://spec.editorconfig.org/#glob-expressions).
+    // EditorConfig glob semantics (https://spec.editorconfig.org/#glob-expressions).
     // The .editorconfig lives at C:\Repo; each case says whether a section with the given
     // pattern applies to the given file (path relative to C:\Repo).
     [Theory]
@@ -469,5 +469,26 @@ public class FileSystemEditorConfigOptionsProviderTests
         // Second read — must pick up the updated content
         var opts2 = sut.GetEditorConfigOptionsByPath(file);
         Assert.True(opts2.GetBoolOption("gherkin_indent_steps", false));
+    }
+
+    [Fact]
+    public void Edited_file_is_reread_without_InvalidateCache()
+    {
+        // Visual Studio sends no watched-file events, so an edit must be picked up from the
+        // last-write time alone.
+        var root = Path.GetTempPath();
+        var ec   = Path.Combine(root, ".editorconfig");
+        var file = Path.Combine(root, "Login.feature");
+        var (sut, fs) = MakeProviderWithFs(new()
+        {
+            [ec] = "root = true\n[*.feature]\ngherkin_indent_steps = false\n"
+        });
+
+        Assert.False(sut.GetEditorConfigOptionsByPath(file).GetBoolOption("gherkin_indent_steps", true));
+
+        fs.File.WriteAllText(ec, "root = true\n[*.feature]\ngherkin_indent_steps = true\n");
+        fs.File.SetLastWriteTimeUtc(ec, DateTime.UtcNow.AddSeconds(1));
+
+        Assert.True(sut.GetEditorConfigOptionsByPath(file).GetBoolOption("gherkin_indent_steps", false));
     }
 }

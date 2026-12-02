@@ -15,8 +15,10 @@ public interface ISemanticTokensService
     SemanticTokensLegend Legend { get; }
 
     /// <summary>
-    /// Returns the cached encoded token data for the requested document version,
-    /// or <see langword="null"/> when no data is available yet.
+    /// Returns the encoded token data for the document's current tags, cached under the stamp of the
+    /// inputs those tags were derived from, or an empty token set when the document has no tags yet.
+    /// <paramref name="version"/> is the client version the request was made for; it is not part of
+    /// the cache key.
     /// </summary>
     Task<global::OmniSharp.Extensions.LanguageServer.Protocol.Models.SemanticTokens?> GetSemanticTokensAsync(DocumentUri uri, int version, CancellationToken cancellationToken = default);
 
@@ -25,8 +27,8 @@ public interface ISemanticTokensService
     /// current tags on every call (not cached — a range result is a subset of the full-document
     /// cache entry <see cref="GetSemanticTokensAsync"/> maintains, and caching every distinct
     /// viewport range would bloat that cache for no benefit).
-    /// Backs <c>textDocument/semanticTokens/range</c> — issue #471: this used to compute and
-    /// discard the entire document.
+    /// Backs <c>textDocument/semanticTokens/range</c>. Only the requested range is processed, not
+    /// the entire document.
     /// <para>
     /// Scoping is applied as early as the tag list allows: out-of-range tags are dropped up front,
     /// so sorting, overlap resolution and delta encoding all scale with the range's tag count
@@ -41,12 +43,4 @@ public interface ISemanticTokensService
         DocumentUri uri, int version,
         global::OmniSharp.Extensions.LanguageServer.Protocol.Models.Range range,
         CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Evicts any cached token result for <paramref name="uri"/>, forcing the next
-    /// <see cref="GetSemanticTokensAsync"/> call to re-encode from the current tags.
-    /// Call this whenever the document's tags are updated without a version bump
-    /// (e.g. after binding discovery completes for an already-open file).
-    /// </summary>
-    void InvalidateCache(DocumentUri uri);
 }

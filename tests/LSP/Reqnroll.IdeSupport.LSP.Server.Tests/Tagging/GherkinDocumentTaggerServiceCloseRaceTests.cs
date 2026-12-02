@@ -14,7 +14,7 @@ using Reqnroll.IdeSupport.LSP.Server.Workspace;
 namespace Reqnroll.IdeSupport.LSP.Server.Tests.Tagging;
 
 /// <summary>
-/// Issue #938: <see cref="GherkinDocumentTaggerService.ParseAsync"/> reads the open buffer, runs a
+/// <see cref="GherkinDocumentTaggerService.ParseAsync"/> reads the open buffer, runs a
 /// (potentially long) parse, then stores the resulting tags. The parse runs on the
 /// <see cref="Parsing.IParseCoordinator"/> lane, while <c>didClose</c> removes the buffer inline,
 /// so a close can land between the read and the store. These tests hold the parse open with a gate
@@ -27,7 +27,6 @@ public class GherkinDocumentTaggerServiceCloseRaceTests
     private readonly IDocumentBufferService        _bufferService        = new DocumentBufferService();
     private readonly IIdeSupportTagParser            _tagParser            = Substitute.For<IIdeSupportTagParser>();
     private readonly IProjectBindingRegistryLookup _registryLookup       = Substitute.For<IProjectBindingRegistryLookup>();
-    private readonly ISemanticTokensService         _semanticTokenService = Substitute.For<ISemanticTokensService>();
     private readonly IBindingMatchService          _bindingMatchService  = Substitute.For<IBindingMatchService>();
     private readonly ILspWorkspaceScopeManager     _scopeManager         = Substitute.For<ILspWorkspaceScopeManager>();
     private readonly IIdeSupportLogger               _logger               = Substitute.For<IIdeSupportLogger>();
@@ -44,7 +43,7 @@ public class GherkinDocumentTaggerServiceCloseRaceTests
 
         // Only the open-document parse (non-zero version) is gated; the closed-file scan parses
         // a version-0 snapshot read from disk and must run straight through.
-        _tagParser.Parse(Arg.Any<IGherkinTextSnapshot>(), Arg.Any<ProjectBindingRegistry>())
+        _tagParser.Parse(Arg.Any<IGherkinTextSnapshot>(), Arg.Any<ProjectBindingRegistry>(), Arg.Any<string>())
                   .Returns(call =>
                   {
                       if (call.Arg<IGherkinTextSnapshot>().Version != 0)
@@ -57,8 +56,9 @@ public class GherkinDocumentTaggerServiceCloseRaceTests
     }
 
     private GherkinDocumentTaggerService CreateSut() =>
-        new(_bufferService, _tagParser, _registryLookup, _semanticTokenService,
-            _bindingMatchService, _scopeManager, _logger, new FileSystemForIDE());
+        new(_bufferService, _tagParser, _registryLookup,
+            _bindingMatchService, _scopeManager, _logger, new FileSystemForIDE(),
+            new DocumentGenerations(), new ProjectConfigGenerations());
 
     /// <summary>Runs ParseAsync on another thread, simulates didClose while the parse is in flight, then lets the parse finish.</summary>
     private async Task ParseThenCloseMidParseAsync(GherkinDocumentTaggerService sut, DocumentUri uri, int version)
@@ -94,7 +94,6 @@ public class GherkinDocumentTaggerServiceCloseRaceTests
         await ParseThenCloseMidParseAsync(CreateSut(), uri, version: 3);
 
         _bindingMatchService.DidNotReceive().Store(Arg.Any<FeatureBindingMatchSet>());
-        _semanticTokenService.DidNotReceive().InvalidateCache(Arg.Any<DocumentUri>());
     }
 
     [Fact]
@@ -138,5 +137,24 @@ public class GherkinDocumentTaggerServiceCloseRaceTests
         {
             dir.Delete(recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task ParseAsync_completing_after_a_newer_change_does_not_attach_its_tags_to_the_newer_buffer()
+    {
+        var uri = DocumentUri.FromFileSystemPath("/workspace/race.feature");
+        _bufferService.Update(uri, 3, "Feature: old\n", generation: 1);
+        var sut = CreateSut();
+
+        var parse = Task.Run(() => sut.ParseAsync(uri, 3));
+        _parseStarted.Wait(GateTimeout).Should().BeTrue("ParseAsync must reach the tag parser");
+        _bufferService.Update(uri, 4, "Feature: new\n", generation: 2); // what didChange does
+        _releaseParse.Set();
+        await parse;
+
+        _bufferService.TryGet(uri, out var buffer).Should().BeTrue();
+        buffer!.Generation.Should().Be(2);
+        buffer.Tags.Should().BeNull("tags computed from the older text must not land on the newer buffer");
+        _bindingMatchService.DidNotReceive().Store(Arg.Any<FeatureBindingMatchSet>());
     }
 }

@@ -35,7 +35,7 @@ public sealed class CompletionContextResolver : ICompletionContextResolver
         ProjectBindingRegistry registry,
         string                 fallbackLanguage)
     {
-        var tags = _tagParser.Parse(snapshot, registry);
+        var tags = _tagParser.Parse(snapshot, registry, fallbackLanguage);
 
         var docTag     = tags.FirstOrDefault(t => t.Type == IdeSupportTagTypes.Document);
         var gherkinDoc = docTag?.Data as IdeSupportGherkinDocument;
@@ -53,7 +53,7 @@ public sealed class CompletionContextResolver : ICompletionContextResolver
         if (stepTag?.Data is IdeSupportGherkinStep cursorStep)
         {
             var snapshotLine = snapshot.GetLineFromLineNumber(cursorLine);
-            var cursorOffset = snapshotLine.Start + cursorChar;
+            var cursorOffset = ClampedCursorOffset(snapshotLine, cursorChar);
 
             // Gherkin Location.Column is 1-based; Keyword includes the trailing space.
             var stepTextStart = snapshotLine.Start
@@ -75,7 +75,7 @@ public sealed class CompletionContextResolver : ICompletionContextResolver
         // DefinitionLineKeyword tag spanning just the keyword and its colon (e.g. "Scenario:").
         // Once the cursor is at or past that span it's editing the block's free-text title, not
         // composing the keyword -- offering keyword completion there would suggest replacing the
-        // keyword and title with a new keyword, deleting both (issue #818). Mirrors the step case
+        // keyword and title with a new keyword, deleting both. Mirrors the step case
         // above, which stops offering keyword completion at the equivalent boundary
         // (stepTextStart) for the same reason.
         var definitionKeywordTag = tags.FirstOrDefault(t =>
@@ -85,7 +85,7 @@ public sealed class CompletionContextResolver : ICompletionContextResolver
         if (definitionKeywordTag is not null)
         {
             var snapshotLine = snapshot.GetLineFromLineNumber(cursorLine);
-            var cursorOffset = snapshotLine.Start + cursorChar;
+            var cursorOffset = ClampedCursorOffset(snapshotLine, cursorChar);
             if (cursorOffset >= definitionKeywordTag.Range.End)
                 return null;
         }
@@ -96,4 +96,8 @@ public sealed class CompletionContextResolver : ICompletionContextResolver
 
         return new KeywordCompletionContext(dialect, tokens);
     }
+
+    // A stale or out-of-range character position must not read past the line: clamp it to the line's text.
+    private static int ClampedCursorOffset(IGherkinTextSnapshotLine line, int cursorChar) =>
+        line.Start + Math.Max(0, Math.Min(cursorChar, line.GetText().TrimEnd('\r', '\n').Length));
 }

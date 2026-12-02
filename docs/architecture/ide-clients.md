@@ -89,8 +89,8 @@ sequenceDiagram
 | F5 Go to step definition | F12/Peek OOB (`definition`); the Reqnroll command is **Custom** (`reqnroll/findStepDefinitions`, QuickPick labelled by class, method and attribute) | **Custom**: `GoToDefinitionCommandFilter` takes over Edit.GoToDefinition and sends `findStepDefinitions`; several matches open Find All References titled after the step. Ctrl+hover underline only where a lookup finds a navigable binding | OOB via the generic Go To Definition | No |
 | F6 Define steps (code action) | OOB (quick fix) | OOB (`ScaffoldTrackingInterceptor` only registers the new file with the membership index) | OOB (Alt+Enter) | No |
 | F7/F8 Completion | OOB | OOB | OOB | **Yes**: completion workarounds for Visual Studio |
-| F9 Document outline | OOB (native Outline) | **Custom**: `reqnroll/documentSymbolHierarchical` + `GherkinNavigationBarSymbolService` / `IVsDropdownBarClient` (navigation-bar dropdowns). Visual Studio never sends `documentSymbol` | OOB on current Rider (native Structure view); older Rider has no outline | No |
-| F10 Code folding | OOB | OOB | Glue: `ReqnrollFeatureFoldingController` calls `foldingRange` and renders via `Editor.foldingModel` | No |
+| F9 Document outline | OOB (native Outline) | **Custom**: `reqnroll/documentSymbolHierarchical` + `GherkinNavigationBarSymbolService` / `IVsDropdownBarClient` (navigation-bar dropdowns). Visual Studio never sends `documentSymbol` | OOB from Rider 2025.3 (native Structure view); older Rider has no outline | No |
+| F10 Code folding | OOB | OOB | OOB from Rider 2025.2.2; before that glue: `ReqnrollFeatureFoldingController` calls `foldingRange` and renders via `Editor.foldingModel` (`NativeLspFolding` switches it off where the platform folds itself) | No |
 | F11 Document formatting | OOB | OOB | OOB (`lspFormattingSupport` override) | No |
 | F12 Table formatting (on type) | OOB (`editor.formatOnType`) | OOB | Glue: `ReqnrollFeatureOnTypeFormattingHandler` (a `typedHandler`) | No |
 | F13 Comment / uncomment | Glue: `workspace/executeCommand` `reqnroll.toggleComment` on Ctrl+/ | Glue: same request, via command-filter redirects on Edit.CommentSelection, UncommentSelection and ToggleLineComment | Glue: `ReqnrollCommentByLineCommentAction` overrides the platform action by ID so every keymap reaches it | No |
@@ -100,7 +100,7 @@ sequenceDiagram
 | F17 Go to hooks | Custom: `reqnroll/findHooks` + QuickPick | Custom + `NavigationPickerDialog` | Custom: `GoToHooksAction` | No |
 | F18 Step-usage CodeLens | OOB (native `CodeLensProvider`) | **Custom**: `StepCodeLensService` over `LspInterceptingPipe`; refresh via `reqnroll/refreshCodeLens` | Glue: `StepUsagesCodeVisionProvider` | **Yes**: refresh message |
 | F23 Inlay hints | OOB | OOB | Glue: `ReqnrollFeatureInlayHintsController` via `Editor.inlayModel` | No |
-| F24 Hook-match CodeLens (`.feature`) | Glue: `hookCodeLens.ts` provider; click reuses `findHooks` | **Custom**: classic CodeLens API (`HookCodeLensTaggerProvider` + data-point providers); out-of-process data points call back through `ICodeLensCallbackService` | Glue: `HookCodeVisionProvider` + `StepHooksCodeVisionProvider` | No |
+| F24 Hook-match CodeLens (`.feature`) | Glue: `hookCodeLens.ts` provider; click reuses `findHooks` | **Custom**: classic CodeLens API (`FeatureCodeLensTaggerProvider`, shared with the Run lens, + data-point providers); out-of-process data points call back through `ICodeLensCallbackService` | Glue: `HookCodeVisionProvider` + `StepHooksCodeVisionProvider` | No |
 | F25 Hook-binding match-count CodeLens (`.cs`) | Glue: shares the F18 provider; `goToMatchingScenarios.ts` | **Custom**: `HookMatchCountCodeLensProvider` (second `ICodeLensProvider`) | Glue via `StepUsagesCodeVisionProvider` dispatch | No |
 | F26 Run / outcomes | None of its own (C# Dev Kit); opt-in read-only outcome lens | **Custom**: classic CodeLens bridge to Test Explorer | Glue: `RunTestCodeVisionProvider` + own `dotnet test` | No |
 | F27 C# binding validation | OOB | OOB | OOB | No |
@@ -117,7 +117,62 @@ Why the tiers differ, in one place:
 - **Custom messages** exist where no standard method expresses the feature (hooks, unused definitions) or the
   workflow needs more than the standard result (rename's ambiguous-binding picker, `findStepDefinitions`).
 
-## 7. Pitfalls and design decisions
+## 7. IDE-owned settings
+
+The server uses none of LSP's configuration messages: no `initializationOptions`, no `workspace/configuration`, no
+`workspace/didChangeConfiguration`. This is deliberate. No setting the server reads is one that a user changes in the
+IDE while the server is running. The decision is in [design-decisions.md](design-decisions.md), section 10.
+
+### 7.1 Where a setting belongs
+
+Decide the channel from what needs the value and when, not from where the user sets it.
+
+| Kind of setting | Channel | Today |
+|---|---|---|
+| Only the client acts on it | The IDE's own settings UI. The server never sees it | Telemetry consent, `reqnroll.testOutcomes.enabled`, inlay-hint and CodeVision toggles |
+| The server needs it before `initialize`, or before its services are built | Command-line flag or environment variable | `--ide`, `--client-session-id`, `--server-session-id`, `--log-level`, `--protocol-log-level`, `--trace`, `REQNROLLVS_DEBUG` |
+| It describes the editor at the time of a request | The request's own parameters | Tab size and insert-spaces in `FormattingOptions` |
+| The build or the Reqnroll runtime reads it too | A project file, read from disk by the server | `reqnroll.json` and the other configuration files, `.editorconfig` |
+| The server needs it, and the user changes it while the server runs | A `reqnroll` settings section (7.3) | None |
+
+The flags must stay flags. Logging and the OmniSharp logger's minimum level are fixed when the service container is
+built. That happens before the handshake, and Visual Studio pushes projects through its side channel before
+`initialize`. `--trace` is only the starting value, because `$/setTrace` already changes it at runtime. The other
+`REQNROLL_*` environment variables the server reads are developer and test hooks, not user settings, and are
+documented with the features that read them.
+
+Log verbosity is the only setting a user is expected to change, and each client exposes it in its own way: VS Code's
+`reqnroll.trace.server` and `reqnroll.protocolLogLevel` (read at launch; the descriptions tell the user to reload),
+`REQNROLLVS_DEBUG` in all three IDEs, and the build configuration in Visual Studio and the dev sandbox in Rider.
+
+### 7.2 What each client supports
+
+| | `initializationOptions` | `workspace/configuration` (server pulls) | `workspace/didChangeConfiguration` (client pushes) |
+|---|---|---|---|
+| VS Code | Supported: `LanguageClientOptions.initializationOptions` | Advertised (`configuration: true`) | Advertised with dynamic registration. Sent through `synchronize.configurationSection`, or as a manual notification |
+| Rider | Supported: override `createInitializationOptions()` | Advertised (`configuration: true`). Answered by overriding `getWorkspaceConfiguration(ConfigurationItem)` | Not advertised. The plugin can send it with `LspServer.sendNotification` |
+| Visual Studio | Supported: `LanguageServerOptions.InitializationOptions` (VS.Extensibility), unused today. An interceptor on `LspInterceptingPipe` can also add it to `initialize` | Not advertised. An interceptor can consume the server's request and answer it | Advertised with dynamic registration. VS was never seen sending one; an interceptor can inject it |
+
+Sources: the `initialize` requests in the Visual Studio and VS Code inspector logs (November 2026), and the bytecode of
+`intellij.platform.lsp.jar` in Rider 2026.3 (`LspClientDescriptor`, and the default client capabilities), and the
+VS.Extensibility 17.14 reference for `LanguageServerOptions`. Check them
+again before relying on them; client defaults change between releases.
+
+Visual Studio is not the limiting client. Every message passes through `LspInterceptingPipe`, so the extension can
+add, answer or inject any of these messages without VS's cooperation.
+
+### 7.3 If a runtime setting is needed
+
+Use one `reqnroll` section with the same schema in every client, each client mapping its own settings UI onto it. The
+client sends the section in `initializationOptions` and pushes the whole section again in the `settings` member of
+`workspace/didChangeConfiguration` when it changes. All three clients can do that today, Visual Studio through an
+interceptor. Do not make the server depend on `workspace/configuration`: Visual Studio would need an interceptor to
+answer it, and a push carries the same information without a round trip.
+
+Project configuration files stay out of this section. The Reqnroll generator and runtime read them from disk too, so
+each client parsing and pushing them would duplicate the loaders in three languages.
+
+## 8. Pitfalls and design decisions
 
 1. **Do not move IDE conditionals into handlers.** Put a client quirk in `IdeBehaviours`, so handlers branch on a
    named behaviour. See [server-protocol.md](server-protocol.md).
@@ -129,7 +184,7 @@ Why the tiers differ, in one place:
 4. **Keep a client's custom code to the minimum the platform forces.** Client-side logic is the hardest to test
    automatically; push behaviour into the server where it can be specified with `.feature` specs.
 
-## 8. Known limitations
+## 9. Known limitations
 
 - Visual Studio does not advertise rename change annotations, so renames apply silently where VS Code and Rider show a
   grouped preview.
@@ -137,7 +192,7 @@ Why the tiers differ, in one place:
 - Rider has no Debug action for scenarios and no native Unit Tests window presence.
 - VS Code has no run affordance of its own.
 
-## 9. Testing
+## 10. Testing
 
 | Layer | Where |
 |---|---|

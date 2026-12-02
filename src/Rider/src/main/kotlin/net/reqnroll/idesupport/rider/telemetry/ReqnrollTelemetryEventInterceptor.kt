@@ -1,14 +1,16 @@
 package net.reqnroll.idesupport.rider.telemetry
 
+import com.intellij.openapi.project.Project
 import com.intellij.platform.lsp.api.LspServerNotificationsHandler
 import net.reqnroll.idesupport.rider.logging.ReqnrollDebugLogger
+import net.reqnroll.idesupport.rider.navigation.GoToStepDefinitionTelemetry
 
 /**
  * Delegates every [LspServerNotificationsHandler] callback straight through to Rider's own
  * platform-provided [handler], except [telemetryEvent] — there it also forwards the event to
  * [RiderTelemetryTransmitter], mirroring what VS's `TelemetryEventInterceptor.cs` and VS Code's
  * `telemetry.ts` already do for the standard `telemetry/event` notification (see
- * `LspTelemetryService.cs`) — Rider previously had no consumer for it at all (issue #255).
+ * `LspTelemetryService.cs`) — Rider has no built-in consumer for it.
  *
  * `telemetryEvent` is confirmed (by fetching the pinned platform version, 2024.3.5 / branch `243`,
  * from JetBrains/intellij-community's public mirror) to be part of `LspServerNotificationsHandler`
@@ -50,6 +52,7 @@ internal fun parseTelemetryEvent(raw: Any): ParsedTelemetryEvent? {
 }
 
 class ReqnrollTelemetryEventInterceptor(
+    private val project: Project,
     private val handler: LspServerNotificationsHandler,
 ) : LspServerNotificationsHandler by handler {
     override fun telemetryEvent(`object`: Any) {
@@ -58,7 +61,11 @@ class ReqnrollTelemetryEventInterceptor(
             if (parsed == null) {
                 ReqnrollDebugLogger.verbose("ReqnrollTelemetryEventInterceptor: telemetry/event without eventName; dropping.")
             } else {
-                RiderTelemetryTransmitter.transmit(parsed.eventName, parsed.properties)
+                val transmit = { name: String, props: Map<String, Any?> ->
+                    RiderTelemetryTransmitter.transmit(project, name, props)
+                }
+                transmit(parsed.eventName, parsed.properties)
+                GoToStepDefinitionTelemetry.onServerEvent(parsed.eventName, parsed.properties, transmit = transmit)
             }
         } catch (ex: Exception) {
             ReqnrollDebugLogger.verbose("ReqnrollTelemetryEventInterceptor: error forwarding telemetry/event.", ex)

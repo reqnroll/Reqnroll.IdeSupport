@@ -6,7 +6,10 @@ import com.intellij.openapi.editor.Document
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.TextRange
 import net.reqnroll.idesupport.rider.codevision.StepUsagesCodeVisionProvider
+import net.reqnroll.idesupport.rider.lsp.LspRequestResult
 import net.reqnroll.idesupport.rider.lsp.ReqnrollRequestSender
+import net.reqnroll.idesupport.rider.lsp.map
+import net.reqnroll.idesupport.rider.lsp.valueOrNull
 import net.reqnroll.idesupport.rider.lsp.protocol.ScenarioTestTargetItem
 import org.eclipse.lsp4j.DocumentSymbol
 import org.eclipse.lsp4j.SymbolKind
@@ -14,7 +17,7 @@ import net.reqnroll.idesupport.rider.lsp.localPathToLspUri
 
 /**
  * Shared lens-computation logic for [RunTestCodeVisionProvider] — mirrors
- * [net.reqnroll.idesupport.rider.codevision.HookLensSupport]'s shape (Test-Runner-Integration-Design ("Run and Debug per IDE" and "Recognising a failed step"), issue #262):
+ * [net.reqnroll.idesupport.rider.codevision.HookLensSupport]'s shape (Test-Runner-Integration-Design ("Run and Debug per IDE" and "Recognising a failed step"):
  * fetch scenario/Outline ranges via the standard `textDocument/documentSymbol` request (see [net.reqnroll.idesupport.rider.lsp.ReqnrollRequestSender.documentSymbol]),
  * then resolve each one's generated test method(s) via the new custom `reqnroll/resolveTestTargets`
  * request. No PSI is used anywhere in this chain — see [RunTestCodeVisionProvider]'s doc comment for
@@ -44,14 +47,14 @@ internal object RunLensSupport {
      * lens renders on (see `DocumentSymbolHandler.cs`'s `ToSymbolKind`, the same mapping VS's
      * `RunTestCodeLensService.CollectContainerNodes` uses). Mirror of [collectMethodSymbols]'s
      * shape for the container half of the run lens. `internal` so it's unit-testable without a
-     * platform fixture.
+     * platform fixture. With [rulesOnly], Features are left out.
      */
-    internal fun collectContainerSymbols(symbols: List<DocumentSymbol>): List<DocumentSymbol> {
+    internal fun collectContainerSymbols(symbols: List<DocumentSymbol>, rulesOnly: Boolean = false): List<DocumentSymbol> {
         val result = mutableListOf<DocumentSymbol>()
         for (symbol in symbols) {
-            if (symbol.kind == SymbolKind.Module || symbol.kind == SymbolKind.Namespace) result.add(symbol)
+            if (symbol.kind == SymbolKind.Namespace || (!rulesOnly && symbol.kind == SymbolKind.Module)) result.add(symbol)
             val children = symbol.children
-            if (!children.isNullOrEmpty()) result.addAll(collectContainerSymbols(children))
+            if (!children.isNullOrEmpty()) result.addAll(collectContainerSymbols(children, rulesOnly))
         }
         return result
     }
@@ -64,28 +67,32 @@ internal object RunLensSupport {
      *
      * The symbol-tree walk itself runs on every call — `computeCodeVision` is invoked by IntelliJ's
      * platform on its own schedule (edits, file open, etc.) with no way for this plugin to ask for
-     * only the visible range (issue #495's platform survey). What's skipped per call is the
+     * only the visible range. What's skipped per call is the
      * `reqnroll/resolveTestTargets` RPC: [RunTestTargetCache] reuses the previous resolution for any
      * scenario whose identity (kind + name) hasn't changed since the last walk, so a large feature
      * file only pays the RPC cost for scenarios that actually changed, not the whole document every
      * time.
      *
-     * Feature/Rule header lines additionally get a "Run Scenarios" entry (issue #744): the same
+     * Feature/Rule header lines additionally get a "Run Scenarios" entry: the same
      * walk collects Module-kind (Feature) and Namespace-kind (Rule) nodes (including Rules nested
      * inside Features) and resolves each one's whole contained scenario set in a single
      * `reqnroll/resolveContainerTestTargets` call, cached under the same (uri, line) identity rule
      * as scenarios.
+     *
+     * With [rulesOnly], only Rule lines get an entry: Rider's own test gutter marks
+     * ([BackendTestGutterMarks]) run the Feature and its scenarios, and Rider has no test element for a Rule.
      */
     fun computeEntries(
         project: Project,
         document: Document,
         filePath: String,
         providerId: String,
+        rulesOnly: Boolean = false,
     ): List<Pair<TextRange, CodeVisionEntry>> {
         val uri = localPathToLspUri(filePath)
-        val symbols = ReqnrollRequestSender.documentSymbol(project, uri) ?: return emptyList()
-        val scenarioSymbols = collectMethodSymbols(symbols)
-        val containerSymbols = collectContainerSymbols(symbols)
+        val symbols = ReqnrollRequestSender.documentSymbol(project, uri).valueOrNull() ?: return emptyList()
+        val scenarioSymbols = if (rulesOnly) emptyList() else collectMethodSymbols(symbols)
+        val containerSymbols = collectContainerSymbols(symbols, rulesOnly)
         if (scenarioSymbols.isEmpty() && containerSymbols.isEmpty()) return emptyList()
 
         val result = mutableListOf<Pair<TextRange, CodeVisionEntry>>()
@@ -95,17 +102,7 @@ internal object RunLensSupport {
             val startLine = selectionRange.start.line
             if (startLine < 0 || startLine >= document.lineCount) continue
 
-            val identity = "${symbol.detail}|${symbol.name}"
-            val targets = RunTestTargetCache.get(uri, startLine, identity) ?: run {
-                val response = ReqnrollRequestSender.resolveTestTargets(
-                    project, uri,
-                    selectionRange.start.line, selectionRange.start.character,
-                    selectionRange.end.line, selectionRange.end.character,
-                )
-                val resolved = response?.targets.orEmpty()
-                RunTestTargetCache.put(uri, startLine, identity, resolved)
-                resolved
-            }
+            val targets = scenarioTargets(project, uri, symbol)
             if (targets.isEmpty()) continue
             resolvedScenarios.add(ScenarioRunTarget(startLine, targets))
 
@@ -114,7 +111,7 @@ internal object RunLensSupport {
             result.add(TextRange(offset, offset) to entry)
         }
 
-        // "Run Scenarios" lenses on Feature/Rule header lines (issue #744): resolve every
+        // "Run Scenarios" lenses on Feature/Rule header lines: resolve every
         // contained scenario in one container request per block. symbol.range (the block's full
         // body) goes to the server — the same choice VS's RunTestCodeLensService makes, since the
         // handler resolves every scenario/Outline tag fully contained within the range given —
@@ -129,15 +126,13 @@ internal object RunLensSupport {
             // reasoning as VS's `container:{Kind}|{Name}` lens key) — prefixed so a container's
             // identity can never collide with a scenario's `detail|name` at the same line.
             val identity = "container:${symbol.kind}|${symbol.name}"
-            val targets = RunTestTargetCache.get(uri, startLine, identity) ?: run {
+            val targets = RunTestTargetCache.getOrResolve(uri, startLine, identity) {
                 val response = ReqnrollRequestSender.resolveContainerTestTargets(
                     project, uri,
                     range.start.line, range.start.character,
                     range.end.line, range.end.character,
                 )
-                val resolved = response?.targets.orEmpty()
-                RunTestTargetCache.put(uri, startLine, identity, resolved)
-                resolved
+                cacheableTargets(response.map { it?.targets })
             }
             if (targets.isEmpty()) continue
 
@@ -149,6 +144,34 @@ internal object RunLensSupport {
         }
         return result
     }
+
+    /**
+     * The generated test method(s) of one scenario/Outline [symbol] (which has a selection range), from
+     * [RunTestTargetCache] while the scenario's identity (kind + name) is unchanged, otherwise resolved with
+     * `reqnroll/resolveTestTargets` and cached. Empty when none resolve (not built yet), or when no response came
+     * back, which is not cached.
+     */
+    fun scenarioTargets(project: Project, uri: String, symbol: DocumentSymbol): List<ScenarioTestTargetItem> {
+        val selectionRange = symbol.selectionRange ?: return emptyList()
+        val startLine = selectionRange.start.line
+        val identity = "${symbol.detail}|${symbol.name}"
+        return RunTestTargetCache.getOrResolve(uri, startLine, identity) {
+            val response = ReqnrollRequestSender.resolveTestTargets(
+                project, uri,
+                selectionRange.start.line, selectionRange.start.character,
+                selectionRange.end.line, selectionRange.end.character,
+            )
+            cacheableTargets(response.map { it?.targets })
+        }
+    }
+
+    /**
+     * The targets to cache from a resolve request: the answer's targets (none for a `null` answer), or `null` when
+     * the request failed, so a server error, timeout or missing server is never cached as "no tests" and the next
+     * lens pass asks again. `internal` for testability.
+     */
+    internal fun cacheableTargets(result: LspRequestResult<List<ScenarioTestTargetItem>>): List<ScenarioTestTargetItem>? =
+        (result as? LspRequestResult.Success)?.let { it.value.orEmpty() }
 
     /**
      * Builds the CodeVision entry for one resolved scenario — or, with [isContainer], the
@@ -176,7 +199,7 @@ internal object RunLensSupport {
 
     /**
      * Renders the lens title — the singular "Run" for a scenario, the plural "Run Scenarios" for a
-     * Feature/Rule container (issue #744), each prefixed with the cached last-run outcome glyph the
+     * Feature/Rule container, each prefixed with the cached last-run outcome glyph the
      * same way. `internal` so it's unit-testable without a platform fixture.
      */
     internal fun renderTitle(outcome: RunOutcome?, isContainer: Boolean = false): String {
@@ -190,8 +213,8 @@ internal object RunLensSupport {
     }
 
     /**
-     * Summarizes the failed row(s) from [result]'s per-row detail (LSP-server outcome pipeline,
-     * #700/#702) for the lens tooltip — the plain [title] alone doesn't say *which* Scenario
+     * Summarizes the failed row(s) from [result]'s per-row detail (LSP-server outcome pipeline)
+     * for the lens tooltip — the plain [title] alone doesn't say *which* Scenario
      * Outline row failed or on what step. Falls back to [title] verbatim when [result] has no rows
      * (a TRX-sourced fallback result, or no run yet), same as before this detail existed.
      * `internal` so it's unit-testable without a platform fixture.

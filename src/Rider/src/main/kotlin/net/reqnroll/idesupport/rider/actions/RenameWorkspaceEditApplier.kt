@@ -27,15 +27,15 @@ object RenameWorkspaceEditApplier {
      * read-only file only failed when its own turn came to be written - *after* earlier documents
      * in the same `WorkspaceEdit` had already been mutated - leaving a half-applied rename, and the
      * exception propagated out of [apply] so the caller's `renameApplied=false` report was never
-     * sent and the server's staged update hung (issue #995). The write is additionally wrapped by
+     * sent and the server's staged update hung. The write is additionally wrapped by
      * [applyGuarded] so any other mid-apply failure (offset out of range, I/O error) also returns
      * `false` instead of propagating.
      *
      * @return `true` only when [edit] touches at least one URI and **every** one of them resolved
      *   to a `Document` and had its edits applied. An empty edit, or any edit whose document could
-     *   not be resolved, returns `false` (issue #989): the caller must not tell the server the
+     *   not be resolved, returns `false`: the caller must not tell the server the
      *   rename was applied, or it commits a staged registry update for an edit that never reached a
-     *   file - the failure mode #670's `renameApplied` was added to prevent.
+     *   file - the failure mode `renameApplied` exists to prevent.
      */
     fun apply(project: Project, edit: WorkspaceEdit): Boolean {
         val byUri = editsByUri(edit)
@@ -46,10 +46,11 @@ object RenameWorkspaceEditApplier {
             write = {
                 var allApplied = false
                 WriteCommandAction.runWriteCommandAction(project) {
-                    allApplied = applyEditsByUri(byUri, ::documentForUri, ::applyEdits)
+                    allApplied = applyEditsByUri(byUri, ::documentForUri, ::applyEdits, project)
                 }
                 allApplied
             },
+            project = project,
         )
     }
 
@@ -61,13 +62,13 @@ object RenameWorkspaceEditApplier {
      * lambdas, without a platform `Project` fixture - Rider's project services refuse to initialize
      * in a bare fixture project (see `ReqnrollFeatureFileTypeRegistrationTest`).
      */
-    internal fun applyGuarded(ensureWritable: () -> Boolean, write: () -> Boolean): Boolean {
+    internal fun applyGuarded(ensureWritable: () -> Boolean, write: () -> Boolean, project: Project? = null): Boolean {
         if (!ensureWritable()) return false
         return try {
             write()
         } catch (e: Exception) {
             ReqnrollDebugLogger.warn(
-                "RenameWorkspaceEditApplier: applying the rename failed; reporting applied=false", e)
+                "RenameWorkspaceEditApplier: applying the rename failed; reporting applied=false", e, project = project)
             false
         }
     }
@@ -84,6 +85,7 @@ object RenameWorkspaceEditApplier {
         byUri: Map<String, List<TextEdit>>,
         resolveDocument: (String) -> T?,
         applyForDocument: (T, List<TextEdit>) -> Unit,
+        project: Project? = null,
     ): Boolean {
         if (byUri.isEmpty()) return false
 
@@ -92,7 +94,7 @@ object RenameWorkspaceEditApplier {
             val document = resolveDocument(uri)
             if (document == null) {
                 ReqnrollDebugLogger.warn(
-                    "RenameWorkspaceEditApplier: could not resolve document for $uri")
+                    "RenameWorkspaceEditApplier: could not resolve document for $uri", project = project)
                 allApplied = false
                 continue
             }
@@ -124,7 +126,7 @@ object RenameWorkspaceEditApplier {
 
         ReqnrollDebugLogger.warn(
             "RenameWorkspaceEditApplier: refusing to apply rename; read-only target file(s): " +
-                status.readonlyFiles.joinToString { it.path })
+                status.readonlyFiles.joinToString { it.path }, project = project)
         return false
     }
 
@@ -137,14 +139,14 @@ object RenameWorkspaceEditApplier {
 
     /**
      * [documentForUri] without the VFS refresh — for reading a [Document.modificationStamp] to
-     * compare against a previously captured one (issue #671, R4).
+     * compare against a previously captured one.
      *
      * `refreshAndFindFileByPath` performs a synchronous VFS refresh, and a refresh that decides the
      * file changed on disk makes `FileDocumentManager` reload the document, which assigns a **new
      * modification stamp even when the content is byte-identical**. Using it on both sides of a
      * staleness comparison therefore manufactures the very "the file changed" verdict the
      * comparison exists to detect — a false positive that discarded the user's rename and left the
-     * server's binding registry describing a step that exists in no file (issue #670). Bind-mounted
+     * server's binding registry describing a step that exists in no file. Bind-mounted
      * workspaces (the Rider devcontainer's Windows-host mount) make this markedly more likely,
      * since their mtimes are not reliably stable.
      *
@@ -191,6 +193,9 @@ object RenameWorkspaceEditApplier {
      * to the server (unlike VS Code, which explicitly enables `documentChanges`, or VS, which the
      * server special-cases to the legacy shape via `IdeBehaviours.AppliesRenameResponseEditNatively`).
      *
+     * Only plain `TextEdit`s are kept. A `SnippetTextEdit` (LSP 3.18) is dropped: the language server implements
+     * LSP 3.17 and never sends one, and its snippet text is not literal text that could be applied as is.
+     *
      * `internal` so it's unit-testable with plain LSP4J POJOs, without a platform `Document` fixture.
      */
     internal fun editsByUri(edit: WorkspaceEdit): Map<String, List<TextEdit>> {
@@ -199,7 +204,10 @@ object RenameWorkspaceEditApplier {
             return documentChanges
                 .filter { it.isLeft }
                 .map { it.left }
-                .groupBy({ it.textDocument.uri }, { it.edits })
+                .groupBy(
+                    { it.textDocument.uri },
+                    { documentEdit -> documentEdit.edits.filter { it.isLeft }.map { it.left } },
+                )
                 .mapValues { (_, editLists) -> editLists.flatten() }
         }
 

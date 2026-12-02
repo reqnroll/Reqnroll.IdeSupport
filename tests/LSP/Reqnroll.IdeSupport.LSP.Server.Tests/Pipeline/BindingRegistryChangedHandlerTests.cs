@@ -13,6 +13,7 @@ using Reqnroll.IdeSupport.LSP.Server.Pipeline;
 using Reqnroll.IdeSupport.LSP.Server.Tagging;
 using Reqnroll.IdeSupport.LSP.Server.Tests.Discovery;
 using Reqnroll.IdeSupport.LSP.Server.Workspace;
+using Reqnroll.IdeSupport.LSP.Core.Documents;
 using Reqnroll.IdeSupport.LSP.Core.Workspace;
 
 namespace Reqnroll.IdeSupport.LSP.Server.Tests.Pipeline;
@@ -35,10 +36,11 @@ public class BindingRegistryChangedHandlerTests : IDisposable
     private readonly ICSharpBindingDiscoveryService _csharpDiscovery = Substitute.For<ICSharpBindingDiscoveryService>();
     private readonly IFeatureRescanDebouncer      _rescanDebouncer = Substitute.For<IFeatureRescanDebouncer>();
     // Real implementation, not a mock: ReparseOpenFilesAsync now schedules each buffer's reparse
-    // through this instead of awaiting it inline (issue #471), so tests need it to actually run.
+    // through this instead of awaiting it inline, so tests need it to actually run.
     private readonly IParseCoordinator     _parseCoordinator = new ParseCoordinator(Substitute.For<IIdeSupportLogger>());
     private readonly IIdeSupportLogger              _logger        = Substitute.For<IIdeSupportLogger>();
     private readonly IFileSystemForIDE            _fileSystem    = new FileSystemForIDE();
+    private readonly IDocumentGenerations         _documentGenerations = new DocumentGenerations();
 
     private readonly IIdeSupportLogger _ideLogger = Substitute.For<IIdeSupportLogger>();
     private readonly LspIdeScope     _ideScope;
@@ -64,7 +66,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         // ScanClosedFileAsync must return a completed Task (NSubstitute default for Task
         // void is already CompletedTask, but be explicit here for clarity).
         _taggerService.ScanClosedFileAsync(
-                Arg.Any<DocumentUri>(), Arg.Any<string>(), Arg.Any<LspReqnrollProject>())
+                Arg.Any<DocumentUri>(), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>())
             .Returns(Task.CompletedTask);
         // ParseAsync: NSubstitute returns Task.FromResult(null) by default — that is fine
         // since the handler discards the return value.
@@ -82,7 +84,11 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         => CreateSut(_clientIde);
 
     private BindingRegistryChangedHandler CreateSut(ClientIdeContext clientIde)
-        => new(_bufferService, _csharpFileTextCache, _taggerService, _scopeManager, _languageServer, clientIde, _reparser, _csharpDiscovery, _rescanDebouncer, _parseCoordinator, _logger, _fileSystem);
+        => new(_csharpFileTextCache, _scopeManager, _languageServer, clientIde, _csharpDiscovery,
+            new ProjectFeatureFileReconciler(
+                _bufferService, _taggerService, _scopeManager, _languageServer, clientIde, _reparser,
+                _rescanDebouncer, _parseCoordinator, _logger, _fileSystem, _documentGenerations),
+            _logger, _fileSystem);
 
     // ── Closed-file scanning — index-driven (baseline received) ───────────────
 
@@ -102,9 +108,50 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             CancellationToken.None);
 
         await _taggerService.Received(1).ScanClosedFileAsync(
-            Arg.Is<DocumentUri>(u => FilePathMatches(u, f1)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>());
+            Arg.Is<DocumentUri>(u => FilePathMatches(u, f1)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
         await _taggerService.Received(1).ScanClosedFileAsync(
-            Arg.Is<DocumentUri>(u => FilePathMatches(u, f2)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>());
+            Arg.Is<DocumentUri>(u => FilePathMatches(u, f2)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
+    }
+
+    [Fact]
+    public async Task Membership_baseline_scans_the_indexed_closed_files_like_a_replacement()
+    {
+        // A baseline is not a registry change, but everything derived before it used incomplete
+        // ownership, so it gets the same full reconcile: the closed files now come from the index.
+        var f1 = Path.Combine(_projectFolder,  "A.feature");
+        var f2 = Path.Combine(_externalFolder, "Linked.feature");
+        File.WriteAllText(f1, "Feature: A\n");
+        File.WriteAllText(f2, "Feature: Linked\n");
+
+        _scopeManager.HasBaselineForProject(_project).Returns(true);
+        _scopeManager.GetIndexedFeatureFiles(_project).Returns(new[] { f1, f2 });
+
+        await CreateSut().Handle(
+            new ProjectMembershipBaselineReceivedNotification(_project),
+            CancellationToken.None);
+
+        await _taggerService.Received(1).ScanClosedFileAsync(
+            Arg.Is<DocumentUri>(u => FilePathMatches(u, f1)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
+        await _taggerService.Received(1).ScanClosedFileAsync(
+            Arg.Is<DocumentUri>(u => FilePathMatches(u, f2)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
+    }
+
+    [Fact]
+    public async Task ScanAllFeatureFiles_passes_each_files_current_content_generation()
+    {
+        var f1 = Path.Combine(_projectFolder, "A.feature");
+        File.WriteAllText(f1, "Feature: A\n");
+        var uri = DocumentUri.FromFileSystemPath(f1);
+        _documentGenerations.Bump(uri.ToString());
+        _documentGenerations.Bump(uri.ToString());
+
+        _scopeManager.HasBaselineForProject(_project).Returns(true);
+        _scopeManager.GetIndexedFeatureFiles(_project).Returns(new[] { f1 });
+
+        await CreateSut().Handle(new BindingRegistryReplacedNotification(_project), CancellationToken.None);
+
+        await _taggerService.Received(1).ScanClosedFileAsync(
+            Arg.Is<DocumentUri>(u => FilePathMatches(u, f1)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), 2);
     }
 
     [Fact]
@@ -122,7 +169,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             CancellationToken.None);
 
         await _taggerService.Received(1).ScanClosedFileAsync(
-            Arg.Is<DocumentUri>(u => FilePathMatches(u, linked)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>());
+            Arg.Is<DocumentUri>(u => FilePathMatches(u, linked)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
     }
 
     [Fact]
@@ -142,12 +189,12 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             CancellationToken.None);
 
         await _taggerService.Received(1).ScanClosedFileAsync(
-            Arg.Is<DocumentUri>(u => FilePathMatches(u, f1)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>());
+            Arg.Is<DocumentUri>(u => FilePathMatches(u, f1)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
         await _taggerService.DidNotReceive().ScanClosedFileAsync(
-            Arg.Is<DocumentUri>(u => FilePathMatches(u, f2)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>());
+            Arg.Is<DocumentUri>(u => FilePathMatches(u, f2)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
     }
 
-    // ── Closed-file scan bound (issue #580) ───────────────────────────────────
+    // ── Closed-file scan bound ───────────────────────────────────
 
     [Fact]
     public async Task ScanAllFeatureFiles_caps_at_the_configured_file_limit_and_logs_a_warning()
@@ -155,7 +202,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         // One more file than the cap allows -- confirms the cap is exclusive (exactly N
         // scanned, not N-1 or unbounded) without needing a workspace anywhere near real
         // stress-corpus size to prove it.
-        var cap = BindingRegistryChangedHandler.MaxClosedFeatureFilesPerScan;
+        var cap = ProjectFeatureFileReconciler.MaxClosedFeatureFilesPerScan;
         var paths = new List<string>(cap + 1);
         for (var i = 0; i < cap + 1; i++)
         {
@@ -172,7 +219,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             CancellationToken.None);
 
         await _taggerService.Received(cap).ScanClosedFileAsync(
-            Arg.Any<DocumentUri>(), Arg.Any<string>(), Arg.Any<LspReqnrollProject>());
+            Arg.Any<DocumentUri>(), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
         // LogWarning is an extension method over ILogger.Log(LogMessage) -- not itself
         // substitutable -- so the assertion goes through the underlying interface member.
         _logger.Received(1).Log(Arg.Is<LogMessage>(m =>
@@ -184,9 +231,9 @@ public class BindingRegistryChangedHandlerTests : IDisposable
     [Fact]
     public async Task ScanAllFeatureFiles_stops_gracefully_when_the_token_is_already_cancelled()
     {
-        // Issue #580: this loop previously called ThrowIfCancellationRequested(), which would
+        // Cancellation must break out of just the closed-file scan, not throw: a throw would
         // unwind the whole Handle call and skip the open-file reparse and code-lens refresh
-        // below it. It now breaks out of just the closed-file scan instead, so the rest of
+        // below it. This way the rest of
         // Handle still runs regardless of whether the scan finished, was capped, or was
         // cancelled -- open files matter more to the user than a closed-file usage-count refresh.
         var f = Path.Combine(_projectFolder, "A.feature");
@@ -200,7 +247,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
 
         await act.Should().NotThrowAsync();
         await _taggerService.DidNotReceive().ScanClosedFileAsync(
-            Arg.Any<DocumentUri>(), Arg.Any<string>(), Arg.Any<LspReqnrollProject>());
+            Arg.Any<DocumentUri>(), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
         _languageServer.Received(1).SendNotification(
             "reqnroll/refreshCodeLens", Arg.Any<RefreshCodeLensParams>());
     }
@@ -220,7 +267,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             CancellationToken.None);
 
         await _taggerService.Received(1).ScanClosedFileAsync(
-            Arg.Is<DocumentUri>(u => FilePathMatches(u, featureFile)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>());
+            Arg.Is<DocumentUri>(u => FilePathMatches(u, featureFile)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
     }
 
     [Fact]
@@ -236,7 +283,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             CancellationToken.None);
 
         await _taggerService.DidNotReceive().ScanClosedFileAsync(
-            Arg.Any<DocumentUri>(), Arg.Any<string>(), Arg.Any<LspReqnrollProject>());
+            Arg.Any<DocumentUri>(), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
 
         project.Dispose();
     }
@@ -261,7 +308,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
 
         // Already open → ScanClosedFileAsync must NOT be called.
         await _taggerService.DidNotReceive().ScanClosedFileAsync(
-            Arg.Any<DocumentUri>(), Arg.Any<string>(), Arg.Any<LspReqnrollProject>());
+            Arg.Any<DocumentUri>(), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
     }
 
     // ── Open-file reparsing ───────────────────────────────────────────────────
@@ -287,16 +334,16 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             CancellationToken.None);
 
         // ReparseOpenFilesAsync now schedules each buffer's reparse through
-        // IParseCoordinator instead of awaiting it inline (issue #471).
+        // IParseCoordinator instead of awaiting it inline.
         await _parseCoordinator.WaitForReadyAsync(ownedUri, CancellationToken.None);
-        await _reparser.Received(1).ReparseOpenDocumentAsync(ownedUri, Arg.Any<int?>(), Arg.Any<CancellationToken>());
-        await _reparser.DidNotReceive().ReparseOpenDocumentAsync(foreignUri, Arg.Any<int?>(), Arg.Any<CancellationToken>());
+        await _reparser.Received(1).ReparseIfOpenAsync(ownedUri, Arg.Any<CancellationToken>());
+        await _reparser.DidNotReceive().ReparseIfOpenAsync(foreignUri, Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task ReparseOpenFiles_skips_a_linked_file_whose_primary_owner_is_another_project()
     {
-        // Issue #554: a feature file linked into a second project is owned by both, but an open
+        // A feature file linked into a second project is owned by both, but an open
         // document's match set is computed against — and stored under — its PRIMARY owner only, so
         // the linking project's registry change must not drive a second, identical reparse.
         var linkedUri = DocumentUri.FromFileSystemPath(Path.Combine(_projectFolder, "Linked.feature"));
@@ -333,7 +380,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             CancellationToken.None);
 
         await _parseCoordinator.WaitForReadyAsync(linkedUri, CancellationToken.None);
-        await _reparser.Received(1).ReparseOpenDocumentAsync(linkedUri, Arg.Any<int?>(), Arg.Any<CancellationToken>());
+        await _reparser.Received(1).ReparseIfOpenAsync(linkedUri, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -355,8 +402,8 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             CancellationToken.None);
 
         await _parseCoordinator.WaitForReadyAsync(inFolderUri, CancellationToken.None);
-        await _reparser.Received(1).ReparseOpenDocumentAsync(inFolderUri, Arg.Any<int?>(), Arg.Any<CancellationToken>());
-        await _reparser.DidNotReceive().ReparseOpenDocumentAsync(outsideUri, Arg.Any<int?>(), Arg.Any<CancellationToken>());
+        await _reparser.Received(1).ReparseIfOpenAsync(inFolderUri, Arg.Any<CancellationToken>());
+        await _reparser.DidNotReceive().ReparseIfOpenAsync(outsideUri, Arg.Any<CancellationToken>());
     }
 
     // ── IsFullReplacement = false does not trigger closed-file scan ───────────
@@ -373,7 +420,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             CancellationToken.None);
 
         await _taggerService.DidNotReceive().ScanClosedFileAsync(
-            Arg.Any<DocumentUri>(), Arg.Any<string>(), Arg.Any<LspReqnrollProject>());
+            Arg.Any<DocumentUri>(), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
         _scopeManager.DidNotReceive().GetIndexedFeatureFiles(Arg.Any<LspReqnrollProject>());
     }
 
@@ -383,8 +430,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
     public async Task Handle_fullReplacement_sends_codeLens_refresh_for_non_vs_client()
     {
         var nonVsIde = new ClientIdeContext("vscode");
-        var sut = new BindingRegistryChangedHandler(
-            _bufferService, _csharpFileTextCache, _taggerService, _scopeManager, _languageServer, nonVsIde, _reparser, _csharpDiscovery, _rescanDebouncer, _parseCoordinator, _logger, _fileSystem);
+        var sut = CreateSut(nonVsIde);
 
         _scopeManager.HasBaselineForProject(_project).Returns(true);
         _scopeManager.GetIndexedFeatureFiles(_project).Returns(Array.Empty<string>());
@@ -414,8 +460,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
     public async Task Handle_incremental_does_not_send_codeLens_refresh_even_for_non_vs_client()
     {
         var nonVsIde = new ClientIdeContext("vscode");
-        var sut = new BindingRegistryChangedHandler(
-            _bufferService, _csharpFileTextCache, _taggerService, _scopeManager, _languageServer, nonVsIde, _reparser, _csharpDiscovery, _rescanDebouncer, _parseCoordinator, _logger, _fileSystem);
+        var sut = CreateSut(nonVsIde);
 
         _scopeManager.HasBaselineForProject(_project).Returns(true);
         _scopeManager.GetIndexedFeatureFiles(_project).Returns(Array.Empty<string>());
@@ -465,8 +510,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
     public async Task Handle_incremental_debounced_action_rescans_and_refreshes_codeLens()
     {
         var nonVsIde = new ClientIdeContext("vscode");
-        var sut = new BindingRegistryChangedHandler(
-            _bufferService, _csharpFileTextCache, _taggerService, _scopeManager, _languageServer, nonVsIde, _reparser, _csharpDiscovery, _rescanDebouncer, _parseCoordinator, _logger, _fileSystem);
+        var sut = CreateSut(nonVsIde);
 
         var featureFile = Path.Combine(_projectFolder, "A.feature");
         File.WriteAllText(featureFile, "Feature: A\n");
@@ -486,7 +530,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         await capturedRescan!(CancellationToken.None);
 
         await _taggerService.Received(1).ScanClosedFileAsync(
-            Arg.Is<DocumentUri>(u => FilePathMatches(u, featureFile)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>());
+            Arg.Is<DocumentUri>(u => FilePathMatches(u, featureFile)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
         _languageServer.Client.Received(1).SendRequest("workspace/codeLens/refresh");
     }
 
@@ -509,7 +553,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             CancellationToken.None);
 
         // notify: false -- Handle's own ReparseOpenFilesAsync already reparses and notifies
-        // unconditionally once RediscoverCsFilesAsync returns (issue #471).
+        // unconditionally once RediscoverCsFilesAsync returns.
         await _csharpDiscovery.Received(1).UpdateFromSourceForProjectAsync(
             project,
             Arg.Is<string>(p => PathEq(p, stepsPath)),
@@ -563,7 +607,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
 
         // Reconciled exactly once, with the BUFFER text — not the on-disk text. notify: false --
         // Handle's own ReparseOpenFilesAsync already reparses and notifies unconditionally once
-        // RediscoverCsFilesAsync returns (issue #471).
+        // RediscoverCsFilesAsync returns.
         await _csharpDiscovery.Received(1).UpdateFromSourceForProjectAsync(
             project,
             Arg.Is<string>(p => PathEq(p, openPath)),
@@ -645,7 +689,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         project.Dispose();
     }
 
-    // ── Removed-binding-file cleanup (issue #94) ──────────────────────────────
+    // ── Removed-binding-file cleanup ──────────────────────────────
 
     [Fact]
     public async Task Handle_removes_bindings_for_deleted_binding_file()
@@ -655,7 +699,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         _scopeManager.GetIndexedFeatureFiles(_project).Returns(Array.Empty<string>());
 
         await CreateSut().Handle(
-            new ProjectBindingFilesRemovedNotification(_project, new[] { deletedPath }),
+            new ProjectMembershipDeltaAppliedNotification(_project, new[] { deletedPath }),
             CancellationToken.None);
 
         await _csharpDiscovery.Received(1).UpdateFromSourceForProjectAsync(
@@ -668,11 +712,10 @@ public class BindingRegistryChangedHandlerTests : IDisposable
     [Fact]
     public async Task Handle_with_empty_removed_paths_is_a_safe_no_op()
     {
-        // Issue #577: removal now lives entirely behind ProjectBindingFilesRemovedNotification's
-        // own handler, so an empty Paths collection (rather than the type simply not being
-        // published at all) must still be a safe no-op, not a throw.
+        // Every applied delta is published, most of them without removed binding files, so an
+        // empty RemovedBindingPaths must purge nothing.
         var act = async () => await CreateSut().Handle(
-            new ProjectBindingFilesRemovedNotification(_project, Array.Empty<string>()),
+            new ProjectMembershipDeltaAppliedNotification(_project, Array.Empty<string>()),
             CancellationToken.None);
 
         await act.Should().NotThrowAsync();
@@ -693,11 +736,60 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             .Returns<Task>(_ => throw new InvalidOperationException("boom"));
 
         await CreateSut().Handle(
-            new ProjectBindingFilesRemovedNotification(_project, new[] { badPath, goodPath }),
+            new ProjectMembershipDeltaAppliedNotification(_project, new[] { badPath, goodPath }),
             CancellationToken.None);
 
         await _csharpDiscovery.Received(1).UpdateFromSourceForProjectAsync(
             _project, goodPath, string.Empty, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Delta_purges_removed_binding_files_before_reparsing_open_feature_files()
+    {
+        // The purge and the reparse run in one handler, so the reparse always sees the purged
+        // registry; nothing depends on the order two separate notifications are handled in.
+        var deletedPath = Path.Combine(_projectFolder, "DeletedSteps.cs");
+        var openUri     = DocumentUri.FromFileSystemPath(Path.Combine(_projectFolder, "Open.feature"));
+        _bufferService.All.Returns(new[] { new DocumentBuffer(openUri, 1, "Feature: Open\n") });
+        _scopeManager.HasBaselineForProject(_project).Returns(true);
+        _scopeManager.GetProjectsForUri(openUri).Returns(new[] { _project });
+        _scopeManager.GetIndexedFeatureFiles(_project).Returns(Array.Empty<string>());
+
+        var purged = false;
+        var purgedBeforeReparse = false;
+        _csharpDiscovery
+            .UpdateFromSourceForProjectAsync(_project, deletedPath, string.Empty, Arg.Any<CancellationToken>())
+            .Returns(_ => { purged = true; return Task.CompletedTask; });
+        _reparser
+            .ReparseIfOpenAsync(openUri, Arg.Any<CancellationToken>())
+            .Returns(_ => { purgedBeforeReparse = purged; return Task.CompletedTask; });
+
+        await CreateSut().Handle(
+            new ProjectMembershipDeltaAppliedNotification(_project, new[] { deletedPath }),
+            CancellationToken.None);
+        await _parseCoordinator.WaitForReadyAsync(openUri, CancellationToken.None);
+
+        await _reparser.Received(1).ReparseIfOpenAsync(openUri, Arg.Any<CancellationToken>());
+        purgedBeforeReparse.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Delta_without_removed_binding_files_still_reparses_open_feature_files()
+    {
+        // A delta can re-attribute an already-open buffer (e.g. a Solution Explorer rename), so it
+        // reconciles the project's feature files even when it removed no binding file.
+        var openUri = DocumentUri.FromFileSystemPath(Path.Combine(_projectFolder, "Renamed.feature"));
+        _bufferService.All.Returns(new[] { new DocumentBuffer(openUri, 1, "Feature: Renamed\n") });
+        _scopeManager.HasBaselineForProject(_project).Returns(true);
+        _scopeManager.GetProjectsForUri(openUri).Returns(new[] { _project });
+        _scopeManager.GetIndexedFeatureFiles(_project).Returns(Array.Empty<string>());
+
+        await CreateSut().Handle(
+            new ProjectMembershipDeltaAppliedNotification(_project, Array.Empty<string>()),
+            CancellationToken.None);
+        await _parseCoordinator.WaitForReadyAsync(openUri, CancellationToken.None);
+
+        await _reparser.Received(1).ReparseIfOpenAsync(openUri, Arg.Any<CancellationToken>());
     }
 
     // ── Code-lens refresh signal after full replacement ──────────────────────

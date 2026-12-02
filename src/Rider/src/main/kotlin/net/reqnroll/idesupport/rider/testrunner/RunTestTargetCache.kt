@@ -4,12 +4,12 @@ import net.reqnroll.idesupport.rider.lsp.protocol.ScenarioTestTargetItem
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Per-(uri, line) cache of resolved `reqnroll/resolveTestTargets` results (issue #495).
+ * Per-(uri, line) cache of resolved `reqnroll/resolveTestTargets` results.
  *
  * Unlike VS's classic CodeLens (async per-line data points) and VS Code's `CodeLensProvider`
  * (`provideCodeLenses` + lazy `resolveCodeLens`), IntelliJ's `CodeVisionProvider.computeCodeVision`
  * has no visible-range parameter and no per-entry resolve phase — it's always asked for the *whole*
- * document, every time CodeVision recomputes (issue #495's platform survey). Rider therefore can't
+ * document, every time CodeVision recomputes. Rider therefore can't
  * skip resolving off-screen scenarios the way the other two clients now do; the only lever available
  * is skipping the RPC itself for a scenario whose *identity* hasn't changed since the last recompute.
  *
@@ -34,6 +34,25 @@ internal object RunTestTargetCache {
     /** Records the resolved [targets] for (uri, line) under [identity], for [get] to reuse until that identity changes or the cache is invalidated. */
     fun put(uri: String, line: Int, identity: String, targets: List<ScenarioTestTargetItem>) {
         entries[Key(uri, line)] = Entry(identity, targets)
+    }
+
+    /**
+     * Returns the cached targets for (uri, line) under [identity], or calls [resolve] and caches what it returns.
+     * [resolve] returns null when no answer came back (no running server, timeout, error): the result is then
+     * empty for this call only and nothing is cached, so the next recompute asks again instead of serving an
+     * empty list until the next `reqnroll/refreshCodeLenses`. An empty list from [resolve] is a real answer
+     * (not built yet, or no matching test) and is cached like any other.
+     */
+    fun getOrResolve(
+        uri: String,
+        line: Int,
+        identity: String,
+        resolve: () -> List<ScenarioTestTargetItem>?,
+    ): List<ScenarioTestTargetItem> {
+        get(uri, line, identity)?.let { return it }
+        val resolved = resolve() ?: return emptyList()
+        put(uri, line, identity, resolved)
+        return resolved
     }
 
     /** Drops every cached line for [uri] — real staleness signal, e.g. the file's bindings changed underneath an unchanged scenario name. */

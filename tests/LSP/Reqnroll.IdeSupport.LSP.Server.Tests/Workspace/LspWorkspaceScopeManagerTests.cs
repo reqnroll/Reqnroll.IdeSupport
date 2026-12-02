@@ -1,4 +1,5 @@
-﻿using MediatR;
+﻿using Reqnroll.IdeSupport.Common.Configuration.Model;
+using MediatR;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.LSP.Server.Telemetry;
 using Reqnroll.IdeSupport.LSP.Server.Workspace;
@@ -121,8 +122,10 @@ public class LspWorkspaceScopeManagerTests : IDisposable
     public void GetConfigurationProviderForUri_returns_fallback_when_no_workspace_covers_uri()
     {
         var uri = DocumentUri.FromFileSystemPath(Path.Combine(_root1, "a.feature"));
-        // No workspace opened — should fall back to ProjectSystemIdeSupportConfigurationProvider
-        _sut.GetConfigurationProviderForUri(uri).Should().NotBeNull();
+        // No workspace opened: the built-in defaults apply.
+        var configuration = _sut.GetConfigurationProviderForUri(uri).GetConfiguration();
+
+        configuration.DefaultFeatureLanguage.Should().Be(IdeSupportConfiguration.FallbackFeatureLanguage);
     }
 
     // ── Dispose ───────────────────────────────────────────────────────────────
@@ -138,7 +141,7 @@ public class LspWorkspaceScopeManagerTests : IDisposable
         _sut.GetScopeForUri(uri).Should().BeNull();
     }
 
-    // ── OpenProject telemetry (issue #581 finding 2) ──────────────────────────
+    // ── OpenProject telemetry ──────────────────────────
 
     private ReqnrollProjectLoadedParams ProjectParams(string root, string projectFileName = "Proj.csproj")
         => new()
@@ -150,7 +153,7 @@ public class LspWorkspaceScopeManagerTests : IDisposable
             TargetFrameworkMoniker = ".NETCoreApp,Version=v8.0"
         };
 
-    // ── Shared projects (issue #735) ──────────────────────────────────────────
+    // ── Shared projects ──────────────────────────────────────────
 
     [Fact]
     public async Task HandleProjectLoadedAsync_ignores_a_shared_project()
@@ -210,76 +213,5 @@ public class LspWorkspaceScopeManagerTests : IDisposable
         }, CancellationToken.None);
 
         _sut.GetProjectsForUri(DocumentUri.FromFileSystemPath(featurePath)).Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task HandleProjectLoadedAsync_emits_OpenProject_telemetry_for_a_newly_discovered_project()
-    {
-        var telemetry = Substitute.For<ILspTelemetryService>();
-        var sut = new LspWorkspaceScopeManager(_ideScope, _logger, _mediator, telemetry);
-
-        await sut.HandleProjectLoadedAsync(ProjectParams(_root1), CancellationToken.None);
-
-        telemetry.Received(1).SendEvent(
-            "OpenProject command executed", Arg.Any<Dictionary<string, object?>>());
-
-        sut.Dispose();
-    }
-
-    [Theory]
-    [InlineData("Proj.csproj", "CSharp")]
-    [InlineData("Proj.vbproj", "VB")]
-    [InlineData("Proj.fsproj", "FSharp")]
-    public async Task HandleProjectLoadedAsync_OpenProject_telemetry_carries_the_project_profile(
-        string projectFileName, string expectedLanguage)
-    {
-        // Issue #846: the profile is emitted server-side so VS Code and Rider get it too.
-        var telemetry = Substitute.For<ILspTelemetryService>();
-        var sut = new LspWorkspaceScopeManager(_ideScope, _logger, _mediator, telemetry);
-
-        await sut.HandleProjectLoadedAsync(ProjectParams(_root1, projectFileName), CancellationToken.None);
-
-        telemetry.Received(1).SendEvent(
-            "OpenProject command executed",
-            Arg.Is<Dictionary<string, object?>>(p =>
-                ".NETCoreApp,Version=v8.0".Equals(p["ProjectTargetFramework"]) &&
-                expectedLanguage.Equals(p["ProgrammingLanguage"]) &&
-                p.Keys.Count == 3));
-
-        sut.Dispose();
-    }
-
-    [Fact]
-    public async Task HandleProjectLoadedAsync_does_not_re_emit_OpenProject_telemetry_for_a_re_sent_load()
-    {
-        // VS re-sends projectLoaded after every successful build (issue #542) -- that is a
-        // rebuild signal, not a second "project opened" event.
-        var telemetry = Substitute.For<ILspTelemetryService>();
-        var sut = new LspWorkspaceScopeManager(_ideScope, _logger, _mediator, telemetry);
-
-        await sut.HandleProjectLoadedAsync(ProjectParams(_root1), CancellationToken.None);
-        telemetry.ClearReceivedCalls();
-
-        await sut.HandleProjectLoadedAsync(ProjectParams(_root1), CancellationToken.None);
-
-        telemetry.DidNotReceive().SendEvent(
-            "OpenProject command executed", Arg.Any<Dictionary<string, object?>>());
-
-        sut.Dispose();
-    }
-
-    [Fact]
-    public async Task HandleProjectLoadedAsync_reports_a_null_feature_file_count_before_the_membership_baseline_arrives()
-    {
-        var telemetry = Substitute.For<ILspTelemetryService>();
-        var sut = new LspWorkspaceScopeManager(_ideScope, _logger, _mediator, telemetry);
-
-        await sut.HandleProjectLoadedAsync(ProjectParams(_root1), CancellationToken.None);
-
-        telemetry.Received(1).SendEvent(
-            "OpenProject command executed",
-            Arg.Is<Dictionary<string, object?>>(p => p["FeatureFileCount"] == null));
-
-        sut.Dispose();
     }
 }

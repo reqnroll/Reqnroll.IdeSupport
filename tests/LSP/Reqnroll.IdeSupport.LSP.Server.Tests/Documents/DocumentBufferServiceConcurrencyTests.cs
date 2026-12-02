@@ -1,12 +1,13 @@
+using Reqnroll.IdeSupport.LSP.Core.Matching;
 using Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
 
 namespace Reqnroll.IdeSupport.LSP.Server.Tests.Documents;
 
 /// <summary>
-/// Issue #568: <see cref="DocumentBufferService"/> is the open-document buffer map every
+/// <see cref="DocumentBufferService"/> is the open-document buffer map every
 /// <c>didChange</c>/<c>didClose</c>/read handler touches concurrently from the thread pool — the
-/// single most concurrency-exposed class in the server, per the audit that raised this issue.
+/// most concurrency-exposed class in the server.
 /// These tests exercise concurrent callers rather than the sequential-only coverage in
 /// <see cref="DocumentBufferServiceTests"/>.
 /// </summary>
@@ -56,8 +57,8 @@ public class DocumentBufferServiceConcurrencyTests
             var tagsB = new List<IdeSupportTag>();
 
             using var gate = new Barrier(2);
-            var t1 = Task.Run(() => { gate.SignalAndWait(); sut.UpdateTags(uri, tagsA); });
-            var t2 = Task.Run(() => { gate.SignalAndWait(); sut.UpdateTags(uri, tagsB); });
+            var t1 = Task.Run(() => { gate.SignalAndWait(); sut.UpdateTags(uri, new DerivationStamp(0, 0, 0), tagsA); });
+            var t2 = Task.Run(() => { gate.SignalAndWait(); sut.UpdateTags(uri, new DerivationStamp(0, 0, 0), tagsB); });
             await Task.WhenAll(t1, t2);
 
             // Whichever write "won", TryGet must observe a complete, self-consistent buffer:
@@ -79,7 +80,7 @@ public class DocumentBufferServiceConcurrencyTests
     [Fact]
     public async Task Concurrent_UpdateTags_and_Remove_for_the_same_uri_never_leave_a_ghost_buffer()
     {
-        // Issue #938: whichever of a racing UpdateTags/Remove pair runs first, the document is
+        // Whichever of a racing UpdateTags/Remove pair runs first, the document is
         // closed afterwards, so no buffer may survive.
         var uri = MakeUri(0);
         var ghostAt = -1;
@@ -90,7 +91,7 @@ public class DocumentBufferServiceConcurrencyTests
             sut.Update(uri, 1, "Feature: X\n");
 
             using var gate = new Barrier(2);
-            var t1 = Task.Run(() => { gate.SignalAndWait(); sut.UpdateTags(uri, new List<IdeSupportTag>()); });
+            var t1 = Task.Run(() => { gate.SignalAndWait(); sut.UpdateTags(uri, new DerivationStamp(0, 0, 0), new List<IdeSupportTag>()); });
             var t2 = Task.Run(() => { gate.SignalAndWait(); sut.Remove(uri); });
             await Task.WhenAll(t1, t2);
 

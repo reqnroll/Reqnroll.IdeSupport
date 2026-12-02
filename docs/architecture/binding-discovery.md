@@ -200,6 +200,72 @@ Examples:
 | `[Scope] [Scope(Tag="@web")]` | one unrestricted, `@web` | `null` |
 | `[Scope(Tag="@web", Feature="Checkout")]` | one entry | one scope, both required |
 
+### 6.8 Method identity
+
+The Connector attaches a `MethodIdentity` to every step definition and hook it can describe: the declaring assembly's
+display name and the method's documentation-comment ID (`M:MyApp.Steps.Add(System.Int32,System.Int32)`), in the forms
+Roslyn reads natively (`AssemblyIdentity.TryParseDisplayName`, `DocumentationCommentId.GetSymbolsForDeclarationId`).
+The wire `Method` (`Steps.Add(Int32)`) carries only the short declaring-type name, so it cannot tell same-named classes
+in different namespaces apart; the identity can.
+
+- **Where it comes from.** `DocumentationCommentIdBuilder` builds the ID from dnlib metadata, located by the binding's
+  metadata token. It loads no types, so the .NET and .NET Framework connectors behave the same and a missing parameter
+  type's assembly cannot make it throw. The token is cross-checked against the reported declaring type.
+- **What has none.** Methods Reqnroll never binds: generic methods, methods of generic types, special-name methods, and
+  parameter types with no ID form (function pointers, generic parameters). Closed generic parameter types
+  (`List<Book>`, `int?`) do get one, since step argument transformations produce them. Bindings in an assembly with no
+  file behind it (loaded from bytes, emitted at run time, inside a single-file bundle) have none either, since dnlib reads
+  the file; computing the identity by reflection inside the test assembly's load context would cover them, but they are
+  deliberately out of scope. The supported external shapes, a DLL referenced by path and a NuGet package, are both
+  loaded from files.
+- **Never a reason to fail.** Any error computing an identity leaves that binding without one; discovery goes on.
+  Older connectors and the Roslyn path send none, and `BindingImporter` treats a malformed identity as absent.
+- **Consumers.** `BindingImporter` shares a `ProjectBindingImplementation` between the bindings of one method by
+  identity when present (by the wire `Method` otherwise), and `GroupByAttribute` keeps identified methods apart. The
+  implementation exposes it as `ProjectBindingImplementation.Identity`.
+- **Source backfill.** `ConnectorDiscoveryService` re-parses each binding's source file to anchor it on its method
+  declaration and attribute. `MethodIdentityMatcher` narrows the methods with the binding's name to the one the
+  identity describes (namespace-qualified declaring type, then parameter count, then parameter types by normalized
+  simple name), so overloads and same-named methods of other classes in the file are no longer anchored on the first
+  declaration. A narrowing step that would leave nothing is skipped, since the source may have changed since the build.
+- **Rename.** `RenameBindingIdentity` names the method by its identity, so a disambiguation between same-named methods
+  in different namespaces finds the picked binding again.
+
+### 6.9 Non-literal attribute arguments
+
+Roslyn discovery reads attribute arguments from syntax, so it evaluates only string literals (regular, verbatim, raw),
+`int` literals for a hook `Order` (optionally signed), and hook tags written out in place as separate arguments or as an
+array. `StepDefinitionFileParser.ReadString` is tri-state: **absent** (not given, or the `null` literal), **resolved**,
+or **unresolved** (a `const`, `nameof(...)`, a concatenation, an interpolated string). An unresolved argument is
+recorded in `ProjectBinding.Unresolved`, never treated as absent:
+
+| Argument | Unresolved effect |
+|---|---|
+| Step expression | No regex at all (never the method-name regex). The binding is invalid and matches nothing. |
+| `[Scope]` `Tag` / `Feature` / `Scenario` | The binding is invalid; dropping the value would widen the scope. |
+| Hook tag | The hook is invalid; dropping it would make a tagged hook look untagged. |
+| Hook `Order` | The hook stays valid and sorts with the default order. |
+
+An unresolved binding carries no `Error`: nothing is wrong with the user's code, and the near-miss lookup only reads
+`Error`. The "undefined step" diagnostic is therefore **not** suppressed for steps such a binding might match. A
+genuinely undefined step stays visible; a step bound through a constant shows as undefined until the first build.
+
+**Carry-over.** `ProjectBindingRegistry.ReplaceBindings` passes the freshly parsed bindings through
+`UnresolvedArgumentCarryOver`, which fills each unresolved argument from the binding it replaces, keeping the fresh
+locations and line numbers. A parsed binding is paired with a replaced one of the same method identity (as in the
+supersede check) and step type or hook type. A known expression claims the replaced binding with the same expression;
+unknown ones take the rest, one with one, or several in attribute-line order when every leftover has a distinct line.
+Hooks pair one with one only. A value is taken only when the replaced binding is valid and its value for that argument
+came from the compiled assembly (`ProjectBinding.CompiledValues`: all arguments for a Connector binding, none for a
+parsed one, the carried ones after a carry-over). So a literal the user has just replaced with a constant is never
+kept as that constant's value. If the constant itself is edited, the carried value is stale until the next build.
+
+The carried value is the last *successful* build's. A build that fails produces no new assembly (a failed rebuild
+removes it, and the Connector logs "Output assembly not found"; a failed incremental build leaves the old one,
+whose hash still matches), so the registry keeps the last Connector run, and every reconciliation carries its values
+again. A constant that has been deleted therefore keeps its binding valid until a build succeeds. This is accepted:
+detecting it would mean resolving constants from source, which Roslyn discovery deliberately does not attempt.
+
 ## 7. Pitfalls and design decisions
 
 1. **One binding per attribute is a contract.** The CodeLens handlers, `FindMatchingScenariosHandler` and the rename
@@ -236,3 +302,5 @@ Examples:
 | Parser, scope normalizer, importer, scope parity (`ScopeParityTests`) | `tests/LSP/Reqnroll.IdeSupport.LSP.Core.Tests/Bindings`, plus `…LSP.Connector.Tests` |
 | Discovery service, routing, gating, provider | `tests/LSP/Reqnroll.IdeSupport.LSP.Server.Tests/Discovery` |
 | Roslyn and reflection end to end through a simulated client | `tests/LSP/Reqnroll.IdeSupport.LSP.Server.Specs/Features/Discovery`, using `…Specs.BindingsFixture` |
+| Connector for each kind of target framework (net481, net8.0, net10.0), and a multi-targeted project announced with one framework and then another | `…Specs/Features/Discovery/TargetFrameworkDiscovery.feature`, using the fixture's build for each framework |
+| External binding assemblies (DLL by path, NuGet package) | `…Specs/Features/Navigation/ExternalBindingNavigation.feature`, using `…Specs.ExternalBindingsFixture` |

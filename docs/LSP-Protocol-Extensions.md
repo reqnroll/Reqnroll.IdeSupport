@@ -37,8 +37,8 @@ these DTOs don't implement OmniSharp's `IRequest` marker interfaces).
 | Method | Params | Response | Notes |
 |---|---|---|---|
 | `reqnroll/findStepUsages` | standard `ReferenceParams` | `FindStepUsagesResponse` — isBinding, locations[] (uri, startLine/Char, endLine/Char, stepText?, keyword?, scenarioName?, projectName?, featureName?, ruleName?) | Distinct from `textDocument/references` because the server needs to return `null` (three-state result) and per-location `stepText` from the in-memory snapshot, which the standard method can't carry |
-| `reqnroll/findHooks` | `FindHooksParams : TextDocumentPositionParams` + `ownLevelOnly` | `FindHooksResponse` — hooks[] (uri, startLine/Char, hookType, hookOrder, methodName) | |
-| `reqnroll/findStepDefinitions` | standard `TextDocumentPositionParams` | `FindStepDefinitionsResponse` — items[] (same item shape as `findUnusedStepDefinitions`; projectName always null) | Issue #757. Same bindings as `textDocument/definition`, plus class/method/expression and unresolved-source rows, for the Visual Studio results window and the VS Code "Go to Step Definition" QuickPick |
+| `reqnroll/findHooks` | `FindHooksParams : TextDocumentPositionParams` + `ownLevelOnly` + `includeUnresolved` | `FindHooksResponse` — hooks[] (uri, startLine/Char, hookType, hookOrder, methodName, isResolved, methodIdentity?) | `includeUnresolved` (Visual Studio's Go to Hooks only) adds hooks with no local source as entries with an empty `uri`, `isResolved: false` and a `methodIdentity` to navigate by; without it they are left out |
+| `reqnroll/findStepDefinitions` | standard `TextDocumentPositionParams` | `FindStepDefinitionsResponse` — items[] (same item shape as `findUnusedStepDefinitions`, plus `methodIdentity?`; projectName always null) | Issue #757. Same bindings as `textDocument/definition`, plus class/method/expression and unresolved-source rows (including bindings that record no source at all but carry a `methodIdentity`), for the Visual Studio results window and the VS Code "Go to Step Definition" QuickPick |
 | `reqnroll/findMatchingScenarios` | standard `TextDocumentPositionParams` | `FindMatchingScenariosResponse` — scenarios[] (uri, startLine/Char, scenarioName, isOutline) | |
 | `reqnroll/resolveTestTargets` | `ResolveTestTargetsParams` — textDocument, range | `ResolveTestTargetsResponse` — targets[] (declaringTypeFullName, methodName, isParameterized, rowArguments?, rowIndex?) | Issue #262 (test-runner integration) |
 | `reqnroll/findUnusedStepDefinitions` | empty params | `FindUnusedStepDefinitionsResponse` — items[] (projectName?, className?, methodName?, bindingExpression?, stepDefinitionType?, sourceFile?, isResolved, recordedSourceFile?, sourceLine, sourceChar) | |
@@ -51,6 +51,10 @@ these DTOs don't implement OmniSharp's `IRequest` marker interfaces).
 |---|---|---|
 | `reqnroll/refreshCodeLens` | `RefreshCodeLensParams` — projectName, isFullReplacement | VS only ([`IdeBehaviours.UsesCustomCodeLensRefresh`](../src/LSP/Reqnroll.IdeSupport.LSP.Core/Ide/IdeBehaviours.cs)); other IDEs get the standard `workspace/codeLens/refresh` request instead — see [`CodeLensRefreshRequester.cs:29`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Features/CodeLens/CodeLensRefreshRequester.cs) |
 | `reqnroll/semanticTokens` | `PublishSemanticTokensParams` — uri, version, data[] | Push path used because VS doesn't reliably pull semantic tokens; VS Code and Rider pull via the standard `textDocument/semanticTokens/*` requests and ignore this push |
+| `reqnroll/logMessage` | standard `LogMessageParams` — type (1 Error … 4 Log), message | All IDEs. A message for the user's Reqnroll output pane (VS "Reqnroll" Output Window pane, VS Code "Reqnroll" channel, Rider Reqnroll tool window), sent through [`ClientOutputLog`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Logging/ClientOutputLog.cs); today only for a failed connector discovery run. The standard `window/logMessage` is not used because every client routes it to a generic language-server channel. Handled by VS's [`ServerLogMessageInterceptor`](../src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/LspInterception/ServerLogMessageInterceptor.cs), VS Code's [`serverLogMessages.ts`](../src/VSCode/src/lsp/serverLogMessages.ts) and Rider's [`ReqnrollLsp4jClient`](../src/Rider/src/main/kotlin/net/reqnroll/idesupport/rider/lsp/ReqnrollLsp4jClient.kt) |
+| `reqnroll/reqnrollProjectDetected` | none | All IDEs. Sent once per server process (clients reset their telemetry gate whenever they start a new one, so every server must report again), after the handshake, when the first project that uses Reqnroll is reported (by package reference, `Reqnroll.dll` in the output folder, or `ide.reqnroll.isReqnrollProject`), from [`ReqnrollProjectPresenceNotifier`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Workspace/ReqnrollProjectPresenceNotifier.cs). Each client holds its telemetry, and computes its extension-loaded and daily-use events, only once this arrives, so a solution without Reqnroll sends no telemetry other than errors, server start failures, install and upgrade (see `docs/Telemetry-Events-Inventory.md` §1). Handled by VS's [`ReqnrollProjectDetectedInterceptor`](../src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/LspInterception/ReqnrollProjectDetectedInterceptor.cs), VS Code's [`reqnrollProjectGate.ts`](../src/VSCode/src/reqnrollProjectGate.ts) and Rider's [`ReqnrollLsp4jClient`](../src/Rider/src/main/kotlin/net/reqnroll/idesupport/rider/lsp/ReqnrollLsp4jClient.kt) |
+| `reqnroll/renameNotApplied` | `RenameNotAppliedParams` — uri, message | VS only. Sent when VS answers the rename edit pushed after the `textDocument/rename` response with `applied: false`, or the push fails, so the step was not renamed (see [`RenamePostApplyCoordinator.cs`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Features/Rename/RenamePostApplyCoordinator.cs)). VS's [`RenameNotAppliedInterceptor`](../src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/LspInterception/RenameNotAppliedInterceptor.cs) shows the message in the same dialog as a refused rename. Other IDEs apply the edit themselves and report a failure on their own |
+| `reqnroll/copyToClipboard` | `{ text }` | All IDEs. Text for the IDE clipboard, sent by [`CopyStepDefinitionsHandler`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Features/CodeActions/CopyStepDefinitionsHandler.cs) when the user picks a "Copy step definition(s) to clipboard" quick fix. LSP has no clipboard API and the server cannot write the clipboard itself, so the client does the copy. Handled by VS's [`CopyToClipboardInterceptor`](../src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/LspInterception/CopyToClipboardInterceptor.cs), VS Code's [`serverClipboard.ts`](../src/VSCode/src/lsp/serverClipboard.ts) and Rider's [`ServerClipboard`](../src/Rider/src/main/kotlin/net/reqnroll/idesupport/rider/lsp/ServerClipboard.kt) (via `ReqnrollLsp4jClient`) |
 
 ### Client coverage
 
@@ -73,17 +77,22 @@ these DTOs don't implement OmniSharp's `IRequest` marker interfaces).
 are `ITableDataSource.SourceTypeIdentifier` values for VS's Find Results window — internal VS
 plumbing, never serialized over LSP.
 
+`"reqnroll/testOutcomes/ingestRun"` is a perf-recorder label (`InternalLspMethodNames.TestOutcomesIngestRun`)
+for ingesting one test run. It is never sent over LSP. It keeps the `reqnroll/` form because the operation-latency
+telemetry queries filter on it.
+
 ## 2. Standard LSP messages carrying custom content
 
-No standard request/response DTO has extra top-level properties bolted on — the server uses
-OmniSharp's stock models unmodified everywhere. The customization instead lives entirely inside
-the protocol's own designated extensible slots:
+Apart from one Visual Studio field (below), no standard request/response DTO has extra top-level
+properties bolted on — the server uses OmniSharp's stock models unmodified. The customization
+instead lives inside the protocol's own designated extensible slots:
 
 | Standard message | Extension point | Custom content |
 |---|---|---|
 | `textDocument/codeLens` → `codeLens/resolve` | `CodeLens.data` | `{kind: "stepUsage" \| "hookMatchCount", uri, bindingId, sourceFile, sourceLine, sourceColumn}` — see [`StepCodeLensHandler.cs:146`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Features/CodeLens/StepCodeLensHandler.cs), [`HookMatchCountCodeLensHandler.cs:166`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Features/CodeLens/HookMatchCountCodeLensHandler.cs) |
 | `textDocument/codeLens` | `Command.command` + `arguments` | Custom command ids `reqnroll.findStepUsages`, `reqnroll.noStepUsages`, `reqnroll.goToHooks`, `reqnroll.goToMatchingScenarios`, `reqnroll.noMatchingScenarios`, with positional `[uri, line, col, ...]` args. Client-executed directly, not routed through `workspace/executeCommand` |
-| `textDocument/codeAction` | `CodeAction.command` | Acceptance-signal commands the client runs after applying the action's edit and forwards to the server via `workspace/executeCommand`: `reqnroll.defineStepsTriggered` (args `[targetFileUri]`) and `reqnroll.insertKeywordTriggered` (no args) — see [`DefineStepsActionBuilder.cs`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Features/CodeActions/DefineStepsActionBuilder.cs), [`ParserErrorActionBuilder.cs`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Features/CodeActions/ParserErrorActionBuilder.cs) |
+| `textDocument/codeAction` | `CodeAction.command` | Acceptance-signal commands the client runs after applying the action's edit and forwards to the server via `workspace/executeCommand`: `reqnroll.defineStepsTriggered` (args `[targetFileUri]`) and `reqnroll.insertKeywordTriggered` (no args). The "Copy step definition(s) to clipboard" action has no edit, only `reqnroll.copyStepDefinitions` (args `[text]`), which the server answers with `reqnroll/copyToClipboard` — see [`DefineStepsActionBuilder.cs`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Features/CodeActions/DefineStepsActionBuilder.cs), [`ParserErrorActionBuilder.cs`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Features/CodeActions/ParserErrorActionBuilder.cs) |
+| `textDocument/codeAction` (Visual Studio only) | `CodeAction._vs_priority` | Visual Studio's own field, read by its LSP client. Visual Studio ignores the response order and `isPreferred`, and sorts the lightbulb by this number (higher first; a missing value sorts after 2 and before 1) and then by title, ignoring case. The server sends `2` on each preferred Define action and `1` on each "Copy … to clipboard" action, so the default comes first and the copies last. Sent only when the client's behaviours include `SortsCodeActionsByPriorityThenTitle` — see [`VsPrioritizedCodeAction.cs`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Features/CodeActions/VsPrioritizedCodeAction.cs) |
 | `workspace/executeCommand` | registered command id | `reqnroll.toggleComment`, args `[uri, startLine, endLine, mode?]` with optional `mode` `"toggle"` (default) / `"comment"` / `"uncomment"` — see [`CommentToggleHandler.cs`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Features/Commenting/CommentToggleHandler.cs) |
 | `initialize` (result) | `semanticTokensProvider.legend.tokenTypes` | 11 custom token type names (`reqnroll.keyword`, `reqnroll.tag`, `reqnroll.description`, `reqnroll.comment`, `reqnroll.docString`, `reqnroll.dataTable`, `reqnroll.dataTableHeader`, `reqnroll.stepParameter`, `reqnroll.scenarioOutlinePlaceholder`, `reqnroll.undefinedStep`, `reqnroll.ambiguousStep`), no modifiers — see [`ReqnrollSemanticTokens.cs`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Features/SemanticTokens/ReqnrollSemanticTokens.cs) |
 | `textDocument/rename` (result) | `WorkspaceEdit.changeAnnotations` | Annotation ids `reqnroll.rename.feature` / `reqnroll.rename.binding` — standard LSP 3.16 mechanism, custom ids; only populated when the client advertises `changeAnnotationSupport` |
@@ -206,17 +215,50 @@ F2-hijacking concern, but it means "extends `TextDocumentPositionParams` with
 
 When adding a `reqnroll/*` method:
 
-1. Add the constant to [`CustomLspMethodNames.cs`](../src/Core/Reqnroll.IdeSupport.Common/Lsp/CustomLspMethodNames.cs)
+1. Name it by the convention in §5.
+2. Add the constant to [`CustomLspMethodNames.cs`](../src/Core/Reqnroll.IdeSupport.Common/Lsp/CustomLspMethodNames.cs)
    under the "Custom Reqnroll Extensions" section, with an XML-doc `<c>...</c>` reference to the
    literal (existing entries follow this pattern).
-2. Register it in [`LanguageServerOptionsExtensions.cs`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Hosting/LanguageServerOptionsExtensions.cs)
+3. Register it in [`LanguageServerOptionsExtensions.cs`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Hosting/LanguageServerOptionsExtensions.cs)
    via `OnRequest`/`OnNotification`. Name the handler after the message it carries, not the
    pipeline role it plays — matches the existing handler names in `Features/*`.
-3. Add the matching entry to VS Code's `ReqnrollMethods` in
+4. Add the matching entry to VS Code's `ReqnrollMethods` in
    [`lspMethods.ts`](../src/VSCode/src/lsp/lspMethods.ts) — its own doc comment says to keep the
    two lists in sync.
-4. Add the matching `@JsonRequest`/`@JsonNotification` method to Rider's
+5. Add the matching `@JsonRequest`/`@JsonNotification` method to Rider's
    [`ReqnrollLanguageServer.kt`](../src/Rider/src/main/kotlin/net/reqnroll/idesupport/rider/lsp/protocol/ReqnrollLanguageServer.kt).
-5. If VS needs it, add the string literal at the relevant VS extension call site (VS has no
+6. If VS needs it, add the string literal at the relevant VS extension call site (VS has no
    generated/typed protocol interface — see §1's client-coverage note).
-6. Update this doc's tables.
+7. Update this doc's tables.
+
+## 5. Naming convention for `reqnroll/*` methods
+
+The name says what the message is, from the point of view of its receiver. The convention for the server's internal
+notifications (cause, effect, command) is a separate one, in
+[architecture/server-pipeline.md §6.6](architecture/server-pipeline.md).
+
+| Kind | Form | Examples |
+|---|---|---|
+| Request (either direction) | A verb plus what the response holds: `find*`, `resolve*`, `get*` | `findStepUsages`, `resolveTestTargets`, `testOutcomes/getOutcome` |
+| Client → server notification | A past-tense fact about IDE state. The server decides what to do about it | `projectLoaded`, `projectFiles`, `documentActivated`, `renameApplied` |
+| Server → client notification that the client carries out | An imperative | `refreshCodeLens`, `copyToClipboard` |
+| Server → client notification that pushes state | A noun for the payload, or a past-tense fact | `semanticTokens`, `logMessage`, `testOutcomes/changed`, `renameNotApplied` |
+
+- **Sub-namespaces.** A group of three or more methods that serve one feature gets its own segment, like
+  `reqnroll/testOutcomes/*`. Single methods stay directly under `reqnroll/`. Inside a sub-namespace the method name
+  does not repeat the group (`testOutcomes/changed`, not `testOutcomes/testOutcomesChanged`).
+- **No `reqnroll` inside the name.** The prefix already says it.
+- **Constants.** In `CustomLspMethodNames`, a constant is `Reqnroll` followed by the PascalCase segments of the wire
+  name (`reqnroll/testOutcomes/registerRun` → `ReqnrollTestOutcomesRegisterRun`).
+- **Wire names do not change lightly.** Renaming a method breaks the Visual Studio, VS Code and Rider clients at
+  once, so new methods follow the convention but existing ones are not renamed to fit it.
+
+Existing methods that do not fit, kept for compatibility:
+
+- `reqnroll/selectRenameTarget` (client → server) is phrased as a command. By the convention it would be a fact such
+  as `renameTargetSelected`.
+- `reqnroll/reqnrollProjectDetected` repeats `reqnroll`. Its constant is `ReqnrollProjectDetected` rather than the
+  rule's `ReqnrollReqnrollProjectDetected`.
+- `reqnroll/documentSymbolHierarchical` is named for the response's shape, not its content.
+- `reqnroll/testOutcomes/registerRun` is a command-style request. It returns the run registration, so
+  `registerRun` is accepted as "a verb plus what it returns".

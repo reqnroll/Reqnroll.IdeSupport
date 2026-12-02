@@ -47,7 +47,7 @@ public sealed class GetTestOutcomeHandler
     /// <summary>Handles a <c>reqnroll/testOutcomes/getOutcome</c> request.</summary>
     public Task<GetTestOutcomeResponse> HandleAsync(GetTestOutcomeParams request, CancellationToken cancellationToken)
     {
-        using var _perf = _recorder.Measure(CustomLspMethodNames.ReqnrollGetTestOutcome);
+        using var _perf = _recorder.Measure(CustomLspMethodNames.ReqnrollTestOutcomesGetOutcome);
 
         try
         {
@@ -63,6 +63,13 @@ public sealed class GetTestOutcomeHandler
                 return Task.FromResult(new GetTestOutcomeResponse { Found = false });
 
             var stale = !outcome.IsRunning && IsStale(outcome);
+            if (!stale)
+            {
+                var current = TestOutcomeFreshness.WithoutStaleRows(outcome, TestOutcomeFreshness.DefaultSourceLastWriteUtc);
+                if (!ReferenceEquals(current, outcome))
+                    _logger.LogVerbose($"{nameof(GetTestOutcomeHandler)}: {request.TypeFullName}.{request.MethodName} → dropped {outcome.Rows.Count - current.Rows.Count} row(s) recorded before the last build.");
+                outcome = current;
+            }
             _logger.LogVerbose($"{nameof(GetTestOutcomeHandler)}: {request.TypeFullName}.{request.MethodName} → {outcome.Aggregate}{(outcome.IsRunning ? " (running)" : string.Empty)}{(stale ? " (stale)" : string.Empty)}");
             return Task.FromResult(ToResponse(outcome, stale));
         }

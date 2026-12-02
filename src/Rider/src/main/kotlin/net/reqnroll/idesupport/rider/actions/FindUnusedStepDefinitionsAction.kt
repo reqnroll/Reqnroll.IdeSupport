@@ -9,7 +9,10 @@ import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
+import net.reqnroll.idesupport.rider.lsp.LspRequestResult
 import net.reqnroll.idesupport.rider.lsp.ReqnrollRequestSender
+import net.reqnroll.idesupport.rider.lsp.noAnswerMessage
+import net.reqnroll.idesupport.rider.lsp.valueOrNull
 import net.reqnroll.idesupport.rider.lsp.protocol.FindUnusedStepDefinitionsResponse
 import net.reqnroll.idesupport.rider.lsp.protocol.UnusedStepDefinitionItem
 
@@ -24,8 +27,7 @@ class FindUnusedStepDefinitionsAction : AnAction() {
 
     override fun update(e: AnActionEvent) {
         // Always enabled (reachable through Find Action); in an editor context menu only for C#
-        // files, so it doesn't appear in the .feature context menu or in every other editor
-        // (issue #1118).
+        // files, so it doesn't appear in the .feature context menu or in every other editor.
         e.presentation.isEnabledAndVisible = e.project != null &&
             (!e.isFromContextMenu || isCSharpContextMenuFile(e.getData(CommonDataKeys.VIRTUAL_FILE)?.extension))
     }
@@ -36,20 +38,19 @@ class FindUnusedStepDefinitionsAction : AnAction() {
         ProgressManager.getInstance().run(object : Task.Backgroundable(
             project, "Reqnroll: Scanning for Unused Step Definitions", true) {
             override fun run(indicator: ProgressIndicator) {
-                val response = ReqnrollRequestSender.findUnusedStepDefinitions(project)
+                val result = ReqnrollRequestSender.findUnusedStepDefinitions(project)
                 ApplicationManager.getApplication().invokeLater {
                     if (project.isDisposed) return@invokeLater
-                    showResult(project, response)
+                    showResult(project, result)
                 }
             }
         })
     }
 
-    private fun showResult(project: Project, response: FindUnusedStepDefinitionsResponse?) {
+    private fun showResult(project: Project, result: LspRequestResult<FindUnusedStepDefinitionsResponse>) {
+        val response = result.valueOrNull()
         if (response == null) {
-            ReqnrollNotify.error(
-                project, "The Reqnroll LSP server is not running or did not respond.",
-                "Find Unused Step Definitions in Projects")
+            ReqnrollNotify.error(project, result.noAnswerMessage, "Find Unused Step Definitions in Projects")
             return
         }
 
@@ -70,7 +71,7 @@ class FindUnusedStepDefinitionsAction : AnAction() {
     /**
      * Navigates to the picked binding, or explains why it cannot be opened. The server sends a null
      * [UnusedStepDefinitionItem.sourceFile] when the binding's source is not on this machine, so
-     * navigating would otherwise silently do nothing (issue #540).
+     * navigating would otherwise silently do nothing.
      */
     private fun navigateOrExplain(project: Project, item: UnusedStepDefinitionItem) {
         if (item.sourceFile.isNullOrBlank()) {
@@ -90,7 +91,7 @@ class FindUnusedStepDefinitionsAction : AnAction() {
     companion object {
         /**
          * `.cs` only: Find Unused is offered from the C# editor context menu, not the `.feature`
-         * one (issue #1118) — the scan is workspace-wide, so it isn't feature-file specific, but
+         * one — the scan is workspace-wide, so it isn't feature-file specific, but
          * keeping it C#-side stops it competing with Find Hooks in the feature menu.
          */
         internal fun isCSharpContextMenuFile(extension: String?): Boolean =
@@ -102,13 +103,13 @@ class FindUnusedStepDefinitionsAction : AnAction() {
             val attribute = renderAttribute(item)?.let { " - $it" } ?: ""
             val project = item.projectName?.let { " [$it]" } ?: ""
             // Marks a row that cannot be navigated to, so the popup doesn't present it as
-            // identical to the rest and then do nothing when it's chosen (issue #540).
+            // identical to the rest and then do nothing when it's chosen.
             val unresolved = if (item.isResolved) "" else " (source not on this machine)"
             return "$name$attribute$project$unresolved"
         }
 
         /**
-         * The binding attribute as it would appear on the method (issue #757) — `[Given("the sum is {int}")]`,
+         * The binding attribute as it would appear on the method — `[Given("the sum is {int}")]`,
          * or `[Given]` for a method-name-style binding with no expression. With no known keyword the
          * expression is shown quoted on its own; with neither, null. Matches the Visual Studio and
          * VS Code step-definition lists.

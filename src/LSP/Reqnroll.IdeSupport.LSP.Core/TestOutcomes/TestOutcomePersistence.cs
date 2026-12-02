@@ -13,7 +13,7 @@ namespace Reqnroll.IdeSupport.LSP.Core.TestOutcomes;
 /// <summary>
 /// Keeps <see cref="TestOutcomeStore"/>'s contents across server restarts in one JSON file under the
 /// Reqnroll application directory (<c>%LOCALAPPDATA%\Reqnroll\test-outcomes.json</c> — a sibling of
-/// the <c>logs</c> subfolder, not inside it; issue #726), keyed by test-container
+/// the <c>logs</c> subfolder, not inside it), keyed by test-container
 /// path like the store itself — so no per-solution or per-IDE bookkeeping is needed: whichever solution
 /// owns a container, its outcomes are found by the container's path. One file shared by every IDE the
 /// server serves, since the server process (not the IDE) now owns this state.
@@ -44,7 +44,7 @@ public sealed class TestOutcomePersistence
     /// <c>REQNROLL_TESTLOGGER_FILE</c>'s role for their own state files. Unset in every normal
     /// session, so a user always gets <see cref="ResolveDefaultFilePath"/> — this exists so the
     /// performance benchmark suite can point the server at a per-run temp file and never read or
-    /// write the developer's real 30-day outcome history (issue #714).
+    /// write the developer's real 30-day outcome history.
     /// </summary>
     public const string FilePathEnvironmentVariable = "REQNROLL_TEST_OUTCOMES_PATH";
 
@@ -84,8 +84,8 @@ public sealed class TestOutcomePersistence
     /// <summary>
     /// Uses <see cref="Logging.ReqnrollLogPaths.ResolveApplicationDirectory"/>, not
     /// <c>ResolveLogDirectory</c> — this file is persisted state, not a log, so it belongs in the
-    /// application directory's root alongside the telemetry <c>userid</c> file rather than under
-    /// the <c>logs</c> subfolder (issue #726); it is also exempt from the 10-day log-retention
+    /// application directory's root alongside the Visual Studio telemetry <c>installationid</c> file rather than under
+    /// the <c>logs</c> subfolder; it is also exempt from the 10-day log-retention
     /// pruning that directory gets. Resolution is broadly safe (its own file enumeration is
     /// already guarded) but still combines environment-dependent paths via
     /// <see cref="Path.Combine(string, string)"/>, which can throw on a sufficiently unusual
@@ -113,7 +113,7 @@ public sealed class TestOutcomePersistence
         {
             List<MethodOutcome> onDisk;
             lock (_gate) onDisk = ReadFile();
-            var fresh = onDisk.Where(IsFresh).ToList();
+            var fresh = onDisk.Where(IsFresh).Select(WithoutStaleRows).ToList();
             _logger.LogVerbose($"{nameof(TestOutcomePersistence)}: loaded {fresh.Count} fresh of {onDisk.Count} persisted method outcome(s) from {_filePath}");
             return fresh;
         }
@@ -144,6 +144,7 @@ public sealed class TestOutcomePersistence
 
                 var kept = merged.Values
                     .Where(m => now - m.LastUpdatedUtc <= MaxAge && IsFresh(m))
+                    .Select(WithoutStaleRows)
                     .OrderBy(m => m.Key.Source, StringComparer.OrdinalIgnoreCase).ThenBy(m => m.Key.TypeFullName, StringComparer.Ordinal).ThenBy(m => m.Key.MethodName, StringComparer.Ordinal)
                     .ToList();
 
@@ -160,6 +161,10 @@ public sealed class TestOutcomePersistence
     /// <summary>A persisted outcome is usable while its container still exists and hasn't been rebuilt since.</summary>
     internal bool IsFresh(MethodOutcome outcome)
         => TestOutcomeFreshness.IsFresh(outcome.Key.Source, outcome.LastUpdatedUtc, _sourceLastWriteUtc);
+
+    /// <summary>Drops rows recorded before the container's last build from an otherwise fresh entry.</summary>
+    private MethodOutcome WithoutStaleRows(MethodOutcome outcome)
+        => TestOutcomeFreshness.WithoutStaleRows(outcome, _sourceLastWriteUtc);
 
     // ---- file format (hand-mapped so the on-disk shape is explicit and independent of the record types) ----
 

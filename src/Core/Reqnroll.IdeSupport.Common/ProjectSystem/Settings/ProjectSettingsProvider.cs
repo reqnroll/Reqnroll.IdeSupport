@@ -40,12 +40,9 @@ public class ProjectSettingsProvider : IDisposable, IProjectSettingsProvider
         _retryDelay = retryDelay;
         // The project scope may be thread-affine (VsProjectScope requires the VS UI thread, which
         // is where this provider is constructed), so retries are marshalled back to this context
-        // instead of running on the timer's thread-pool thread (#962).
+        // instead of running on the timer's thread-pool thread.
         _synchronizationContext = SynchronizationContext.Current;
         InitializeProjectSettings();
-
-        //_projectScope.GetIdeSupportConfigurationProvider().WeakConfigurationChanged += OnConfigurationChanged;
-        //_projectScope.IdeScope.WeakProjectsBuilt += ProjectSystemOnProjectsBuilt;
     }
 
     private IIdeSupportLogger Logger => _projectScope.IdeScope.Logger;
@@ -55,19 +52,7 @@ public class ProjectSettingsProvider : IDisposable, IProjectSettingsProvider
     {
         _disposed = true;
         StopRetryInitializeTimer();
-        //_projectScope.GetIdeSupportConfigurationProvider().WeakConfigurationChanged -= OnConfigurationChanged;
-        //_projectScope.IdeScope.WeakProjectsBuilt -= ProjectSystemOnProjectsBuilt;
     }
-
-    //public event EventHandler<EventArgs> SettingsInitialized;
-
-    //public event EventHandler<EventArgs> WeakSettingsInitialized
-    //{
-    //    add => WeakEventManager<IProjectSettingsProvider, EventArgs>.AddHandler(this, nameof(SettingsInitialized),
-    //        value);
-    //    remove => WeakEventManager<IProjectSettingsProvider, EventArgs>.RemoveHandler(this, nameof(SettingsInitialized),
-    //        value);
-    //}
 
     /// <summary>Returns the currently cached project settings.</summary>
     public ProjectSettings GetProjectSettings() => _projectSettings;
@@ -155,20 +140,9 @@ public class ProjectSettingsProvider : IDisposable, IProjectSettingsProvider
         }
     }
 
-    private void OnConfigurationChanged(object sender, EventArgs e)
-    {
-        CheckProjectSettings();
-    }
-
-    private void ProjectSystemOnProjectsBuilt(object sender, EventArgs e)
-    {
-        CheckProjectSettings();
-    }
-
     private void OnSettingsInitialized(ProjectSettings settings)
     {
         Logger.LogInfo($"Project settings initialized: {settings.GetShortLabel()}");
-        //SettingsInitialized?.Invoke(this, EventArgs.Empty);
     }
 
     private ProjectSettings LoadProjectSettings()
@@ -181,8 +155,8 @@ public class ProjectSettingsProvider : IDisposable, IProjectSettingsProvider
         // yet: the same transient "project not loaded" condition that makes PackageReferences null
         // (VsUtils.GetTargetFrameworkMoniker(s) return null from their catch blocks). Treat it as
         // uninitialized so the retry loop re-reads it, rather than caching a settings record that
-        // silently has no TFM. The optional chaining also removes the NullReferenceException that
-        // occurred when both sources were null (issue #963).
+        // silently has no TFM. The optional chaining also avoids a NullReferenceException when
+        // both sources are null.
         var targetFrameworkMoniker = TargetFrameworkMoniker.Create(_projectScope.TargetFrameworkMoniker);
         var targetFrameworkMonikers = _projectScope.TargetFrameworkMonikers ?? targetFrameworkMoniker?.Value;
 

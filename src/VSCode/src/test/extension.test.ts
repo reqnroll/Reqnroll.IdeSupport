@@ -15,14 +15,20 @@ import './lsp/editRejection.test';
 import './lsp/saveTracker.test';
 import './lsp/manualDocumentSync.test';
 import './lsp/serverLifecycleTelemetry.test';
+import './lsp/serverProcessTracker.test';
+import './lsp/serverCrashReport.test';
 import './lsp/serverRestart.test';
+import './lsp/serverLogMessages.test';
+import './lsp/serverClipboard.test';
 // Must precede `commands/stepCodeLens.test` and `commands/hookCodeLens.test` below (and, for the
 // same reason, everything else that could reach a real `activate()`): `getCodeLensRefreshEvent`
 // guards a module-level singleton that only its first caller in the whole process actually wires
 // up -- see the doc comment atop `lsp/codeLensRefresh.test.ts`.
 import './lsp/codeLensRefresh.test';
 import './lsp/tagLinks.test';
+import './lsp/definitionNavigation.test';
 import './telemetry.test';
+import './reqnrollProjectGate.test';
 import './clientExceptionTelemetry.test';
 import './resolveServerPath.test';
 import './commands/renameStep.test';
@@ -42,6 +48,7 @@ import './util/navigationUtils.test';
 import './util/stepDefinitionItems.test';
 import './grammar.test';
 import './languageConfiguration.test';
+import './breakpointsContribution.test';
 import './logging/logPaths.test';
 import './logging/generalFileLog.test';
 import './logging/appNotify.test';
@@ -55,7 +62,7 @@ import './testOutcomes/mtpProjectStubs.test';
 import './testOutcomes/testOutcomesService.test';
 
 /**
- * Waits for the language client to reach `State.Running`, per issue #205's suggested fix.
+ * Waits for the language client to reach `State.Running`.
  * Checks the current state first — the client may already be running by the time this is
  * called — before subscribing, to avoid missing a transition that already happened.
  */
@@ -84,7 +91,7 @@ async function waitForClientRunning(client: LanguageClient, timeoutMs = 10_000):
 }
 
 suite('Reqnroll Extension Tests', () => {
-  const extensionId = 'Reqnroll.reqnroll-ide-support';
+  const extensionId = 'Reqnroll.reqnroll-ide-support-vscode';
 
   test('Extension should be present', () => {
     const ext = vscode.extensions.getExtension(extensionId);

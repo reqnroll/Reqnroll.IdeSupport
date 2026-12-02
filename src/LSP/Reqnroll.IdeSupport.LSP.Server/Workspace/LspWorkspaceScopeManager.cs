@@ -21,7 +21,6 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
     private readonly IIdeScope _ideScope;
     private readonly IIdeSupportLogger _logger;
     private readonly IMediator _mediator;
-    private readonly ILspTelemetryService? _telemetryService;
 
     private readonly ConcurrentDictionary<string, LspProjectScope> _scopes
         = new(StringComparer.OrdinalIgnoreCase);
@@ -33,12 +32,11 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
 
     /// <summary>Initializes a new instance of the <see cref="LspWorkspaceScopeManager"/> class.</summary>
     public LspWorkspaceScopeManager(
-        IIdeScope ideScope, IIdeSupportLogger logger, IMediator mediator, ILspTelemetryService? telemetryService = null)
+        IIdeScope ideScope, IIdeSupportLogger logger, IMediator mediator)
     {
         _ideScope  = ideScope;
         _logger    = logger;
         _mediator  = mediator;
-        _telemetryService = telemetryService;
         _membershipIndex = new MembershipIndex(logger, mediator, FindProjectByKey);
     }
 
@@ -90,7 +88,7 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
         // innermost one containing its own files it would then win ResolvePrimaryOwner for them --
         // resolving those files to an empty registry instead of the referencing test project's
         // populated one, which shows up as every step in a shared .feature file being reported
-        // undefined (issue #735). Its content still reaches the server: each project that imports
+        // undefined. Its content still reaches the server: each project that imports
         // the .projitems compiles those files, and lists them in its own membership baseline.
         if (ProjectFileTypes.IsSharedProject(parameters.ProjectFile))
         {
@@ -119,28 +117,9 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
             // ProjectDiscovered subscribers (BindingRegistryProviderRouter) create the
             // per-project provider and trigger the initial discovery, so no explicit
             // refresh is needed here for a brand-new project.
+            // Project.Opened is not sent here: ProjectTelemetryRelevance, a ProjectDiscovered
+            // subscriber, sends it once the project is known to use Reqnroll.
             ProjectDiscovered?.Invoke(project);
-
-            // Telemetry (issue #581 finding 2): the design doc's OpenProject event had no
-            // caller anywhere in the LSP-era architecture -- its only implementation,
-            // ProjectSettingsProvider, is legacy infrastructure never instantiated under
-            // src/LSP. Firing it here, server-side, covers VS/VS Code/Rider from one place
-            // (unlike OpenFeatureFile's per-client fix) and only on first discovery, not
-            // every projectLoaded re-send (e.g. VS's post-build resend, handled in the `else`
-            // branch below). FeatureFileCount is best-effort: the membership baseline
-            // (reqnroll/projectFiles) may not have arrived yet at this exact moment -- see the
-            // deferred-rescan handling below -- so null means "not yet known" rather than zero.
-            _telemetryService?.SendEvent(TelemetryEvents.OpenProjectCommandExecuted, new()
-            {
-                ["FeatureFileCount"] = HasBaselineForProject(project)
-                    ? GetIndexedFeatureFiles(project).Count
-                    : (int?)null,
-                // Issue #846: the cross-IDE project profile (previously VS-only). Reqnroll
-                // version arrives on the first ReqnrollDiscoveryExecuted event,
-                // where the connector reports them authoritatively.
-                ["ProjectTargetFramework"] = project.TargetFrameworkMonikers,
-                ["ProgrammingLanguage"] = ProjectProfileTelemetry.GetProgrammingLanguage(project.ProjectFullName),
-            });
         }
         else
         {
@@ -155,31 +134,57 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
             // output-assembly file watcher (WatchedFilesHandler) never gets registered there and
             // a plain rebuild — same output path, same TFM — would otherwise trigger nothing at
             // all. The assembly-hash guard in ConnectorDiscoveryService.ComputeHash already makes
-            // a redundant trigger a cheap no-op, so being unconditional here costs nothing when
-            // the output path/TFM didn't change and the assembly is actually unchanged (issue #542).
+            // a redundant trigger after a finished run a cheap no-op, and
+            // ConnectorBindingRegistryProvider.TriggerRefresh ignores a trigger for the same assembly
+            // while a run for it is still in flight (the preload push followed by the LSP re-send),
+            // so being unconditional here costs nothing when the assembly is actually unchanged.
             TriggerBindingDiscovery(project);
+
+            // The same re-send is the only signal a client that never sends
+            // workspace/didChangeWatchedFiles has that reqnroll.json (or a sibling configuration
+            // file) changed, so pick up configuration edits here as well.
+            ReloadConfigurationAfterReSend(project);
         }
 
         // The project's baseline may have already arrived (see HandleProjectFilesAsync) before
         // this registration — that full re-scan was deferred since no project existed yet to
         // attribute it to. Fire it now: any .cs buffers synced during the race window were
         // evaluated with zero known owners and would otherwise never be re-evaluated, silently
-        // gating live Roslyn re-discovery for them until the next full build (issue #48).
+        // gating live Roslyn re-discovery for them until the next full build.
         if (_membershipIndex.TryConsumePendingFullRescan(project))
         {
             _logger.LogInfo(
                 $"[Membership] Firing deferred full re-scan for '{project.ProjectName}' now that the project has loaded.");
-            // See BindingRegistryProviderRouter.OnProviderChanged (issue #477): discarding
+            // See BindingRegistryProviderRouter.OnProviderChanged: discarding
             // the Publish Task would not actually defer it off this call stack. CancellationToken.None,
             // not the incoming `cancellationToken`: that token is scoped to this notification's
             // own request lifetime, which the background continuation deliberately outlives --
             // forwarding it would let the publish get silently cancelled before it even runs.
             FireAndForgetExtensions.FireAndForget(
-                () => _mediator.Publish(new BindingRegistryReplacedNotification(project), CancellationToken.None),
+                () => _mediator.Publish(new ProjectMembershipBaselineReceivedNotification(project), CancellationToken.None),
                 _logger, nameof(HandleProjectLoadedAsync));
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Re-reads the project's configuration files and, when the effective configuration changed,
+    /// publishes <see cref="ProjectConfigurationChangedNotification"/> so open feature files are
+    /// re-parsed with the new settings.
+    /// </summary>
+    private void ReloadConfigurationAfterReSend(LspReqnrollProject project)
+    {
+        if (project.GetIdeSupportConfigurationProvider() is not ProjectScopeIdeSupportConfigurationProvider provider
+            || !provider.Reload())
+            return;
+
+        _logger.LogInfo(
+            $"[{project.ProjectName}] projectLoaded re-send: configuration changed, refreshing feature files.");
+        FireAndForgetExtensions.FireAndForget(
+            () => _mediator.Publish(
+                new ProjectConfigurationChangedNotification(project), CancellationToken.None),
+            _logger, nameof(ReloadConfigurationAfterReSend));
     }
 
     /// <summary>
@@ -256,6 +261,10 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
             .FirstOrDefault();
     }
 
+    /// <summary>Returns a snapshot of every project currently known across all workspace folders.</summary>
+    public IReadOnlyCollection<LspReqnrollProject> GetAllProjects()
+        => _scopes.Values.SelectMany(s => s.Projects).ToList();
+
     /// <summary>Finds the project whose compiled output assembly path matches <paramref name="assemblyPath"/>, if any.</summary>
     public LspReqnrollProject? GetProjectByOutputPath(string assemblyPath)
     {
@@ -265,8 +274,7 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
         // PathUtils.IsSamePath rather than a raw string compare: the watcher reports the path the
         // client observed, which need not be byte-identical to the OutputAssemblyPath MSBuild gave
         // us for the same DLL (separators, a "bin\Debug\..\Debug" segment, casing). A miss here
-        // silently drops the rebuild trigger -- see issue #542, where this is the second, latent
-        // break in that chain (issue #540 F4).
+        // silently drops the rebuild trigger.
         return _scopes.Values
             .SelectMany(s => s.Projects)
             .FirstOrDefault(p => PathUtils.IsSamePath(p.OutputAssemblyPath, assemblyPath));
@@ -275,12 +283,12 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
     /// <summary>Returns the owning project's configuration provider for <paramref name="uri"/>, or a default configuration provider when no project covers it.</summary>
     public IIdeSupportConfigurationProvider GetConfigurationProviderForUri(DocumentUri uri)
     {
-        var project = GetProjectForUri(uri);
+        var project = ResolvePrimaryOwner(uri);
         if (project is not null)
             return project.GetIdeSupportConfigurationProvider();
 
         // Fallback: default configuration when no project covers the URI.
-        return new ProjectSystemIdeSupportConfigurationProvider(_ideScope);
+        return NoProjectConfigurationProvider.Instance;
     }
 
     // ── Membership index (workspace scope / project membership tracking) ────
@@ -292,7 +300,7 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
         ReqnrollProjectFilesParams parameters,
         CancellationToken cancellationToken)
     {
-        // Same reasoning as HandleProjectLoadedAsync (issue #735): indexing a shared project's
+        // Same reasoning as HandleProjectLoadedAsync: indexing a shared project's
         // baseline would attribute its files to a project that is deliberately never registered,
         // so they would resolve to no owner at all rather than to the importing project.
         if (ProjectFileTypes.IsSharedProject(parameters.ProjectFile))

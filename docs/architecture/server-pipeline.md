@@ -35,9 +35,9 @@ flowchart TB
     SYNC -->|"publish"| MED
     MED -->|"MatchCacheChanged"| DIAG
     MED -->|"MatchCacheChanged"| TOK
-    REG -->|"BindingRegistryChanged"| MED
-    MED -->|"BindingRegistryChanged"| BRC
-    MED -->|"BindingRegistryChanged"| CSD
+    REG -->|"BindingRegistryReplaced / Patched"| MED
+    MED -->|"BindingRegistryReplaced / Patched"| BRC
+    MED -->|"BindingRegistryReplaced / Patched"| CSD
     BRC -->|"re-parse open features"| PARSER
     PULL --> BUF
     PULL --> MATCH
@@ -87,10 +87,10 @@ sequenceDiagram
 
     R->>P: patch (one .cs file) or replace (full registry)
     P->>RT: BindingRegistryChanged event
-    RT->>M: publish BindingRegistryChangedNotification
+    RT->>M: publish BindingRegistryReplacedNotification (Connector run)<br/>or BindingRegistryPatchedNotification (Roslyn patch)
     par re-match features
-        M->>H: handle (FeatureRescanDebouncer, 500 ms per project)
-        H->>T: re-parse each open .feature
+        M->>H: handle
+        H->>T: re-parse each open .feature now; closed ones after the per-project rescan debounce (inline for Replaced)
         T-->>M: MatchCacheChangedNotification per file
     and re-validate C# bindings
         M->>C: handle
@@ -103,8 +103,9 @@ sequenceDiagram
 | Term | Meaning here |
 |---|---|
 | **Tag tree** | `IdeSupportTag[]`: structural classification (keywords, tags, descriptions, doc strings, tables, parse errors) fused with step match results (`DefinedStep`, `UndefinedStep`, `StepParameter`, `ScenarioOutlinePlaceholder`). |
-| **Document buffer** | Per-URI cache of the tag tree and the file's effective Gherkin dialect. |
-| **Match set** | `FeatureBindingMatchSet`: match results for a feature, kept in the binding match service. |
+| **Document buffer** | Per-URI cache of the tag tree and the file's effective Gherkin dialect. It also holds the content generation of its text and the stamp of its tags. |
+| **Match set** | `FeatureBindingMatchSet`: match results for a feature, kept in the binding match service. Carries the stamp of the inputs it was built from. |
+| **Stamp** | `DerivationStamp`: the versions of the text, project configuration and binding registry one derivation read. Guarded stores drop a write whose stamp is out of date. See [derived-state-versioning.md](derived-state-versioning.md). |
 | **Binding registry** | Per-project store of bindings. Replaced or patched by discovery. |
 | **Protocol handler** | An OmniSharp class in `Features/<Capability>` that handles an incoming LSP message. |
 | **Internal handler** | A MediatR notification handler in `Pipeline/` that performs downstream work. |
@@ -158,15 +159,23 @@ Protocol handlers (one class may serve several messages):
 Rename helpers that are not handlers: `WorkspaceEditBuilder` (annotated `DocumentChanges` for clients that advertise
 `changeAnnotationSupport`, else the legacy `Changes` map), `RenameChangeAnnotations` (annotation-id constants),
 `CSharpAttributeLiteralResolver`, `RenameBindingResolver`, `NewNameReconciler`, and `RenamePostApplyCoordinator`
-(pushes a real `workspace/applyEdit` for clients with `AppliesRenameResponseEditNatively` and invalidates the match
-cache of closed `.feature` files the edit touched). See [../features/rename.md](../features/rename.md).
+(pushes a real `workspace/applyEdit` for clients with `AppliesRenameResponseEditNatively`, then re-derives the match
+sets of closed `.feature` files the edit touched from their post-rename text). See [../features/rename.md](../features/rename.md).
 
-Internal notifications:
+Internal notifications (all in `Pipeline/`). **Kind** follows the convention in section 6.6.
 
-| Notification | Produced by | Consumed by |
-|---|---|---|
-| `MatchCacheChangedNotification` | `TextDocumentSyncHandler` after parse and match; `BindingRegistryChangedHandler` after re-matching an open file | `DiagnosticsPublishHandler` (push diagnostics); `SemanticTokensPushHandler` (Visual Studio only) |
-| `BindingRegistryChangedNotification` | `BindingRegistryProviderRouter`, relaying `ConnectorBindingRegistryProvider.BindingRegistryChanged` (raised by Roslyn patching a `.cs` file and by the Connector refresh after a build) | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler` |
+| Notification | Kind | Produced by | Consumed by |
+|---|---|---|---|
+| `MatchCacheChangedNotification` | effect | `FeatureDocumentReparser`, after an open document was re-parsed. It is reached from `TextDocumentSyncHandler`, `DocumentActivatedHandler`, `BindingRegistryChangedHandler` (through `ProjectFeatureFileReconciler`) and `ProjectConfigurationChangedHandler` (likewise) | `DiagnosticsPublishHandler`; `SemanticTokensPushHandler` (Visual Studio only); `SemanticTokensRefreshHandler`; `InlayHintRefreshHandler`; `CodeLensRefreshHandler` |
+| `ClosedFileMatchCacheChangedNotification` | effect | `FeatureDocumentReparser.RescanClosedDocumentAsync`, after `didClose` rewrites a closed file's match sets from disk | `CodeLensRefreshHandler` (debounced together with `MatchCacheChangedNotification`) |
+| `BindingRegistryReplacedNotification` | effect | `BindingRegistryProviderRouter` after a Connector run | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler`; `ReqnrollProjectPresenceHandler` |
+| `ProjectMembershipBaselineReceivedNotification` | cause | `MembershipIndex` when a baseline arrives for a registered project; `LspWorkspaceScopeManager` when the project registers after its baseline | `BindingRegistryChangedHandler` (same full reconcile as a replacement); `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
+| `BindingRegistryPatchedNotification` | effect | `BindingRegistryProviderRouter` after a Roslyn per-file patch | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
+| `ProjectMembershipDeltaAppliedNotification` | cause | `MembershipIndex`, once per applied `reqnroll/projectFiles` delta, carrying the binding-role files it removed | `BindingRegistryChangedHandler` (purges the removed files' bindings, then reconciles the project's feature files); `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
+| `ProjectConfigurationChangedNotification` | cause | `WatchedFilesHandler` for `reqnroll.json` and its sibling configuration files; `LspWorkspaceScopeManager` when a `reqnroll/projectLoaded` re-send shows changed configuration | `ProjectConfigurationChangedHandler` (bumps the config generation, then reconciles the project's feature files) |
+
+`reqnroll/projectLoaded` and `reqnroll/projectFiles` are not MediatR notifications. Both are routed directly to
+`ILspWorkspaceScopeManager`.
 
 ## 6. Behaviour and contracts
 
@@ -184,8 +193,10 @@ Both discovery sources converge on one path. On a `.cs` `didOpen`/`didChange`, `
 `ICSharpBindingDiscoveryService` directly (no extra notification hop). That patches the owning project's
 `ConnectorBindingRegistryProvider`, which raises `BindingRegistryChanged`. A build detected through
 `WatchedFilesHandler` raises the same event after the Connector refresh. `BindingRegistryChangedHandler` then
-re-parses every open feature file against the updated registry, atomically replacing the tag tree and match set, and
-republishes `MatchCacheChangedNotification` for each.
+has `IProjectFeatureFileReconciler` re-parse every open feature file against the updated registry, atomically
+replacing the tag tree and match set, and republish `MatchCacheChangedNotification` for each. The same reconciler
+serves every other reason a project's feature files go stale: a project configuration change
+(`ProjectConfigurationChangedHandler`) and an applied membership delta. None of them publishes a registry event to get it.
 
 `CSharpDiagnosticsRegistryChangedHandler` subscribes independently: on any change it re-pushes
 `textDocument/publishDiagnostics` for every open `.cs` file owned by the affected project, reading each binding's
@@ -194,7 +205,20 @@ republishes `MatchCacheChangedNotification` for each.
 an invalid binding never matches a step, that edit also correctly refreshes "undefined step" diagnostics in `.feature`
 files.
 
-### 6.3 C# syntax-tree cache
+Both handlers, and anything else that asks which files belong to a project, use the `ProjectOwnership` extensions on
+`ILspWorkspaceScopeManager`. Once the project's membership baseline has arrived the membership index decides, which
+covers linked files outside the project folder. Before then a file belongs to the project when it is under the project
+folder.
+
+### 6.3 Stale results are dropped, not overwritten
+
+Several writers fill the match cache and the buffer's tags at once: the parse after an edit, the closed-file scans after
+a registry change, the rescan after `didClose`, the rename commit. Each records a stamp of the text, configuration and
+registry it read, and a guarded store drops a write whose stamp is out of date. A tag set from a newer registry has a
+newer stamp, so the semantic-token cache misses on its own and nothing evicts it. The rules, the invariants they depend
+on and the limits are in [derived-state-versioning.md](derived-state-versioning.md).
+
+### 6.4 C# syntax-tree cache
 
 `ICSharpSyntaxTreeCache` serves the C#-facing consumers that read files the server does not buffer:
 `ScenarioTestTargetResolver` (the generated `.feature.cs`) and `CSharpAttributeLiteralResolver` (rename). It has no
@@ -206,7 +230,7 @@ invalidation event; it validates on read, in two modes:
 
 It is bounded by a small most-recently-used cap, since disk-only files have no "close" event to hook.
 
-### 6.4 Error handling and atomicity
+### 6.5 Error handling and atomicity
 
 - If the Gherkin parser throws, the handler stores an empty AST with a single parse-error diagnostic covering the
   file and returns an empty token list. The buffer is never left partially updated.
@@ -215,6 +239,39 @@ It is bounded by a small most-recently-used cap, since disk-only files have no "
 - A failed Connector run retains the last valid registry (Roslyn-derived bindings remain), logs, and warns the user
   with `window/showMessage`. It never clears the registry. See [binding-discovery.md](binding-discovery.md).
 
+### 6.6 Internal event naming and contracts
+
+Every internal MediatR notification is exactly one of three kinds. Its name and its XML doc say which.
+
+| Kind | Meaning | Name pattern | Examples |
+|---|---|---|---|
+| **Cause** | An input changed: a file on disk, the project's configuration, its membership. The publisher doesn't know or decide what has to be recomputed. | `<Input><PastTenseVerb>Notification` | `ProjectConfigurationChangedNotification`, `ProjectMembershipBaselineReceivedNotification` |
+| **Effect** | Derived state was rewritten, or is now stale. | `<DerivedState>{Changed\|Replaced\|Patched\|Stale}Notification` | `MatchCacheChangedNotification`, `BindingRegistryPatchedNotification` |
+| **Command** | "Go and do X." | Not a notification. | A direct, awaited service call |
+
+Rules:
+
+1. **An effect is published only by the owner of the state it names.** The binding registry is announced by
+   `BindingRegistryProviderRouter`, and the match cache by `FeatureDocumentReparser`. Another component that needs the
+   same downstream work doesn't publish the owner's event to get it. It calls the shared step that does the work, or
+   publishes its own cause.
+2. **A notification means one thing.** If two producers mean different things, they get two notifications, even if
+   the handlers end up doing the same work today. Handlers may subscribe to both.
+3. **Commands are calls, not notifications.** A notification can have any number of handlers, run in an order the
+   publisher doesn't control. Work that must happen exactly once, or before something else, is a method call the
+   caller awaits.
+4. **Handlers don't publish other internal notifications.** A handler that reacts to a cause does the work, or calls
+   the component that does. Effects are published by that component, as in rule 1. Publishing a protocol message to
+   the client (diagnostics, refresh requests) is not affected.
+5. **The XML doc of every notification lists its producers** and says which kind it is. Each consumer is idempotent:
+   handling the same notification twice leaves the same observable state as handling it once. "Observable" means what
+   a client can see. Internal counters such as generations may still advance.
+6. **Ordering between notifications is not a contract.** Code that publishes two notifications back to back must not
+   rely on the first one's handlers having finished. Await a call instead (rule 3).
+
+The `reqnroll/*` wire messages follow a separate convention. See
+[../LSP-Protocol-Extensions.md §5](../LSP-Protocol-Extensions.md#5-naming-convention-for-reqnroll-methods).
+
 ## 7. Pitfalls and design decisions
 
 1. **MediatR is for downstream fan-out only.** It keeps new internal handlers addable without touching protocol
@@ -222,7 +279,8 @@ It is bounded by a small most-recently-used cap, since disk-only files have no "
    price is a less linear call graph; the flows above exist to compensate. A move off OmniSharp would not touch
    parsing, discovery or matching, because those are insulated from the framework layer.
 2. **Do not add a notification hop for `.cs` changes.** Going straight to `ICSharpBindingDiscoveryService` is
-   deliberate; the shared registry-changed event is the single convergence point.
+   deliberate. The registry-change events published by `BindingRegistryProviderRouter` are the single convergence
+   point.
 3. **Do not push C# diagnostics from the sync handler as well.** An earlier version did, to work around the registry
    change gate ignoring `Error`. With `Error` in the comparison one trigger suffices, and the direct push would be
    redundant.

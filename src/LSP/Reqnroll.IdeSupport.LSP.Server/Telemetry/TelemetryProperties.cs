@@ -4,7 +4,7 @@ using System.Diagnostics;
 namespace Reqnroll.IdeSupport.LSP.Server.Telemetry;
 
 /// <summary>
-/// Property-key names for the characteristic properties command events carry (issue #849).
+/// Property-key names for the characteristic properties command events carry.
 /// Every value is a count, a bucket, a flag or a member of a small closed set — never a path or text.
 /// Keys that predate this class (<c>LocationCount</c>, <c>UsagesCount</c>, ...) remain literals at
 /// their emit sites; new keys are added here so a typo cannot silently fork a column.
@@ -27,19 +27,17 @@ public static class TelemetryProperties
     public const string TotalStepDefinitions = "TotalStepDefinitions";
     /// <summary>
     /// Project registries scanned by Find Unused Step Definitions (one per discovered project).
-    /// Renamed from the mislabelled <c>ScannedFeatureFiles</c>, which reported this same registry
-    /// count despite its name (issue #942).
     /// </summary>
     public const string ScannedProjects = "ScannedProjects";
-    /// <summary>Compact key-sorted JSON object (string) of lookup-feature counts in a <c>FeatureUsageSummary</c> window.</summary>
+    /// <summary>Compact key-sorted JSON object (string) of lookup-feature counts in a <c>Lifecycle.Usage.SummaryReported</c> window.</summary>
     public const string LookupCounts = "LookupCounts";
-    /// <summary>Compact key-sorted JSON object (string) of passive-feature counts in a <c>FeatureUsageSummary</c> window.</summary>
+    /// <summary>Compact key-sorted JSON object (string) of passive-feature counts in a <c>Lifecycle.Usage.SummaryReported</c> window.</summary>
     public const string PassiveCounts = "PassiveCounts";
-    /// <summary>Seconds covered by a <c>FeatureUsageSummary</c> window.</summary>
+    /// <summary>Seconds covered by a <c>Lifecycle.Usage.SummaryReported</c> window.</summary>
     public const string WindowSeconds = "WindowSeconds";
     /// <summary><c>true</c> for the best-effort flush at graceful shutdown.</summary>
     public const string IsFinal = "IsFinal";
-    /// <summary>Per-<c>SessionId</c> monotonically increasing number of emitted <c>FeatureUsageSummary</c> events; a gap marks a lost flush.</summary>
+    /// <summary>Per-<c>SessionId</c> monotonically increasing number of emitted <c>Lifecycle.Usage.SummaryReported</c> events; a gap marks a lost flush.</summary>
     public const string Sequence = "Sequence";
     /// <summary>Seconds since the flush service started (≈ server uptime), the denominator for a window's counts.</summary>
     public const string SessionSeconds = "SessionSeconds";
@@ -63,7 +61,7 @@ public static class TelemetryProperties
     public const string DocumentLineBucket = "DocumentLineBucket";
     /// <summary>
     /// Event-scoped key: a class name on <c>UnhandledException</c>; on the client-originated
-    /// <c>GoToHook command executed</c> it is the <c>Command|ContextMenu|CodeLens</c> enum
+    /// <c>Command.GoToHook</c> it is the <c>Command|ContextMenu|CodeLens</c> enum
     /// (<c>GoToHookSources.PropertyName</c> in Common, mirrored in VS Code and Rider).
     /// </summary>
     /// <remarks>On <c>UnhandledException</c>: class name (no namespace, no stack trace) of the first Reqnroll frame an exception passed through.</remarks>
@@ -71,7 +69,7 @@ public static class TelemetryProperties
     /// <summary>
     /// Up to 8 sanitized frames (<c>Namespace.Type.Method:line</c>, newline-separated, innermost first) of an
     /// <c>UnhandledException</c>'s stack: Reqnroll IDE-support frames only, everything else collapsed to
-    /// <c>[external]</c>; no paths, column numbers, parameters or generic arguments (issue #620, see
+    /// <c>[external]</c>; no paths, column numbers, parameters or generic arguments (see
     /// <see cref="Reqnroll.IdeSupport.Common.Telemetry.ExceptionStackSanitizer"/>). Attached to the first
     /// occurrence of each distinct stack per session only.
     /// </summary>
@@ -140,7 +138,7 @@ public static class TelemetryProperties
     }
 }
 
-/// <summary>Closed-set bucketing for numeric telemetry values (issue #849), so cardinality stays bounded.</summary>
+/// <summary>Closed-set bucketing for numeric telemetry values, so cardinality stays bounded.</summary>
 public static class TelemetryBuckets
 {
     /// <summary>

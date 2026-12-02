@@ -3,6 +3,7 @@ using System.IO;
 using System.IO.Pipelines;
 using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.Shell;
+using Microsoft.Win32;
 using Nerdbank.Streams;
 using Reqnroll.IdeSupport.Common;
 using Reqnroll.IdeSupport.Common.Logging;
@@ -10,6 +11,7 @@ using Reqnroll.IdeSupport.Common.Telemetry;
 using Reqnroll.IdeSupport.VisualStudio.Extension.Classification;
 using Reqnroll.IdeSupport.VisualStudio.Extension.LspNotifications;
 using Reqnroll.IdeSupport.VisualStudio.Extension.StepCodeLens;
+using Reqnroll.IdeSupport.VisualStudio.Utilities;
 
 namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspInterception;
 
@@ -31,14 +33,13 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspInterception;
 /// <see cref="GetConnectionAsync"/> instead of paying launch latency on that path.
 /// </para>
 /// <para>
-/// <b>Issue #156:</b> <see cref="GetConnectionAsync"/> used to hand out the exact same
-/// <see cref="IDuplexPipe"/> on every call — fine as long as VS only ever calls
-/// <c>CreateServerConnectionAsync</c> once, but VS.Extensibility can and does call it again mid
-/// session (confirmed by decompiling VS's own LSP client host: it's by-design extension hot-reload
-/// support, not a VS bug). A second caller getting the same, already-in-use pipe corrupted the
-/// connection outright — <c>System.InvalidOperationException: Writing is not allowed after writer
-/// was completed</c> — the moment that happened. <see cref="GetConnectionAsync"/> now still awaits
-/// the same eagerly-started server process/pipe construction (only ever done once), but calls
+/// <b>Fresh pipe per call:</b> VS.Extensibility can call <c>CreateServerConnectionAsync</c> again
+/// mid session (confirmed by decompiling VS's own LSP client host: it's by-design extension
+/// hot-reload support, not a VS bug). Handing the same, already-in-use <see cref="IDuplexPipe"/> to
+/// a second caller corrupts the connection outright —
+/// <c>System.InvalidOperationException: Writing is not allowed after writer was completed</c>.
+/// <see cref="GetConnectionAsync"/> therefore awaits the same eagerly-started server
+/// process/pipe construction (only ever done once), but calls
 /// <see cref="LspInterceptingPipe.CreateFreshVsFacingPipe"/> fresh on every invocation, matching
 /// every Microsoft sample's <c>CreateServerConnectionAsync</c> implementation (each builds a new
 /// local duplex pipe pair per call rather than caching one). See that method's remarks for how the
@@ -52,24 +53,30 @@ internal sealed class LspServerConnectionService : IDisposable
     private readonly StepCodeLensState _stepCodeLensState;
     private readonly DocumentActivationState _activationState = new();
 
-    // Launch seams (issue #1024): production uses the bundled server exe, Process.Start and the real
+    // Launch seams: production uses the bundled server exe, Process.Start and the real
     // LspInterceptingPipe; tests substitute a harmless process and a pipe factory that throws, to
     // exercise the failure-after-Process.Start path without a real server.
     private readonly Microsoft.VisualStudio.Threading.JoinableTaskFactory _joinableTaskFactory;
     private readonly string _serverExe;
     private readonly Func<ProcessStartInfo, Process?> _startProcess;
     private readonly Func<IDuplexPipe, IReadOnlyList<ILspMessageInterceptor>, IReadOnlyList<ILspMessageInterceptor>, ILogger<LspInterceptingPipe>, LspInterceptingPipe> _createInterceptingPipe;
+    private readonly Func<bool> _isInspectorLogEnabled;
+    // Holds a relaunch back while Windows or VS may be tearing down; see ServerRelaunchHold.
+    private readonly ServerRelaunchHold _relaunchHold;
+    // Whether this instance subscribed to SystemEvents.SessionEnding (production only), so Dispose
+    // removes the handler from that static event.
+    private bool _subscribedToSessionEnding;
 
     // JoinableTask (not a plain Task) so GetConnectionAsync's await is JTF-aware — avoids the
     // VSTHRD003 "awaiting a foreign task" analyzer error for a task started outside the awaiting
     // method's own async context. StartAsync itself never touches the UI thread.
     // The result is the launched generation's LspInterceptingPipe, not the IDuplexPipe handed to VS
-    // — that is still built per call by CreateFreshVsFacingPipe (issue #156). Returning it from the
-    // task rather than only assigning a field matters for issue #555: a concurrent relaunch can null
+    // — that is still built per call by CreateFreshVsFacingPipe. Returning it from the
+    // task rather than only assigning a field matters: a concurrent relaunch can null
     // that field mid-swap, and a caller that read it then would return no connection at all, which
     // disables the provider for the session. GetConnectionAsync validates this result against the
     // current generation instead.
-    // No longer readonly (issue #555): a server that VS has ended with `exit` is replaced by a new
+    // Not readonly: a server that VS has ended with `exit` is replaced by a new
     // launch, and this field points at whichever generation's launch is current. Guarded by
     // _startLock.
     private Microsoft.VisualStudio.Threading.JoinableTask<LspInterceptingPipe?> _startTask;
@@ -77,6 +84,12 @@ internal sealed class LspServerConnectionService : IDisposable
     private int _generation = 1;
 
     private Process? _serverProcess;
+    // The --server-session-id passed to the current generation's process; the server stamps it as SessionId.
+    private string? _serverSessionId;
+    // Collects the current generation's stderr crash report, if the runtime prints one.
+    private CrashReportCollector? _crashCollector;
+    // Tracks the current generation's in-flight requests and memory, for its exit event.
+    private ServerActivityTracker? _activityTracker;
     private LspInspectorLogger? _inspectorLogger;
     private LspInterceptingPipe? _interceptingPipe;
     private ChildProcessJob? _childJob;
@@ -85,7 +98,7 @@ internal sealed class LspServerConnectionService : IDisposable
     private volatile TelemetryEventInterceptor? _telemetryInterceptor;
     private bool _disposed;
 
-    // Client-originated server-lifecycle telemetry (issue #845). Holds events raised before
+    // Client-originated server-lifecycle telemetry. Holds events raised before
     // TelemetryTransmitter is resolved, which is the normal case for a start failure.
     private readonly ServerLifecycleReporter _lifecycleReporter = new();
     // Highest generation whose unexpected exit has been reported; the process Exited handler and
@@ -104,6 +117,13 @@ internal sealed class LspServerConnectionService : IDisposable
     // ourselves on the still-live pipe via LspInterceptingPipe.SendRequestToServerAsync.
     private const int ShutdownRequestTimeoutMs = 2000;
 
+    // How long the Exited handler waits for the rest of a dead server's stderr (the runtime's crash report)
+    // before reporting the exit with whatever has arrived.
+    private static readonly TimeSpan CrashReportDrainTimeout = TimeSpan.FromSeconds(2);
+
+    // How often a held relaunch re-checks whether the service was disposed or the hold was extended.
+    private static readonly TimeSpan RelaunchHoldPollInterval = TimeSpan.FromMilliseconds(250);
+
     /// <summary>
     /// Creates the service and immediately kicks off server-process startup on a background
     /// JoinableTask; see the type-level remarks for why this happens eagerly in the constructor.
@@ -116,12 +136,33 @@ internal sealed class LspServerConnectionService : IDisposable
             ResolveServerExePath(typeof(LspServerConnectionService).Assembly.Location),
             Process.Start,
             (serverPipe, sendInterceptors, receiveInterceptors, pipeLogger) =>
-                new LspInterceptingPipe(serverPipe, sendInterceptors, receiveInterceptors, pipeLogger))
+                new LspInterceptingPipe(serverPipe, sendInterceptors, receiveInterceptors, pipeLogger),
+            InspectorLogSetting.IsEnabled,
+            new ServerRelaunchHold())
     {
+        // Windows announces a log off, restart or shut down to applications before it ends their
+        // processes; a relaunch made after that would fail to start (see ServerRelaunchHold).
+        try
+        {
+            SystemEvents.SessionEnding += OnSessionEnding;
+            _subscribedToSessionEnding = true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "LspServerConnectionService: could not subscribe to session-ending notifications.");
+        }
+    }
+
+    private void OnSessionEnding(object sender, SessionEndingEventArgs e)
+    {
+        _logger.LogInformation(
+            "LspServerConnectionService: Windows announced the session is ending ({Reason}); a server relaunch will wait.",
+            e.Reason);
+        _relaunchHold.OnSessionEnding(DateTime.UtcNow);
     }
 
     /// <summary>
-    /// Creates the service with substitutable launch steps (issue #1024). Only the public
+    /// Creates the service with substitutable launch steps. Only the public
     /// constructor is used by DI; this one exists so tests can fail the start sequence after the
     /// process has been started.
     /// </summary>
@@ -132,7 +173,9 @@ internal sealed class LspServerConnectionService : IDisposable
         Microsoft.VisualStudio.Threading.JoinableTaskFactory joinableTaskFactory,
         string serverExe,
         Func<ProcessStartInfo, Process?> startProcess,
-        Func<IDuplexPipe, IReadOnlyList<ILspMessageInterceptor>, IReadOnlyList<ILspMessageInterceptor>, ILogger<LspInterceptingPipe>, LspInterceptingPipe> createInterceptingPipe)
+        Func<IDuplexPipe, IReadOnlyList<ILspMessageInterceptor>, IReadOnlyList<ILspMessageInterceptor>, ILogger<LspInterceptingPipe>, LspInterceptingPipe> createInterceptingPipe,
+        Func<bool> isInspectorLogEnabled,
+        ServerRelaunchHold relaunchHold)
     {
         _logger                 = logger                 ?? throw new ArgumentNullException(nameof(logger));
         _loggerFactory          = loggerFactory          ?? throw new ArgumentNullException(nameof(loggerFactory));
@@ -141,12 +184,14 @@ internal sealed class LspServerConnectionService : IDisposable
         _serverExe              = serverExe              ?? throw new ArgumentNullException(nameof(serverExe));
         _startProcess           = startProcess           ?? throw new ArgumentNullException(nameof(startProcess));
         _createInterceptingPipe = createInterceptingPipe ?? throw new ArgumentNullException(nameof(createInterceptingPipe));
+        _isInspectorLogEnabled  = isInspectorLogEnabled  ?? throw new ArgumentNullException(nameof(isInspectorLogEnabled));
+        _relaunchHold           = relaunchHold           ?? throw new ArgumentNullException(nameof(relaunchHold));
 
         _logger.LogInformation("LspServerConnectionService: instance created — starting server eagerly.");
 
         // Fire off immediately; not awaited here. Consumers (ReqnrollLanguageClient) await
         // GetConnectionAsync() whenever they're ready, which may be well after this completes.
-        _startTask = _joinableTaskFactory.RunAsync(() => StartAsync(_generation));
+        _startTask = _joinableTaskFactory.RunAsync(() => StartAsync(_generation, previousExit: default, restartReason: null));
     }
 
     /// <summary>
@@ -158,7 +203,7 @@ internal sealed class LspServerConnectionService : IDisposable
 
     /// <summary>
     /// Whether any of the current generation's server process, job object, inspector log or pipe is
-    /// still held. Lets tests check that a failed start released everything (issue #1024).
+    /// still held. Lets tests check that a failed start released everything.
     /// </summary>
     internal bool HoldsServerResources =>
         _serverProcess is not null || _childJob is not null || _inspectorLogger is not null || _interceptingPipe is not null;
@@ -171,7 +216,7 @@ internal sealed class LspServerConnectionService : IDisposable
     public ITelemetryTransmitter? TelemetryTransmitter
     {
         get => _lifecycleReporter.Transmitter;
-        // Assigning also flushes any server-lifecycle events (issue #845) raised before it was known,
+        // Assigning also flushes any server-lifecycle events raised before it was known,
         // and any server telemetry the interceptor held while waiting for it.
         set
         {
@@ -192,14 +237,14 @@ internal sealed class LspServerConnectionService : IDisposable
     /// Shared with <see cref="VsProjectEventMonitor"/> (constructed later, post-init) so both the
     /// send-pump-driven <see cref="DocumentActivationTrackingInterceptor"/> and the UI-thread
     /// <c>WindowActivated</c> listener observe/update the same per-file activation state
-    /// (issue #85). Owned here rather than by either consumer since it must outlive and be
+    /// Owned here rather than by either consumer since it must outlive and be
     /// constructed before both.
     /// </summary>
     public DocumentActivationState ActivationState => _activationState;
 
     /// <summary>
     /// Awaits the (already-started) server process and pipe construction, then hands back a fresh
-    /// VS-facing <see cref="IDuplexPipe"/> for this call (issue #156 — see type remarks).
+    /// VS-facing <see cref="IDuplexPipe"/> for this call (see type remarks).
     /// </summary>
     /// <returns>
     /// A new <see cref="IDuplexPipe"/> each call, or <c>null</c> if server startup failed.
@@ -241,7 +286,7 @@ internal sealed class LspServerConnectionService : IDisposable
 
     /// <summary>
     /// Returns the launch task for a usable server, starting a replacement first if the current one
-    /// has gone (issue #555).
+    /// has gone.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -263,7 +308,7 @@ internal sealed class LspServerConnectionService : IDisposable
     /// <para>
     /// The trigger is deliberately "the previous session was terminated", not "VS called
     /// <c>CreateServerConnectionAsync</c> again". VS also makes that call mid-session for extension
-    /// hot-reload without any solution change (issue #156), and relaunching a healthy server on
+    /// hot-reload without any solution change, and relaunching a healthy server on
     /// every call would thrash; in that case the live server is reused exactly as before, with only
     /// a fresh VS-facing pipe.
     /// </para>
@@ -280,19 +325,21 @@ internal sealed class LspServerConnectionService : IDisposable
 
             var previousGeneration = _generation;
             // Evaluated before DiscardDeadGeneration nulls the interceptors it reads. A server VS ended
-            // with shutdown+exit is a normal session turnover, not a failure (issue #555).
+            // with shutdown+exit is a normal session turnover, not a failure.
             var wasUnexpected = IsUnexpectedExit(
                 _disposed, _shutdownHandshakeInterceptor?.ShutdownObserved ?? false, _interceptingPipe?.ServerTerminated);
             if (wasUnexpected)
-                ReportUnexpectedExit(previousGeneration);
+                ReportUnexpectedExit(
+                    previousGeneration,
+                    DescribeExitedServer(_serverProcess, _serverSessionId, _activityTracker),
+                    _crashCollector);
+            // Read before DiscardDeadGeneration releases the process: decides whether the relaunch waits.
+            var previousExit = ReadExit(_serverProcess);
             DiscardDeadGeneration();
             _generation++;
-            _lifecycleReporter.Report(
-                TelemetryEvents.ServerRestarted,
-                wasUnexpected || _unexpectedExitReportedGeneration == previousGeneration
-                    ? ServerFailureReason.ProcessExited
-                    : ServerFailureReason.SessionEnded,
-                _generation);
+            var restartReason = wasUnexpected || _unexpectedExitReportedGeneration == previousGeneration
+                ? ServerFailureReason.ProcessExited
+                : ServerFailureReason.SessionEnded;
 
             _logger.LogInformation(
                 "LspServerConnectionService: server generation #{Previous} is gone (VS ended the LSP session, " +
@@ -304,8 +351,63 @@ internal sealed class LspServerConnectionService : IDisposable
             _activationState.Reset();
 
             var generation = _generation;
-            _startTask = _joinableTaskFactory.RunAsync(() => StartAsync(generation));
+            _startTask = _joinableTaskFactory.RunAsync(() => StartAsync(generation, previousExit, restartReason));
             return _startTask;
+        }
+    }
+
+    /// <summary>The exit code and UTC exit time of a server process that has exited; both null otherwise. Never throws.</summary>
+    internal static (int? ExitCode, DateTime? ExitTimeUtc) ReadExit(Process? process)
+    {
+        if (process is null)
+            return default;
+
+        try
+        {
+            return process.HasExited ? (process.ExitCode, process.ExitTime.ToUniversalTime()) : default;
+        }
+        catch (Exception)
+        {
+            // No process associated any more, or access denied: nothing to go on.
+            return default;
+        }
+    }
+
+    /// <summary>
+    /// Waits out <see cref="ServerRelaunchHold"/> before a launch. Returns <see langword="false"/> when the
+    /// service was disposed meanwhile, in which case nothing may be started.
+    /// </summary>
+    private async Task<bool> WaitOutRelaunchHoldAsync(int generation, (int? ExitCode, DateTime? ExitTimeUtc) previousExit)
+    {
+        var announced = false;
+        while (true)
+        {
+            if (_disposed)
+            {
+                if (announced)
+                    _logger.LogInformation(
+                        "LspServerConnectionService: Visual Studio shut down while server generation #{Generation} was " +
+                        "waiting to launch; not starting it.", generation);
+                return false;
+            }
+
+            var now = DateTime.UtcNow;
+            var until = _relaunchHold.HoldUntil(previousExit.ExitCode, previousExit.ExitTimeUtc, now);
+            if (until is null)
+                return true;
+
+            if (!announced)
+            {
+                announced = true;
+                _logger.LogInformation(
+                    "LspServerConnectionService: holding the launch of server generation #{Generation} for up to {HoldMs}ms " +
+                    "(previous exit code {ExitCode}): Windows or Visual Studio may be shutting down, and a process started " +
+                    "then fails to initialise.",
+                    generation, (long)(until.Value - now).TotalMilliseconds, previousExit.ExitCode);
+            }
+
+            var wait = until.Value - now;
+            await Task.Delay(wait < RelaunchHoldPollInterval ? wait : RelaunchHoldPollInterval).ConfigureAwait(false);
         }
     }
 
@@ -418,11 +520,14 @@ internal sealed class LspServerConnectionService : IDisposable
     internal static bool IsUnexpectedExit(bool disposed, bool shutdownObserved, bool? pipeTerminated) =>
         !disposed && !shutdownObserved && pipeTerminated == false;
 
-    /// <summary>Reports that the server process started but VS's LSP initialize handshake with it failed (issue #845).</summary>
+    /// <summary>Reports that the server process started but VS's LSP initialize handshake with it failed.</summary>
     internal void ReportHandshakeFailed() =>
-        _lifecycleReporter.Report(TelemetryEvents.ServerStartFailed, ServerFailureReason.StartFailed, _generation);
+        _lifecycleReporter.Report(
+            TelemetryEvents.ServerProcessStartFailed, ServerFailureReason.StartFailed, _generation,
+            ServerLifecycleTelemetry.DescribeProcess(_serverProcess, _serverSessionId, DateTime.Now));
 
-    private void ReportUnexpectedExit(int generation)
+    private void ReportUnexpectedExit(
+        int generation, IReadOnlyDictionary<string, object> processDetails, CrashReportCollector? crashCollector)
     {
         // Interlocked max-style guard: only the first detector for a generation reports.
         int seen;
@@ -434,7 +539,46 @@ internal sealed class LspServerConnectionService : IDisposable
         }
         while (Interlocked.CompareExchange(ref _unexpectedExitReportedGeneration, generation, seen) != seen);
 
-        _lifecycleReporter.Report(TelemetryEvents.ServerExitedUnexpectedly, ServerFailureReason.ProcessExited, generation);
+        _lifecycleReporter.Report(
+            TelemetryEvents.ServerProcessExitedUnexpectedly, ServerFailureReason.ProcessExited, generation,
+            BuildExitDetails(processDetails, crashCollector?.Parse()));
+    }
+
+    /// <summary>
+    /// The process details (<see cref="ServerLifecycleTelemetry.DescribeProcess"/>) plus what the server was
+    /// doing (<see cref="ServerActivityTracker.Describe"/>), read together before anything can dispose the process.
+    /// </summary>
+    private static IReadOnlyDictionary<string, object> DescribeExitedServer(
+        Process? serverProcess, string? serverSessionId, ServerActivityTracker? activityTracker)
+    {
+        var now = DateTime.Now;
+        var details = new Dictionary<string, object>();
+        foreach (var pair in ServerLifecycleTelemetry.DescribeProcess(serverProcess, serverSessionId, now))
+            details[pair.Key] = pair.Value;
+        if (activityTracker is not null)
+        {
+            foreach (var pair in activityTracker.Describe(now))
+                details[pair.Key] = pair.Value;
+        }
+        return details;
+    }
+
+    /// <summary>
+    /// The exit event's details: the process details plus, when the runtime printed one to stderr, the parsed
+    /// crash report (already reduced to telemetry-safe values by <see cref="CrashReportParser"/>).
+    /// </summary>
+    internal static IReadOnlyDictionary<string, object> BuildExitDetails(
+        IReadOnlyDictionary<string, object> processDetails, CrashReport? crashReport)
+    {
+        if (crashReport is null)
+            return processDetails;
+
+        var details = new Dictionary<string, object>();
+        foreach (var pair in processDetails)
+            details[pair.Key] = pair.Value;
+        foreach (var pair in crashReport.ToProperties())
+            details[pair.Key] = pair.Value;
+        return details;
     }
 
     /// <summary>
@@ -466,8 +610,28 @@ internal sealed class LspServerConnectionService : IDisposable
         "--ide visualstudio --log-level Warning --protocol-log-level Warning --trace Off";
 #endif
 
-    private async Task<LspInterceptingPipe?> StartAsync(int generation)
+    /// <summary>
+    /// The full command line for one server process: <see cref="ServerArguments"/>, this IDE session's
+    /// <c>--client-session-id</c> and the process's own <c>--server-session-id</c>.
+    /// </summary>
+    internal static string BuildServerArguments(string serverSessionId) =>
+        $"{ServerArguments} {ClientSession.ServerArgumentName} {ClientSession.Id} {ServerSession.ServerArgumentName} {serverSessionId}";
+
+    /// <param name="generation">The generation being launched.</param>
+    /// <param name="previousExit">How the previous generation's process ended, for a relaunch.</param>
+    /// <param name="restartReason">
+    /// The <c>Reason</c> of the <see cref="TelemetryEvents.ServerProcessRestarted"/> event for a relaunch, sent
+    /// once the relaunch actually goes ahead; <see langword="null"/> for the initial start.
+    /// </param>
+    private async Task<LspInterceptingPipe?> StartAsync(
+        int generation, (int? ExitCode, DateTime? ExitTimeUtc) previousExit, string? restartReason)
     {
+        if (!await WaitOutRelaunchHoldAsync(generation, previousExit).ConfigureAwait(false))
+            return null;
+
+        if (restartReason is not null)
+            _lifecycleReporter.Report(TelemetryEvents.ServerProcessRestarted, restartReason, generation);
+
         var serverExe = _serverExe;
 
         _logger.LogInformation(
@@ -477,9 +641,19 @@ internal sealed class LspServerConnectionService : IDisposable
         if (!File.Exists(serverExe))
         {
             _logger.LogError("LspServerConnectionService: server executable not found at {ServerExe}.", serverExe);
-            _lifecycleReporter.Report(TelemetryEvents.ServerStartFailed, ServerFailureReason.ExecutableNotFound, generation);
+            _lifecycleReporter.Report(TelemetryEvents.ServerProcessStartFailed, ServerFailureReason.ExecutableNotFound, generation);
             return null;
         }
+
+        // A fresh id per process, so each generation's exit or failed start joins to its own server events.
+        var serverSessionId = ServerSession.NewId();
+        _serverSessionId = serverSessionId;
+        // Telemetry is held per server session: this process must report a Reqnroll project itself
+        // (for example after a solution swap) before anything but errors is sent again.
+        ReqnrollProjectTelemetryGate.Shared.Reset();
+        // Keeps whatever crash report the runtime prints to this process's stderr as it dies.
+        var crashCollector = new CrashReportCollector();
+        _crashCollector = crashCollector;
 
         try
         {
@@ -490,11 +664,16 @@ internal sealed class LspServerConnectionService : IDisposable
                 RedirectStandardOutput = true,
                 RedirectStandardError  = true,
                 CreateNoWindow         = true,
-                Arguments              = $"{ServerArguments} {ClientSession.ServerArgumentName} {ClientSession.Id}",
+                Arguments              = BuildServerArguments(serverSessionId),
             };
 
             _serverProcess = _startProcess(psi)
                 ?? throw new InvalidOperationException("Process.Start returned null.");
+
+            // What this process is doing (requests awaiting a response, memory), for the exit event if it dies.
+            // Registered on both interceptor pipelines below.
+            var activityTracker = new ServerActivityTracker(_serverProcess);
+            _activityTracker = activityTracker;
 
             // Fire-and-forget: pushes project/discovery data to the server's preload side
             // channel as soon as the solution is loaded, well before VS's own initialize
@@ -519,18 +698,29 @@ internal sealed class LspServerConnectionService : IDisposable
             {
                 if (e.Data is not null)
                     _logger.LogWarning("LSPServer stderr: {StdErr}", e.Data);
+                // Null marks the end of the stream, which the Exited handler below waits for.
+                crashCollector.OnLine(e.Data);
             };
             _serverProcess.BeginErrorReadLine();
 
-            // Detect a crash when it happens rather than only when VS next asks for a connection
-            // (issue #845); a dead server cannot report itself, so the client does.
+            // Detect a crash when it happens rather than only when VS next asks for a connection;
+            // a dead server cannot report itself, so the client does.
             var startedProcess = _serverProcess;
             startedProcess.EnableRaisingEvents = true;
             startedProcess.Exited += (_, _) =>
             {
-                if (IsUnexpectedExit(_disposed, _shutdownHandshakeInterceptor?.ShutdownObserved ?? false, _interceptingPipe?.ServerTerminated)
-                    && ReferenceEquals(startedProcess, _serverProcess))
-                    ReportUnexpectedExit(generation);
+                if (!IsUnexpectedExit(_disposed, _shutdownHandshakeInterceptor?.ShutdownObserved ?? false, _interceptingPipe?.ServerTerminated)
+                    || !ReferenceEquals(startedProcess, _serverProcess))
+                    return;
+
+                // Read before waiting: a relaunch during the wait discards and disposes the process.
+                var processDetails = DescribeExitedServer(startedProcess, serverSessionId, activityTracker);
+
+                // Exited can be raised before the last stderr lines have been read; the crash report is the
+                // last thing the runtime writes. Bounded, because a child process that inherited the handle can
+                // keep the stream open after the server itself is gone.
+                crashCollector.WaitForEnd(CrashReportDrainTimeout);
+                ReportUnexpectedExit(generation, processDetails, crashCollector);
             };
 
             _logger.LogInformation("LspServerConnectionService: server process started (PID {ProcessId}).", _serverProcess.Id);
@@ -539,19 +729,22 @@ internal sealed class LspServerConnectionService : IDisposable
                 _serverProcess.StandardOutput.BaseStream.UsePipeReader(),
                 _serverProcess.StandardInput.BaseStream.UsePipeWriter());
 
-            // Build the LSP Inspector log file path, unique per session.
-            var logFile = Path.Combine(ReqnrollLogPaths.ResolveLogDirectory(), $"reqnroll-vs-inspector-{DateTime.Now:yyyyMMdd-HHmmss}.log");
-            _logger.LogInformation(
-                "LspServerConnectionService: server process started (PID {ProcessId}). Inspector log: {LogFile}",
-                _serverProcess.Id, logFile);
-            _inspectorLogger = new LspInspectorLogger(logFile, _loggerFactory.CreateLogger<LspInspectorLogger>());
+            // The LSP Inspector log is opt-in: when off, no logger exists and no file is created.
+            if (_isInspectorLogEnabled())
+            {
+                var logFile = Path.Combine(ReqnrollLogPaths.ResolveLogDirectory(), $"reqnroll-vs-inspector-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+                _logger.LogInformation(
+                    "LspServerConnectionService: inspector log enabled by {Setting}: {LogFile}",
+                    InspectorLogSetting.EnvironmentVariable, logFile);
+                _inspectorLogger = new LspInspectorLogger(logFile, _loggerFactory.CreateLogger<LspInspectorLogger>());
+            }
 
             // Observes semanticTokens traffic (both directions) and caches the decoded tokens so the
             // editor classifier can colour .feature files with Reqnroll's custom classifications,
             // bypassing VS's fixed built-in token-type→classification table. One instance is shared
             // by both pipelines so it sees requests (VS→Server) and their responses (Server→VS).
             // Drops didOpen/didChange/didClose for shadow documents under %TEMP% or a
-            // copilot-named path (issue #562) before any other interceptor — or the server
+            // copilot-named path before any other interceptor — or the server
             // itself — ever sees them.
             var shadowDocumentFilterInterceptor = new ShadowDocumentFilterInterceptor(
                 _loggerFactory.CreateLogger<ShadowDocumentFilterInterceptor>());
@@ -575,7 +768,35 @@ internal sealed class LspServerConnectionService : IDisposable
             var testOutcomesChangedInterceptor = new TestOutcomesChangedInterceptor(
                 _loggerFactory.CreateLogger<TestOutcomesChangedInterceptor>());
 
-            // Drives DocumentActivationState's didOpen/didClose transitions (issue #85) and, in
+            // Writes the server's reqnroll/logMessage (problems the user can act on, such as a
+            // failed binding discovery) to the "Reqnroll" Output Window pane.
+            var serverLogMessageInterceptor = new ServerLogMessageInterceptor();
+
+            // Puts the text of the server's reqnroll/copyToClipboard (a picked "Copy step
+            // definition(s) to clipboard" quick fix) on the clipboard.
+            var copyToClipboardInterceptor = new CopyToClipboardInterceptor();
+
+            // Shows the server's reqnroll/renameNotApplied: the rename edit it pushed after
+            // answering the rename request was rejected, so the step was not renamed.
+            var renameNotAppliedInterceptor = new RenameNotAppliedInterceptor(
+                _loggerFactory.CreateLogger<RenameNotAppliedInterceptor>());
+
+            // Holds back a server-pushed workspace/applyEdit that changes read-only files until
+            // source control has been asked; refused, the server is answered applied: false instead.
+            // Bound to this generation's pipe, set just below once it exists, so a held-back edit is
+            // never forwarded to, or answered on, a later server's connection.
+            LspInterceptingPipe? generationPipe = null;
+            var sourceControlEditCheckInterceptor = new SourceControlEditCheckInterceptor(
+                _loggerFactory.CreateLogger<SourceControlEditCheckInterceptor>(),
+                VsUtils.QueryEditFilesAsync,
+                (body, ct) => generationPipe?.SendToVsAsync(body, ct) ?? Task.FromResult(false),
+                (id, result, ct) => generationPipe?.SendResponseToServerAsync(id, result, ct) ?? Task.FromResult(false));
+
+            // Opens the Reqnroll-project telemetry gate on the server's reqnroll/reqnrollProjectDetected,
+            // releasing the telemetry held while the solution was not known to use Reqnroll.
+            var projectDetectedInterceptor = new ReqnrollProjectDetectedInterceptor();
+
+            // Drives DocumentActivationState's didOpen/didClose transitions and, in
             // the activation-before-open case, sends reqnroll/documentActivated itself right
             // after re-forwarding didOpen. Uses a lazy reference for the same reason as above:
             // this pipe doesn't exist yet at the point the interceptor is constructed.
@@ -587,16 +808,18 @@ internal sealed class LspServerConnectionService : IDisposable
             _shutdownHandshakeInterceptor = new ShutdownHandshakeInterceptor(
                 _loggerFactory.CreateLogger<ShutdownHandshakeInterceptor>());
 
-            // Send pipeline:   VS → [logger, shadowDocumentFilter, semanticTokens, scaffold, documentActivation, shutdownHandshake] → Server
-            // Receive pipeline: Server → [logger, semanticTokens, scaffold, codeLensRefresh, shutdownHandshake, telemetry] → VS
+            // Send pipeline:   VS → [(logger, when enabled), activity, shadowDocumentFilter, semanticTokens, scaffold, documentActivation, shutdownHandshake] → Server
+            // Receive pipeline: Server → [(logger, when enabled), activity, semanticTokens, scaffold, codeLensRefresh, testOutcomesChanged, serverLogMessage, copyToClipboard, renameNotApplied, sourceControlEditCheck, projectDetected, shutdownHandshake, telemetry] → VS
+            // activity is on both pipelines: send records each request, receive removes it on its response.
             // codeLensRefresh is receive-only: it acts solely on the server's reqnroll/refreshCodeLens
-            // push. It used to sit on the send pipeline as well, watching .cs didChange to invalidate
-            // per edit, but that path was removed for issue #156 and the class has been a no-op on
-            // send ever since; the server-pushed signal (issue #343) covers the same need.
+            // push. It is not on the send pipeline: invalidating per .cs didChange would have VS
+            // reactivate the language client on every edit (a second CreateServerConnectionAsync),
+            // so the debounced, server-pushed signal is the only trigger.
             // shutdownHandshake is on both pipelines: send captures the outgoing shutdown request id;
             // receive watches for the matching response.
-            var sendInterceptors = new ILspMessageInterceptor[]
-                { _inspectorLogger, shadowDocumentFilterInterceptor, semanticTokensInterceptor, scaffoldInterceptor, documentActivationInterceptor, _shutdownHandshakeInterceptor };
+            // The logger, when present, goes first so it records a message before any interceptor consumes it.
+            var sendInterceptors = WithInspectorLogger(_inspectorLogger,
+                activityTracker, shadowDocumentFilterInterceptor, semanticTokensInterceptor, scaffoldInterceptor, documentActivationInterceptor, _shutdownHandshakeInterceptor);
 
             // Telemetry interceptor: lazy reference because TelemetryTransmitter is resolved
             // from MEF on the main thread during OnServerInitializationResultAsync.
@@ -604,11 +827,12 @@ internal sealed class LspServerConnectionService : IDisposable
             var telemetryInterceptor = new TelemetryEventInterceptor(
                 () => TelemetryTransmitter, _loggerFactory.CreateLogger<TelemetryEventInterceptor>());
             _telemetryInterceptor = telemetryInterceptor;
-            var receiveInterceptors = new ILspMessageInterceptor[]
-                { _inspectorLogger, semanticTokensInterceptor, scaffoldInterceptor, _codeLensRefreshInterceptor, testOutcomesChangedInterceptor, _shutdownHandshakeInterceptor, telemetryInterceptor };
+            var receiveInterceptors = WithInspectorLogger(_inspectorLogger,
+                activityTracker, semanticTokensInterceptor, scaffoldInterceptor, _codeLensRefreshInterceptor, testOutcomesChangedInterceptor, serverLogMessageInterceptor, copyToClipboardInterceptor, renameNotAppliedInterceptor, sourceControlEditCheckInterceptor, projectDetectedInterceptor, _shutdownHandshakeInterceptor, telemetryInterceptor);
 
             _interceptingPipe = _createInterceptingPipe(
                 rawPipe, sendInterceptors, receiveInterceptors, _loggerFactory.CreateLogger<LspInterceptingPipe>());
+            generationPipe = _interceptingPipe;
             // Pass CancellationToken.None: the pumps must live for the entire connection
             // lifetime, not just for the duration of this async creation call. The pipe's
             // own internal CTS (cancelled in Dispose) provides the shutdown signal.
@@ -618,16 +842,23 @@ internal sealed class LspServerConnectionService : IDisposable
         }
         catch (Exception ex)
         {
+            // Read before ReleaseFailedStart kills and disposes the process.
+            var details = ServerLifecycleTelemetry.DescribeProcess(_serverProcess, serverSessionId, DateTime.Now);
             ReleaseFailedStart();
             _logger.LogError(ex, "LspServerConnectionService: failed to start server; any server process it had started was stopped.");
-            _lifecycleReporter.Report(TelemetryEvents.ServerStartFailed, ServerFailureReason.StartFailed, generation);
+            _lifecycleReporter.Report(TelemetryEvents.ServerProcessStartFailed, ServerFailureReason.StartFailed, generation, details);
             return null;
         }
     }
 
+    /// <summary>The interceptor list, with the inspector logger first when there is one.</summary>
+    internal static ILspMessageInterceptor[] WithInspectorLogger(
+        ILspMessageInterceptor? inspectorLogger, params ILspMessageInterceptor[] interceptors) =>
+        inspectorLogger is null ? interceptors : [inspectorLogger, .. interceptors];
+
     /// <summary>
     /// Stops the server process a failed <see cref="StartAsync"/> may already have started, and
-    /// releases its job object, inspector log and pipe (issue #1024).
+    /// releases its job object, inspector log and pipe.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -694,6 +925,12 @@ internal sealed class LspServerConnectionService : IDisposable
         _disposed = true;
 
         _logger.LogInformation("LspServerConnectionService: disposing — shutting down server connection.");
+
+        if (_subscribedToSessionEnding)
+        {
+            _subscribedToSessionEnding = false;
+            try { SystemEvents.SessionEnding -= OnSessionEnding; } catch { /* best-effort */ }
+        }
 
         // ProjectMonitor is disposed by ReqnrollLanguageClient.Dispose (UI-thread-bound, COM event
         // unsubscription) whenever the provider deactivates — not here, since this service's Dispose

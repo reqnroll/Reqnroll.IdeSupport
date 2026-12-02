@@ -15,21 +15,29 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// <c>.cs</c> editor.
 /// </summary>
 /// <remarks>
-/// <see cref="BindingRegistryChangedHandler"/> already requests this refresh after a binding-registry
-/// change (a <c>.cs</c> edit or connector rebuild) — but until this handler existed, a <c>.feature</c>
-/// file's own edits (which change usage counts just as much) had no refresh trigger of their own.
-/// Clicking a stale lens still worked (it reruns <c>findStepUsages</c> fresh), but the displayed
-/// count silently went stale until something else forced a recompute. Mirrors
-/// <see cref="SemanticTokensRefreshHandler"/>/<see cref="InlayHintRefreshHandler"/>: debounces bursts
-/// of match-cache notifications into a single refresh via the shared <see cref="IRefreshDebouncer"/>
-/// singleton — not an instance field, since MediatR constructs a new handler instance per
-/// notification (see <see cref="IRefreshDebouncer"/>'s remarks), which previously meant every
-/// notification scheduled its own independent refresh instead of debouncing (issue #156).
+/// A binding-registry change requests its own refresh through <see cref="BindingRegistryChangedHandler"/>.
+/// This handler covers the other case: a <c>.feature</c> file's own edits, and the rewrite of a closed
+/// file's matches, change usage counts just as much. Without a refresh the displayed count stays stale
+/// until something else recomputes it, although clicking the lens still reruns <c>findStepUsages</c>.
+/// Like <see cref="SemanticTokensRefreshHandler"/> and <see cref="InlayHintRefreshHandler"/>, it
+/// debounces bursts of notifications into a single refresh through the shared
+/// <see cref="IRefreshDebouncer"/> singleton. An instance field would not work: MediatR constructs a new
+/// handler instance per notification (see <see cref="IRefreshDebouncer"/>'s remarks), so each
+/// notification would schedule its own refresh.
 /// </remarks>
-public class CodeLensRefreshHandler : INotificationHandler<MatchCacheChangedNotification>
+public class CodeLensRefreshHandler :
+    INotificationHandler<MatchCacheChangedNotification>,
+    INotificationHandler<ClosedFileMatchCacheChangedNotification>
 {
     private static readonly TimeSpan DebounceDelay = TimeSpan.FromMilliseconds(500);
+
+    // Visual Studio blanks every lens in the file while it fetches them again, so a refresh after each pause in typing
+    // makes the lenses flicker out for as long as someone keeps editing. Waiting for a longer pause keeps them on
+    // screen until the edits stop.
+    private static readonly TimeSpan CustomRefreshDebounceDelay = TimeSpan.FromSeconds(2);
     private const string DebounceKey = nameof(CodeLensRefreshHandler);
+
+    private TimeSpan RefreshDelay => _clientIde.Behaviours.UsesCustomCodeLensRefresh ? CustomRefreshDebounceDelay : DebounceDelay;
 
     private readonly ILanguageServerFacade _languageServer;
     private readonly ClientIdeContext _clientIde;
@@ -57,7 +65,16 @@ public class CodeLensRefreshHandler : INotificationHandler<MatchCacheChangedNoti
     {
         _logger.LogVerbose($"MatchCacheChanged: scheduling code lens refresh for {notification.Uri} v{notification.Version}");
 
-        _debouncer.Schedule(DebounceKey, DebounceDelay, SendRefreshAsync);
+        _debouncer.Schedule(DebounceKey, RefreshDelay, SendRefreshAsync);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Handles an internal <see cref="ClosedFileMatchCacheChangedNotification"/> the same way: a closed file's usages changed, so the lenses over the step definitions it uses are stale.</summary>
+    public Task Handle(ClosedFileMatchCacheChangedNotification notification, CancellationToken cancellationToken)
+    {
+        _logger.LogVerbose($"ClosedFileMatchCacheChanged: scheduling code lens refresh for {notification.Uri}");
+
+        _debouncer.Schedule(DebounceKey, RefreshDelay, SendRefreshAsync);
         return Task.CompletedTask;
     }
 

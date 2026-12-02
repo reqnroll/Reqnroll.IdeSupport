@@ -11,9 +11,7 @@ namespace Reqnroll.IdeSupport.VisualStudio.LineCodeLens;
 /// Tracks live classic-CodeLens taggers per file, weakly (so a closed buffer's tagger can be
 /// collected), and lets a feature's static redirect bridge request a re-pull of server data for a
 /// file (or every tracked file) without needing a live reference to the tagger itself. Shared by
-/// every Reqnroll classic CodeLens feature (issue #372/#262) — extracted from what were two
-/// near-identical copies of this exact registry embedded in <c>HookCodeLensRedirect</c>/
-/// <c>RunTestCodeLensRedirect</c>.
+/// every Reqnroll classic CodeLens feature.
 /// </summary>
 /// <remarks>
 /// A classic <c>ICodeLensTag</c> has no re-tag/invalidate mechanism of its own; the standard pattern
@@ -38,8 +36,17 @@ internal sealed class WeakTaggerRegistry<TTagger> where TTagger : class
         lock (_lock)
         {
             var list = _taggersByFile.GetOrAdd(fileUri, _ => new List<WeakReference<TTagger>>());
+            // Buckets that are never invalidated or unregistered per file would otherwise keep every collected tagger's reference.
+            list.RemoveAll(w => !w.TryGetTarget(out _));
             list.Add(new WeakReference<TTagger>(tagger));
         }
+    }
+
+    /// <summary>The number of references held for <paramref name="fileUri"/>, dead ones included.</summary>
+    internal int HeldReferenceCount(string fileUri)
+    {
+        lock (_lock)
+            return _taggersByFile.TryGetValue(fileUri, out var list) ? list.Count : 0;
     }
 
     public void UnregisterTagger(TTagger tagger, string fileUri)

@@ -10,6 +10,7 @@ import {
   renameStepFromCSharp,
   selectRenameTarget,
 } from '../../commands/renameStep';
+import { CONTENT_MODIFIED_CODE } from '../../lsp/contentModifiedRetry';
 import { ReqnrollMethods } from '../../lsp/lspMethods';
 
 /** Minimal stand-in for LanguageClient's request/notification surface used by rename disambiguation. */
@@ -84,14 +85,49 @@ suite('renameStep', () => {
       assert.deepStrictEqual(targets, []);
     });
 
-    test('returns an empty array when the request throws (e.g. older server)', async () => {
-      const client = fakeClient({
-        sendRequest: () => Promise.reject(new Error('Unhandled method reqnroll/renameTargets')),
-      });
+    test('returns an empty array when the server answers with an empty target list', async () => {
+      const client = fakeClient({ sendRequest: () => Promise.resolve({ targets: [] }) });
 
       const targets = await getRenameTargets(client, 'file:///Steps.cs', new vscode.Position(0, 0));
 
       assert.deepStrictEqual(targets, []);
+    });
+
+    test('rejects when the request fails, so a failed lookup is not read as no target', async () => {
+      const client = fakeClient({
+        sendRequest: () => Promise.reject(new Error('Unhandled method reqnroll/renameTargets')),
+      });
+
+      await assert.rejects(
+        getRenameTargets(client, 'file:///Steps.cs', new vscode.Position(0, 0)),
+        /Unhandled method/,
+      );
+    });
+
+    test('rejects with the server ResponseError', async () => {
+      const client = fakeClient({
+        sendRequest: () => Promise.reject(new ResponseError(-32603, 'boom')),
+      });
+
+      await assert.rejects(
+        getRenameTargets(client, 'file:///Steps.cs', new vscode.Position(0, 0)),
+        (err: unknown) => err instanceof ResponseError && err.message === 'boom',
+      );
+    });
+
+    test('retries a ContentModified rejection and returns the later answer', async () => {
+      let calls = 0;
+      const client = fakeClient({
+        sendRequest: () =>
+          ++calls === 1
+            ? Promise.reject(new ResponseError(CONTENT_MODIFIED_CODE, 'content modified'))
+            : Promise.resolve({ targets: [{ label: 'a', expression: 'a', attributeIndex: 0 }] }),
+      });
+
+      const targets = await getRenameTargets(client, 'file:///Steps.cs', new vscode.Position(0, 0));
+
+      assert.strictEqual(calls, 2);
+      assert.strictEqual(targets.length, 1);
     });
   });
 
@@ -151,7 +187,7 @@ suite('renameStep', () => {
 
       assert.strictEqual(sentMethod, ReqnrollMethods.selectRenameTarget);
       // The position is what lets the server resolve attributeIndex to a specific binding while
-      // the candidate list it indexes into is still current (issue #671, R5).
+      // the candidate list it indexes into is still current.
       assert.deepStrictEqual(sentParams, {
         uri: 'file:///Steps.cs',
         version: 0,
@@ -161,7 +197,7 @@ suite('renameStep', () => {
     });
   });
 
-  // Issue #456: VS Code's built-in rename widget preserves an active pre-selection by reapplying
+  // VS Code's built-in rename widget preserves an active pre-selection by reapplying
   // its raw character offset onto whatever placeholder text prepareRename returns — correct for a
   // .cs attribute rename (placeholder IS the literal buffer text) but wrong for a .feature step
   // (placeholder is a different, abstract expression), landing the highlight mid-parameter-token
@@ -388,7 +424,7 @@ suite('renameStep', () => {
     });
   });
 
-  // Issue #457: the built-in rename UI can't be reused from a .cs binding attribute (the language
+  // The built-in rename UI can't be reused from a .cs binding attribute (the language
   // client's documentSelector excludes csharp), so renameStepFromCSharp drives
   // reqnroll/renameTargets + textDocument/rename directly, mirroring the Visual Studio extension's
   // RenameStepCommand.
@@ -417,7 +453,7 @@ suite('renameStep', () => {
       assert.ok(shownMessage?.includes('No step definition found'));
     });
 
-    // Issue #506: F2 must still work as an ordinary C# rename everywhere else in a .cs file
+    // F2 must still work as an ordinary C# rename everywhere else in a .cs file
     // (local variables, non-Reqnroll projects), so the F2-bound path opts into falling through to
     // VS Code's native rename instead of showing the Reqnroll-specific message on a miss.
     suite('fallbackToNativeRename', () => {
@@ -554,7 +590,7 @@ suite('renameStep', () => {
       assert.ok(asWorkspaceEditCalledWith, 'the raw rename result should be converted');
       assert.strictEqual(appliedByWorkspace, appliedEdit);
 
-      // issue #671 (R3): the server staged the registry/match-cache updates this edit implies and
+      // The server staged the registry/match-cache updates this edit implies and
       // is waiting to hear whether the client actually applied it.
       const renameApplied = notifications.find((n) => n.method === ReqnrollMethods.renameApplied);
       assert.deepStrictEqual(renameApplied?.params, { uri: 'file:///Steps.cs', applied: true });

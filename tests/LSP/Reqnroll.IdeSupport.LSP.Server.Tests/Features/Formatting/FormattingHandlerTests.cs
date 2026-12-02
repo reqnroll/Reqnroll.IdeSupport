@@ -1,11 +1,13 @@
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
-using Reqnroll.IdeSupport.Common.Configuration;
+using Reqnroll.IdeSupport.Common.Configuration.EditorConfig;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.ProjectSystem.Configuration;
 using OmniSharp.Extensions.JsonRpc;
 using Reqnroll.IdeSupport.LSP.Server.Features.Formatting;
 using Reqnroll.IdeSupport.LSP.Server.Protocol;
+using Reqnroll.IdeSupport.LSP.Core.Workspace;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
+using Reqnroll.IdeSupport.LSP.Server.Workspace;
 using Reqnroll.IdeSupport.LSP.Server.Telemetry;
 using LspRange = OmniSharp.Extensions.LanguageServer.Protocol.Models.Range;
 
@@ -13,11 +15,11 @@ namespace Reqnroll.IdeSupport.LSP.Server.Tests.Features.Formatting;
 
 public class FormattingHandlerTests
 {
-    private const string FeatureText = "Feature: F\nScenario: S\n    Given a step\n";
+    private const string FeatureText = "Feature: F\nScenario: S\nGiven a step\n";
 
     private readonly IDocumentBufferService _bufferService = Substitute.For<IDocumentBufferService>();
     private readonly IEditorConfigOptionsProvider _editorConfigOptionsProvider = Substitute.For<IEditorConfigOptionsProvider>();
-    private readonly IIdeSupportConfigurationProvider _configProvider = Substitute.For<IIdeSupportConfigurationProvider>();
+    private readonly ILspWorkspaceScopeManager _scopeManager = Substitute.For<ILspWorkspaceScopeManager>();
     private readonly IIdeSupportLogger _logger = Substitute.For<IIdeSupportLogger>();
     private readonly ILspTelemetryService _telemetryService = Substitute.For<ILspTelemetryService>();
 
@@ -31,13 +33,12 @@ public class FormattingHandlerTests
                 x[1] = new DocumentBuffer(FeatureUri, 1, FeatureText);
                 return true;
             });
-        _configProvider.GetConfiguration().Returns(new IdeSupportConfiguration());
         _editorConfigOptionsProvider.GetEditorConfigOptionsByPath(Arg.Any<string>())
-            .Returns(Substitute.For<IEditorConfigOptions>());
+            .Returns(NullEditorConfigOptions.Instance);
     }
 
     private FormattingHandler CreateSut() =>
-        new(_bufferService, _editorConfigOptionsProvider, _configProvider, _logger, _telemetryService);
+        new(_bufferService, _editorConfigOptionsProvider, _scopeManager, _logger, _telemetryService);
 
     private static FormattingOptions Options() => new() { TabSize = 4, InsertSpaces = true };
 
@@ -53,6 +54,72 @@ public class FormattingHandlerTests
             });
 
     [Fact]
+    public async Task Handle_document_formatting_parses_with_the_owning_projects_feature_language()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "rnr-fmt-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, "reqnroll.json"),
+                "{ \"language\": { \"feature\": \"fr\" } }");
+            var project = new LspReqnrollProject(
+                new ReqnrollProjectLoadedParams
+                {
+                    WorkspaceFolder = folder,
+                    ProjectFile = Path.Combine(folder, "My.csproj"),
+                    ProjectFolder = folder,
+                    OutputAssemblyPath = Path.Combine(folder, "bin", "My.dll"),
+                    TargetFrameworkMoniker = "net10.0"
+                },
+                new LspIdeScope(_logger));
+            var uri = DocumentUri.FromFileSystemPath(Path.Combine(folder, "a.feature"));
+            _scopeManager.ResolvePrimaryOwner(uri).Returns(project);
+            SetupBuffer(uri, "Fonctionnalité: F\nScénario: S\n      Etant donné une précondition\n");
+
+            var edits = await CreateSut().Handle(FormatRequest(uri), CancellationToken.None);
+
+            edits!.Single().NewText.Should().Contain("Etant donné une précondition").And.NotContain("      Etant");
+        }
+        finally
+        {
+            try { Directory.Delete(folder, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task Handle_document_formatting_applies_the_owning_projects_format_settings()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "rnr-fmt-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, "reqnroll.json"),
+                "{ \"ide\": { \"editor\": { \"gherkinFormat\": { \"indentFeatureChildren\": true } } } }");
+            var project = new LspReqnrollProject(
+                new ReqnrollProjectLoadedParams
+                {
+                    WorkspaceFolder = folder,
+                    ProjectFile = Path.Combine(folder, "My.csproj"),
+                    ProjectFolder = folder,
+                    OutputAssemblyPath = Path.Combine(folder, "bin", "My.dll"),
+                    TargetFrameworkMoniker = "net10.0"
+                },
+                new LspIdeScope(_logger));
+            var uri = DocumentUri.FromFileSystemPath(Path.Combine(folder, "a.feature"));
+            _scopeManager.ResolvePrimaryOwner(uri).Returns(project);
+            SetupBuffer(uri, "Feature: F\nScenario: S\nGiven a step\n");
+
+            var edits = await CreateSut().Handle(FormatRequest(uri), CancellationToken.None);
+
+            edits!.Single().NewText.Should().Contain("\n    Scenario: S");
+        }
+        finally
+        {
+            try { Directory.Delete(folder, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public async Task Handle_document_formatting_rejects_a_document_unknown_to_the_server()
     {
         var unknown = DocumentUri.FromFileSystemPath("/workspace/unknown.feature");
@@ -65,7 +132,7 @@ public class FormattingHandlerTests
         exception.Which.Message.Should().Contain("not open");
 
         _telemetryService.Received(1).SendEvent(
-            "AutoFormatDocument command executed",
+            "Command.AutoFormatDocument",
             Arg.Is<Dictionary<string, object?>>(p =>
                 (bool)p["IsSelectionFormatting"]! == false
                 && (bool)p["Erroneous"]! == true
@@ -87,7 +154,7 @@ public class FormattingHandlerTests
         exception.Which.Message.Should().Contain("no Feature could be parsed");
 
         _telemetryService.Received(1).SendEvent(
-            "AutoFormatDocument command executed",
+            "Command.AutoFormatDocument",
             Arg.Is<Dictionary<string, object?>>(p =>
                 (bool)p["IsSelectionFormatting"]! == false
                 && (bool)p["Erroneous"]! == true
@@ -113,7 +180,7 @@ public class FormattingHandlerTests
         exception.Which.Code.Should().Be(EditRejected.Code);
 
         _telemetryService.Received(1).SendEvent(
-            "AutoFormatDocument command executed",
+            "Command.AutoFormatDocument",
             Arg.Is<Dictionary<string, object?>>(p =>
                 (bool)p["IsSelectionFormatting"]! == true
                 && (bool)p["Erroneous"]! == true
@@ -163,7 +230,7 @@ public class FormattingHandlerTests
         await CreateSut().Handle(request, CancellationToken.None);
 
         _telemetryService.Received(1).SendEvent(
-            "AutoFormatDocument command executed",
+            "Command.AutoFormatDocument",
             Arg.Is<Dictionary<string, object?>>(p =>
                 (bool)p["IsSelectionFormatting"]! == false
                 && (int)p["EditCount"]! == 1
@@ -183,7 +250,7 @@ public class FormattingHandlerTests
         await CreateSut().Handle(request, CancellationToken.None);
 
         _telemetryService.Received(1).SendEvent(
-            "AutoFormatDocument command executed",
+            "Command.AutoFormatDocument",
             Arg.Is<Dictionary<string, object?>>(p =>
                 (bool)p["IsSelectionFormatting"]! == true && p.ContainsKey("EditCount")));
     }
@@ -213,7 +280,7 @@ public class FormattingHandlerTests
         }, CancellationToken.None);
 
         _telemetryService.Received(1).SendEvent(
-            "AutoFormatDocument command executed",
+            "Command.AutoFormatDocument",
             Arg.Is<Dictionary<string, object?>>(p => (int)p["EditCount"]! == 0));
     }
 
@@ -235,7 +302,7 @@ public class FormattingHandlerTests
         }, CancellationToken.None);
 
         _telemetryService.Received(1).SendEvent(
-            "AutoFormatDocument command executed",
+            "Command.AutoFormatDocument",
             Arg.Is<Dictionary<string, object?>>(p => (int)p["EditCount"]! == 1));
     }
 

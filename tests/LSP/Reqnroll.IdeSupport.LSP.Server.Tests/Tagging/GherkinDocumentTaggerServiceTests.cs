@@ -1,6 +1,7 @@
 ﻿using Reqnroll.IdeSupport.Common;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.LSP.Core.Bindings;
+using Reqnroll.IdeSupport.LSP.Core.Documents;
 
 
 using Reqnroll.IdeSupport.LSP.Core.Matching;
@@ -21,11 +22,12 @@ public class GherkinDocumentTaggerServiceTests
     private readonly IDocumentBufferService        _bufferService       = Substitute.For<IDocumentBufferService>();
     private readonly IIdeSupportTagParser            _tagParser           = Substitute.For<IIdeSupportTagParser>();
     private readonly IProjectBindingRegistryLookup _registryLookup      = Substitute.For<IProjectBindingRegistryLookup>();
-    private readonly ISemanticTokensService         _semanticTokenService = Substitute.For<ISemanticTokensService>();
     private readonly IBindingMatchService          _bindingMatchService  = Substitute.For<IBindingMatchService>();
     private readonly ILspWorkspaceScopeManager     _scopeManager         = Substitute.For<ILspWorkspaceScopeManager>();
     private readonly IIdeSupportLogger               _logger               = Substitute.For<IIdeSupportLogger>();
     private readonly IFileSystemForIDE             _fileSystem           = new FileSystemForIDE();
+    private readonly IDocumentGenerations          _documentGenerations  = new DocumentGenerations();
+    private readonly IProjectConfigGenerations     _configGenerations    = new ProjectConfigGenerations();
 
     private static readonly DocumentUri FeatureUri = DocumentUri.FromFileSystemPath("/workspace/test.feature");
 
@@ -36,14 +38,14 @@ public class GherkinDocumentTaggerServiceTests
                        .Returns(ProjectBindingRegistry.Invalid);
         // Default: no primary owner resolved.
         _scopeManager.ResolvePrimaryOwner(Arg.Any<DocumentUri>()).Returns((LspReqnrollProject?)null);
-        // Default: the buffer is still open when the parse stores its tags (issue #938).
-        _bufferService.UpdateTags(Arg.Any<DocumentUri>(), Arg.Any<IReadOnlyCollection<IdeSupportTag>>())
+        // Default: the buffer is still open when the parse stores its tags.
+        _bufferService.UpdateTags(Arg.Any<DocumentUri>(), Arg.Any<DerivationStamp>(), Arg.Any<IReadOnlyCollection<IdeSupportTag>>())
                       .Returns(true);
     }
 
     private GherkinDocumentTaggerService CreateSut() =>
-        new(_bufferService, _tagParser, _registryLookup, _semanticTokenService,
-            _bindingMatchService, _scopeManager, _logger, _fileSystem);
+        new(_bufferService, _tagParser, _registryLookup,
+            _bindingMatchService, _scopeManager, _logger, _fileSystem, _documentGenerations, _configGenerations);
 
     private static LspReqnrollProject MakeProject(string folder = "/workspace")
     {
@@ -111,7 +113,7 @@ public class GherkinDocumentTaggerServiceTests
         var expectedTags = (IReadOnlyCollection<IdeSupportTag>)Array.Empty<IdeSupportTag>();
         _tagParser.Parse(
                       Arg.Any<Reqnroll.IdeSupport.LSP.Core.Documents.IGherkinTextSnapshot>(),
-                      Arg.Any<ProjectBindingRegistry>())
+                      Arg.Any<ProjectBindingRegistry>(), Arg.Any<string>())
                   .Returns(expectedTags);
 
         var sut = CreateSut();
@@ -119,10 +121,9 @@ public class GherkinDocumentTaggerServiceTests
         result.Should().BeSameAs(expectedTags);
         _tagParser.Received(1).Parse(
             Arg.Any<Reqnroll.IdeSupport.LSP.Core.Documents.IGherkinTextSnapshot>(),
-            Arg.Any<ProjectBindingRegistry>());
+            Arg.Any<ProjectBindingRegistry>(), Arg.Any<string>());
         _bindingMatchService.Received(1).Store(
             Arg.Is<FeatureBindingMatchSet>(s => s.DocumentId == FeatureUri.ToString()));
-        _semanticTokenService.Received(1).InvalidateCache(FeatureUri);
     }
 
     [Fact]
@@ -135,7 +136,7 @@ public class GherkinDocumentTaggerServiceTests
         DocumentBuffer? _;
         _bufferService.TryGet(FeatureUri, out _).Returns(x => { x[1] = buf; return true; });
         _tagParser.Parse(Arg.Any<Reqnroll.IdeSupport.LSP.Core.Documents.IGherkinTextSnapshot>(),
-                         Arg.Any<ProjectBindingRegistry>())
+                         Arg.Any<ProjectBindingRegistry>(), Arg.Any<string>())
                   .Returns(Array.Empty<IdeSupportTag>());
 
         await CreateSut().ParseAsync(FeatureUri, version: 1);
@@ -156,7 +157,7 @@ public class GherkinDocumentTaggerServiceTests
         DocumentBuffer? _;
         _bufferService.TryGet(FeatureUri, out _).Returns(x => { x[1] = buf; return true; });
         _tagParser.Parse(Arg.Any<Reqnroll.IdeSupport.LSP.Core.Documents.IGherkinTextSnapshot>(),
-                         Arg.Any<ProjectBindingRegistry>())
+                         Arg.Any<ProjectBindingRegistry>(), Arg.Any<string>())
                   .Returns(Array.Empty<IdeSupportTag>());
 
         await CreateSut().ParseAsync(FeatureUri, version: 1);
@@ -181,7 +182,7 @@ public class GherkinDocumentTaggerServiceTests
         var expectedTags = (IReadOnlyCollection<IdeSupportTag>)Array.Empty<IdeSupportTag>();
         _tagParser.Parse(
                       Arg.Any<Reqnroll.IdeSupport.LSP.Core.Documents.IGherkinTextSnapshot>(),
-                      Arg.Any<ProjectBindingRegistry>())
+                      Arg.Any<ProjectBindingRegistry>(), Arg.Any<string>())
                   .Returns(expectedTags);
 
         var sut = CreateSut();
@@ -204,11 +205,11 @@ public class GherkinDocumentTaggerServiceTests
             return true;
         });
 
-        await CreateSut().ScanClosedFileAsync(FeatureUri, "Feature: Open\n", project);
+        await CreateSut().ScanClosedFileAsync(FeatureUri, "Feature: Open\n", project, contentGeneration: 0);
 
         _tagParser.DidNotReceive().Parse(
             Arg.Any<Reqnroll.IdeSupport.LSP.Core.Documents.IGherkinTextSnapshot>(),
-            Arg.Any<ProjectBindingRegistry>());
+            Arg.Any<ProjectBindingRegistry>(), Arg.Any<string>());
         _bindingMatchService.DidNotReceive().Store(Arg.Any<FeatureBindingMatchSet>());
     }
 
@@ -227,10 +228,10 @@ public class GherkinDocumentTaggerServiceTests
         var expectedTags = (IReadOnlyCollection<IdeSupportTag>)Array.Empty<IdeSupportTag>();
         _tagParser.Parse(
                       Arg.Any<Reqnroll.IdeSupport.LSP.Core.Documents.IGherkinTextSnapshot>(),
-                      Arg.Any<ProjectBindingRegistry>())
+                      Arg.Any<ProjectBindingRegistry>(), Arg.Any<string>())
                   .Returns(expectedTags);
 
-        await CreateSut().ScanClosedFileAsync(FeatureUri, "Feature: Closed\n", project);
+        await CreateSut().ScanClosedFileAsync(FeatureUri, "Feature: Closed\n", project, contentGeneration: 0);
 
         _bindingMatchService.Received(1).Store(
             Arg.Is<FeatureBindingMatchSet>(s =>
@@ -258,7 +259,7 @@ public class GherkinDocumentTaggerServiceTests
             DocumentBuffer? none;
             _bufferService.TryGet(uri, out none).Returns(x => { x[1] = (DocumentBuffer?)null; return false; });
             _tagParser.Parse(Arg.Any<Reqnroll.IdeSupport.LSP.Core.Documents.IGherkinTextSnapshot>(),
-                             Arg.Any<ProjectBindingRegistry>())
+                             Arg.Any<ProjectBindingRegistry>(), Arg.Any<string>())
                       .Returns(Array.Empty<IdeSupportTag>());
 
             await CreateSut().RescanClosedFileAsync(uri);

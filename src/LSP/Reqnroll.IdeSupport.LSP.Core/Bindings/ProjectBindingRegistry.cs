@@ -27,7 +27,7 @@ public record ProjectBindingRegistry
     private const string DataTableDefaultTypeName = TypeShortcuts.ReqnrollTableType;
     private const string DocStringDefaultTypeName = TypeShortcuts.StringType;
     /// <summary>Sentinel registry used before any bindings have been discovered for a project.</summary>
-    public static ProjectBindingRegistry Invalid = new(ImmutableArray<ProjectStepDefinitionBinding>.Empty, ImmutableArray<ProjectHookBinding>.Empty);
+    public static readonly ProjectBindingRegistry Invalid = new(ImmutableArray<ProjectStepDefinitionBinding>.Empty, ImmutableArray<ProjectHookBinding>.Empty);
 
     private static ProjectBindingImplementationEqualityComparer _equalityComparerForProjectBindingImplementations = new();
     private static int _versionCounter;
@@ -36,7 +36,7 @@ public record ProjectBindingRegistry
     // synthesized equality compares every instance field, so a cache field here would silently
     // break structural equality (harmless today -- nothing compares registries structurally --
     // but a footgun worth avoiding). A registry is immutable and replaced wholesale on every
-    // mutation, so the index only ever needs building once per instance (issue #471).
+    // mutation, so the index only ever needs building once per instance.
     private static readonly ConditionalWeakTable<ProjectBindingRegistry, StepLiteralIndex> _literalIndexCache = new();
 
     // Stateless (all fields are static readonly), so one shared instance avoids a fresh
@@ -64,7 +64,7 @@ public record ProjectBindingRegistry
     /// <summary>The hash of the project's binding sources at the time of a full (connector/reflection) discovery, or null for a Roslyn patch.</summary>
     public int? ProjectHash { get; }
     /// <summary>True when this registry was produced by an incremental Roslyn per-file patch rather than a full discovery.</summary>
-    public bool IsPatched => !ProjectHash.HasValue && this != Invalid;
+    public bool IsPatched => !ProjectHash.HasValue && !ReferenceEquals(this, Invalid);
 
     /// <summary>The step definitions in this registry.</summary>
     public ImmutableArray<ProjectStepDefinitionBinding> StepDefinitions { get; }
@@ -141,14 +141,17 @@ public record ProjectBindingRegistry
 
     private IEnumerable<MatchResultItem> MergeSingularMatchResults(IEnumerable<MatchResultItem> results)
     {
-        foreach (var implGroup in results.GroupBy(r => r.MatchedStepDefinition.Implementation))
+        // Value equality, matching HandleScopeOverloads: separately discovered bindings for one
+        // method carry distinct but equal implementation instances and must merge into one item.
+        foreach (var implGroup in results.GroupBy(r => r.MatchedStepDefinition.Implementation,
+                     _equalityComparerForProjectBindingImplementations))
             // yielding the first with error or just the first if there were no errors
             yield return implGroup.FirstOrDefault(mri => mri.HasErrors) ?? implGroup.First();
     }
 
     private MatchResultItem[] MatchSingleContextResult(Step step, IGherkinDocumentContext context, string stepText)
     {
-        // Literal prefilter (issue #471): narrows the O(bindings) regex-attempt loop below to
+        // Literal prefilter: narrows the O(bindings) regex-attempt loop below to
         // bindings whose statically-known literal text is actually present in this step, via one
         // Aho-Corasick scan instead of a per-binding regex attempt. See StepLiteralIndex's remarks
         // for why this can never exclude a binding that would have genuinely matched.
@@ -170,7 +173,7 @@ public record ProjectBindingRegistry
     }
 
     /// <summary>
-    /// Issue #514's "cheap first step": when a step has no valid match, checks whether any
+    /// Near-miss lookup: when a step has no valid match, checks whether any
     /// <em>invalid</em> candidate binding's regex/scope would otherwise have matched it (via
     /// <see cref="ProjectStepDefinitionBinding.WouldMatchIgnoringValidity"/>, which — unlike
     /// <see cref="ProjectStepDefinitionBinding.Match"/> — doesn't short-circuit on
@@ -324,7 +327,7 @@ public record ProjectBindingRegistry
     /// A binding is also dropped from the "other files" side when it's superseded by identity
     /// (see <see cref="BindingIdentity"/>) by one of the freshly parsed bindings, even if
     /// <see cref="IsSameSourceFile"/> says it comes from a different file. This is a safety net
-    /// for issues #469/#503/#515: the reflection connector's and Roslyn's source paths for the
+    /// against duplicate bindings: the reflection connector's and Roslyn's source paths for the
     /// very same file can legitimately disagree (a PDB path baked in from a devcontainer/CI build
     /// vs. the live LSP workspace path; a stale/unreadable PDB source location that resolves to
     /// null; a stale IDE-side cache), so path comparison alone can fail to recognize an existing
@@ -354,7 +357,7 @@ public record ProjectBindingRegistry
             FromOtherFile(h) &&
             !newHookIdentities.Contains((h.HookType, BindingIdentity(h.Implementation)));
 
-        // Diagnostic safety net for the #469/#503/#515 duplicate-bindings failure mode: an
+        // Diagnostic safety net for the duplicate-bindings failure mode: an
         // existing binding whose source file *name* matches the file being reconciled but whose
         // full path doesn't (SameSourceFile=false) is exactly the shape that identity requires
         // is caught. Silent in the overwhelmingly common case (nothing matches by name alone);
@@ -388,16 +391,23 @@ public record ProjectBindingRegistry
             }
         }
 
+        // Arguments the parse could not evaluate take the value the replaced binding had: the
+        // connector's compiled value after a build, so an edit elsewhere in the file does not lose it.
+        var stepDefinitions = UnresolvedArgumentCarryOver.Apply(
+            parsed.StepDefinitions.ToList(), StepDefinitions.Where(sd => !NotSupersededStepDefinition(sd)), BindingIdentity);
+        var hooks = UnresolvedArgumentCarryOver.Apply(
+            parsed.Hooks.ToList(), Hooks.Where(h => !NotSupersededHook(h)), BindingIdentity);
+
         return new ProjectBindingRegistry(
-            StepDefinitions.Where(NotSupersededStepDefinition).Concat(parsed.StepDefinitions),
-            Hooks.Where(NotSupersededHook).Concat(parsed.Hooks));
+            StepDefinitions.Where(NotSupersededStepDefinition).Concat(stepDefinitions),
+            Hooks.Where(NotSupersededHook).Concat(hooks));
     }
 
     /// <summary>
     /// A path-independent identity for a binding's implementation: its method identity plus its
     /// parameter types, each normalized (see <see cref="BindingMethodIdentity"/>, shared with
     /// <see cref="BindingId"/> so both recognize the very same method regardless of which
-    /// discovery path produced it -- issue #547/#548). Used by <see cref="ReplaceBindings"/> to
+    /// discovery path produced it). Used by <see cref="ReplaceBindings"/> to
     /// recognize that an existing binding and a freshly parsed one describe the same method even
     /// when their source-file paths don't match.
     /// </summary>
@@ -423,7 +433,7 @@ public record ProjectBindingRegistry
     /// multiset of expression/error pairs per key, rather than a single expression per key.
     /// </para>
     /// <para>
-    /// <see cref="ProjectBinding.Error"/> is included (issue #514) because a binding's validity
+    /// <see cref="ProjectBinding.Error"/> is included because a binding's validity
     /// affects matching independent of its expression text: <c>ProjectStepDefinitionBinding.Match</c>
     /// returns <see langword="null"/> whenever <c>!IsValid</c>, so a binding transitioning
     /// valid⇄invalid (e.g. a step-definition method losing/gaining a required <c>static</c>
@@ -439,6 +449,10 @@ public record ProjectBindingRegistry
     /// touching its expression, so the step-usage CodeLens and match cache would otherwise stay stale
     /// until the next full rebuild. <see cref="HasHookChanges"/> has always compared hook scopes.
     /// </para>
+    /// <para>
+    /// <see cref="ProjectBinding.Unresolved"/> is included because an unresolved scope value leaves the
+    /// formatted scope looking unchanged while the binding stops matching. Both signatures include it.
+    /// </para>
     /// </remarks>
     public static bool HasExpressionChanges(
         ProjectBindingRegistry before, ProjectBindingRegistry after, string sourceFile)
@@ -447,7 +461,7 @@ public record ProjectBindingRegistry
             $"{b.StepDefinitionType}|{b.Implementation.Method}|{string.Join(",", b.Implementation.ParameterTypes)}";
 
         static string Signature(ProjectStepDefinitionBinding b) =>
-            $"{b.Expression}|{b.Scope?.ToString() ?? string.Empty}|{b.Error}";
+            $"{b.Expression}|{b.Scope?.ToString() ?? string.Empty}|{b.Error}|{b.Unresolved}";
 
         bool OwnedByFile(ProjectStepDefinitionBinding b) =>
             IsSameSourceFile(b.Implementation.SourceLocation?.SourceFile, sourceFile);
@@ -502,7 +516,7 @@ public record ProjectBindingRegistry
             $"{b.HookType}|{b.Implementation.Method}|{string.Join(",", b.Implementation.ParameterTypes)}";
 
         static string Signature(ProjectHookBinding b) =>
-            $"{b.Scope?.ToString() ?? string.Empty}|{b.HookOrder}|{b.Error}";
+            $"{b.Scope?.ToString() ?? string.Empty}|{b.HookOrder}|{b.Error}|{b.Unresolved}";
 
         bool OwnedByFile(ProjectHookBinding b) =>
             IsSameSourceFile(b.Implementation.SourceLocation?.SourceFile, sourceFile);
@@ -531,8 +545,8 @@ public record ProjectBindingRegistry
     /// Compares two source-file paths for identity. Delegates to <see cref="PathUtils.IsSamePath"/>,
     /// which is the single normalization/comparison rule shared with every other "is this the same
     /// file?" site in the server — the CodeLens handlers, <see cref="BindingLocationMatcher"/> and
-    /// the workspace scope manager all used to carry their own subtly different copy of it, and
-    /// #469 / #503 / #515 were all failures of exactly that divergence (issue #540 F4).
+    /// the workspace scope manager must all use it: separately maintained copies diverged subtly, which caused duplicate
+    /// bindings and mismatched usage counts.
     /// </summary>
     internal static bool IsSameSourceFile(string? sourceFile, string targetFullName) =>
         PathUtils.IsSamePath(sourceFile, targetFullName);
@@ -540,7 +554,7 @@ public record ProjectBindingRegistry
     /// <summary>
     /// Returns whether this registry already has at least one step-definition or hook binding whose
     /// source location points at <paramref name="filePath"/>. Used to distinguish "this file was
-    /// already reconciled" from "a connector run merely happened for its project" — see issue #517.
+    /// already reconciled" from "a connector run merely happened for its project".
     /// </summary>
     public bool HasAnyBindingFor(string filePath)
     {

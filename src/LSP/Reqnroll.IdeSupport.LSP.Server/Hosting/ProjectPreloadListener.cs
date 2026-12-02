@@ -1,6 +1,7 @@
 ﻿using System.IO.Pipes;
 using Newtonsoft.Json.Linq;
 using Reqnroll.IdeSupport.Common.Logging;
+using Reqnroll.IdeSupport.Common.Lsp;
 using Reqnroll.IdeSupport.LSP.Server.Workspace;
 using Reqnroll.IdeSupport.LSP.Core.Workspace;
 
@@ -89,14 +90,14 @@ internal static class ProjectPreloadListener
 
                 switch (method)
                 {
-                    case "reqnroll/projectLoaded":
+                    case CustomLspMethodNames.ReqnrollProjectLoaded:
                         var loaded = paramsToken?.ToObject<ReqnrollProjectLoadedParams>();
                         if (loaded is not null)
                             await scopeManager.HandleProjectLoadedAsync(loaded, cancellationToken)
                                 .ConfigureAwait(false);
                         break;
 
-                    case "reqnroll/projectFiles":
+                    case CustomLspMethodNames.ReqnrollProjectFiles:
                         var files = paramsToken?.ToObject<ReqnrollProjectFilesParams>();
                         if (files is not null)
                             await scopeManager.HandleProjectFilesAsync(files, cancellationToken)

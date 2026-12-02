@@ -14,11 +14,12 @@ public class ClientIdeContextBehavioursTests
         RequestsCompletionAfterDeletion = true,
         AppliesRenameResponseEditNatively = true,
         NavigatesStepsViaFindStepDefinitions = true,
+        ThrottlesOutputWhileEditing = true,
+        SortsCodeActionsByPriorityThenTitle = true,
     };
 
     private static readonly IdeBehaviours VSCodeBehaviours = new()
     {
-        RunsVscodeOpenCommandLocally = true,
         HonorsShowDocumentRequests = true,
     };
 

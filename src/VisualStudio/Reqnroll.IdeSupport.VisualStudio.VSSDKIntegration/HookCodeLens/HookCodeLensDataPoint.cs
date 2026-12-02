@@ -13,7 +13,7 @@ using Microsoft.VisualStudio.Threading;
 namespace Reqnroll.IdeSupport.VisualStudio.HookCodeLens;
 
 /// <summary>
-/// A single hook-match-count CodeLens data point (issue #372): resolves the label ("N hooks") and,
+/// A single hook-match-count CodeLens data point: resolves the label ("N hooks") and,
 /// on request, the Details popup listing each matching hook with a navigation command.
 /// </summary>
 /// <remarks>
@@ -49,8 +49,8 @@ internal sealed class HookCodeLensDataPoint : IAsyncCodeLensDataPoint
 
     /// <param name="isStepHooksLens">
     /// Which of the two lens kinds this data point renders. Supplied by the owning provider, not
-    /// decoded from the descriptor: a tag marks a whole line, and both providers share it (see
-    /// <see cref="HookElementDescription"/>'s remarks).
+    /// decoded from the descriptor: a tag marks a whole line, and every provider shares it (see
+    /// <see cref="LineCodeLens.FeatureCodeLensTaggerProvider"/>).
     /// </param>
     public HookCodeLensDataPoint(CodeLensDescriptor descriptor, ICodeLensCallbackService callbackService, string fileUri, int line, bool isStepHooksLens)
     {
@@ -88,11 +88,10 @@ internal sealed class HookCodeLensDataPoint : IAsyncCodeLensDataPoint
             lenses = Array.Empty<HookFeatureLensEntry>();
         }
 
-        // Both providers get a data point for every tag, because a tag marks a line rather than an
-        // individual lens (see HookElementDescription's remarks) and neither provider can know in
-        // advance whether its own kind is present. Pick out this data point's kind here; when the
-        // line has no lens of this kind, the empty Description leaves this provider contributing no
-        // indicator while the other one still renders normally.
+        // The provider only created this data point because the tag's descriptor listed this lens
+        // kind, so an entry is normally present. It can still be missing when the server's lenses
+        // changed after the tag was built; the empty Description then covers the gap until the
+        // tagger's next refresh replaces the tag.
         var entry = lenses.FirstOrDefault(e => e.Line == _line && e.AlwaysShowPicker == _isStepHooksLens);
         if (entry is null)
         {
@@ -104,7 +103,7 @@ internal sealed class HookCodeLensDataPoint : IAsyncCodeLensDataPoint
         // see this type's remarks for why GetDetailsAsync must not make its own callback round-trip.
         // The nav target comes from the resolved entry: the two lens kinds on a Scenario: line point
         // at different places (own-level at the Scenario: tag, step-hooks at its first step), and the
-        // descriptor no longer carries per-lens nav info.
+        // descriptor carries no per-lens nav info.
         _cachedHooks = await FetchHooksAsync(entry.NavLine, entry.NavChar, entry.OwnLevelOnly, token).ConfigureAwait(false);
 
         return new CodeLensDataPointDescriptor { Description = entry.Title, TooltipText = BuildTooltip(_cachedHooks) };

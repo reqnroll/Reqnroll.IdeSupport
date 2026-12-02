@@ -57,18 +57,10 @@ public sealed record IdeBehaviours
     /// <summary>
     /// The client reliably opens a document in response to a <c>window/showDocument</c> request, so
     /// the server uses it to reveal the generated file after the Define Steps command (when the
-    /// client also advertises that capability). Opt-in: we have only confirmed this for clients that
-    /// also run the built-in <c>vscode.open</c> command locally.
+    /// client also advertises that capability). Opt-in: so far this has been confirmed only in VS Code;
+    /// Visual Studio and Rider have not been verified.
     /// </summary>
     public bool HonorsShowDocumentRequests { get; init; }
-
-    /// <summary>
-    /// The client recognises the built-in <c>vscode.open</c> command and runs it locally, without a
-    /// <c>workspace/executeCommand</c> round trip. Clients without this forward any command to the
-    /// server, where <c>vscode.open</c> has no handler and replies "Method not found", so a code
-    /// action carrying only that command would silently do nothing there.
-    /// </summary>
-    public bool RunsVscodeOpenCommandLocally { get; init; }
 
     /// <summary>
     /// The client actually issues <c>codeLens/resolve</c> for a lens returned without a
@@ -80,9 +72,25 @@ public sealed record IdeBehaviours
     /// <summary>
     /// The client navigates to a step definition through <c>reqnroll/findStepDefinitions</c> (Ctrl+click and
     /// F12 are both intercepted), so a <c>textDocument/definition</c> request on a <c>.feature</c> file is
-    /// almost always the editor's own provider falling through on hover (issue #899), which is not worth
+    /// almost always the editor's own provider falling through on hover, which is not worth
     /// counting. The response is still needed: Peek Definition (not intercepted), the hover underline and
     /// F12 before the client has initialized all use it, so this flag must only gate telemetry.
     /// </summary>
     public bool NavigatesStepsViaFindStepDefinitions { get; init; }
+
+    /// <summary>
+    /// The client handles the server's <c>publishDiagnostics</c> and token pushes on its UI thread, so
+    /// producing both after every keystroke in a very large document makes typing stutter. While edits keep
+    /// arriving, the server runs each of those outputs at most once per interval (the first one after a
+    /// pause immediately, the last change always delivered). Opt-in: only measured in Visual Studio.
+    /// </summary>
+    public bool ThrottlesOutputWhileEditing { get; init; }
+
+    /// <summary>
+    /// The client ignores the order of the code actions in a <c>textDocument/codeAction</c> response
+    /// and sorts them by its own <c>_vs_priority</c> field first, then alphabetically by title
+    /// (ignoring case). The server sets that field so the action it prefers comes first and the
+    /// "Copy … to clipboard" actions come last, instead of leaving the order to the titles.
+    /// </summary>
+    public bool SortsCodeActionsByPriorityThenTitle { get; init; }
 }

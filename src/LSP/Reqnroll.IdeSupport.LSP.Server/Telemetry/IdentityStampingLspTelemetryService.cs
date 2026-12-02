@@ -3,13 +3,14 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using Reqnroll.IdeSupport.Common.Telemetry;
 using Reqnroll.IdeSupport.LSP.Server.Hosting;
 
 namespace Reqnroll.IdeSupport.LSP.Server.Telemetry;
 
 /// <summary>
 /// Decorates <see cref="ILspTelemetryService"/> so every server-originated event carries one
-/// canonical client identity, regardless of which IDE forwards it (issue #844). Stamping here, in
+/// canonical client identity, regardless of which IDE forwards it. Stamping here, in
 /// the server, keeps the three host forwarders dumb and guarantees identical behavior across them.
 /// <para>
 /// Stamped keys (<c>IdeClient</c>, <c>ServerVersion</c>, <c>SessionId</c>, <c>ClientSessionId</c>)
@@ -29,7 +30,7 @@ public sealed class IdentityStampingLspTelemetryService : ILspTelemetryService
     /// <summary>Random per-server-process identifier; not user-identifying.</summary>
     public const string SessionIdKey = "SessionId";
 
-    /// <summary>The client's own per-IDE-session id (issue #1199); clients stamp the same property on their own events.</summary>
+    /// <summary>The client's own per-IDE-session id; clients stamp the same property on their own events.</summary>
     public const string ClientSessionIdKey = "ClientSessionId";
 
     private readonly ILspTelemetryService _inner;
@@ -37,9 +38,13 @@ public sealed class IdentityStampingLspTelemetryService : ILspTelemetryService
     private readonly string _serverVersion;
     private readonly string _sessionId;
 
-    /// <summary>Initializes a new instance of the <see cref="IdentityStampingLspTelemetryService"/> class.</summary>
-    public IdentityStampingLspTelemetryService(ILspTelemetryService inner, ClientIdeContext ide)
-        : this(inner, ide, GetServerVersion(), Guid.NewGuid().ToString("D"))
+    /// <summary>
+    /// Initializes a new instance of the <see cref="IdentityStampingLspTelemetryService"/> class.
+    /// <paramref name="sessionId"/> is the id the client passed as <c>--server-session-id</c>; when
+    /// <see langword="null"/> a random one is generated.
+    /// </summary>
+    public IdentityStampingLspTelemetryService(ILspTelemetryService inner, ClientIdeContext ide, string? sessionId = null)
+        : this(inner, ide, GetServerVersion(), sessionId ?? ServerSession.NewId())
     {
     }
 

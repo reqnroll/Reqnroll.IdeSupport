@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 using Reqnroll.IdeSupport.Common;
-using Reqnroll.IdeSupport.Common.Configuration;
+using Reqnroll.IdeSupport.Common.Configuration.Model;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.ProjectSystem;
 using Reqnroll.IdeSupport.Common.Telemetry;
@@ -16,7 +16,7 @@ using Reqnroll.IdeSupport.LSP.Server.Tests.Discovery;
 namespace Reqnroll.IdeSupport.LSP.Server.Tests.Discovery.Connector;
 
 /// <summary>
-/// Issue #939: the real <see cref="ConnectorDiscoveryService"/> driving the real
+/// The real <see cref="ConnectorDiscoveryService"/> driving the real
 /// <see cref="ConnectorBindingRegistryProvider"/>, so the provider sees exactly what each
 /// non-success path of the service returns. A run that failed or never reached the connector must
 /// not be reported as an unchanged-hash success, and must not use up the "projectLoad" trigger
@@ -46,7 +46,7 @@ public class ConnectorDiscoveryOutcomeTelemetryTests : IDisposable
             outputAssemblyPath: _assemblyPath);
 
         _detector.IsReqnrollTestProject(Arg.Any<IProjectScope>()).Returns(true);
-        _telemetry.When(t => t.SendEvent(TelemetryEvents.ReqnrollDiscoveryExecuted,
+        _telemetry.When(t => t.SendEvent(TelemetryEvents.ProjectDiscoveryExecuted,
                 Arg.Any<Dictionary<string, object?>>()))
             .Do(call => _discoveryEvents.Enqueue(call.ArgAt<Dictionary<string, object?>>(1)));
 

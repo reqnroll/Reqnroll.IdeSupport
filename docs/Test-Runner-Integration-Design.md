@@ -16,7 +16,7 @@ scenario (or Scenario Outline example row) correspond to?* This document covers:
 
 LSP has no run/debug/test-result vocabulary, so only the mapping layer is an LSP feature; everything else is IDE glue.
 
-Out of scope: breakpoints in `.feature` files (a separate, unbuilt feature); a native Test Explorer tree
+Out of scope: breakpoints in `.feature` files (a separate feature; see the limitations in §12); a native Test Explorer tree
 entry for scenarios in VS Code or Rider (see pitfalls 6 and 7).
 
 | IDE | Run | Debug | Pass/fail on the line |
@@ -171,8 +171,8 @@ classDiagram
 | `ICSharpSyntaxTreeCache` | `src/LSP/…LSP.Core/Parsing/CSharp` | Shared parse cache with last-write-time freshness; also used by rename. |
 | `ResolveTestTargetsHandler`, `ResolveContainerTestTargetsHandler` | `src/LSP/…LSP.Server/Features/TestTargets` | The two LSP requests. |
 | `RunTestCodeLensService`, `ScenarioTestTargetService` | `src/VisualStudio/…Extension/RunTestCodeLens`, `…/TestTargets` | VS: symbol-tree walk and per-line resolution. |
-| `RunTestCodeLensTaggerProvider`, `RunTestCodeLensDataPoint`, `TestExplorerCommandIds` | `src/VisualStudio/…VSSDKIntegration/RunTestCodeLens` | VS: tag placement, lens details, Run/Debug/Show-in-Test-Explorer commands. |
-| `RunTestCodeVisionProvider`, `RunLensSupport`, `RunTestTargetCache`, `RunTestRunner`, `RunTestResultStore`, `FailedStepLocator`, `FailedStepGutterMarks` | `src/Rider/src/main/kotlin/…/testrunner` | Rider: lens, target memoization, `dotnet test` execution, results, failed-step mark. |
+| `RunLensTagEntries`, `RunTestCodeLensDataPoint`, `TestExplorerCommandIds` | `src/VisualStudio/…VSSDKIntegration/RunTestCodeLens` | VS: tag placement (through the shared `FeatureCodeLensTaggerProvider`, one tag per line for the Run and hook lenses), lens details, Run/Debug/Show-in-Test-Explorer commands. |
+| `RunTestCodeVisionProvider`, `RunLensSupport`, `RunTestTargetCache`, `RunTestRunner`, `DotnetTestModeDetector`, `DotnetTestModeStrategy`, `RunOutcomeCollector`, `RunTestResultStore`, `FailedStepLocator`, `FailedStepGutterMarks` | `src/Rider/src/main/kotlin/…/testrunner` | Rider: lens, target memoization, `dotnet test` execution, mode detection, per-mode command line, outcome collection, results, failed-step mark. |
 
 ## 6. Generator naming rules
 
@@ -239,8 +239,8 @@ never sees the injected rows.
 - **Plain scenario:** exactly one target.
 - **Not yet built / no code-behind:** no targets.
 
-The code-behind is found next to the feature file, falling back to the `obj/` location Reqnroll 3.3.0+ uses
-when `GenerateFeatureFileCodeBehindInProjectDirectory` is false (hence the `projectFolder` parameter).
+The code-behind is found next to the feature file, falling back to the `obj/` location Reqnroll 3.3+ uses
+when `ReqnrollUseIntermediateOutputPathForCodeBehind` is true (hence the `projectFolder` parameter).
 
 **Row counting is positional.** The generator emits row attributes in `Examples:` document order, once per row,
 with no reordering, so the Nth row attribute is the Nth example row. The resolver counts row attributes from
@@ -311,8 +311,10 @@ The lens is a `CodeVisionProvider`, because the plugin registers `.feature` with
 `RunLineMarkerContributor` is PSI-based. It renders inline with ▶/✓/✗ glyphs, not as a gutter icon.
 `RunTestRunner` owns execution: it runs `dotnet test --filter` against the targets, ORing one exact
 `FullyQualifiedName=` term per distinct method (`buildTestFilter`; a row-tests Outline collapses to one term).
-It runs in the project directory (so `global.json` is found) and varies its arguments by `DotnetTestMode`
-(`VS_TEST`, `MTP_COMPAT`, `MTP_NATIVE`); details are in the outcomes pipeline. There is no Debug action.
+It runs in the project directory (so `global.json` is found). `DotnetTestModeDetector` picks the `DotnetTestMode`
+(`VS_TEST`, `MTP_COMPAT`, `MTP_NATIVE`), and a `DotnetTestModeStrategy` per mode supplies the arguments and
+reads the result (TRX or exit code); `RunOutcomeCollector` adds the server's per-method outcomes. Details are in
+the outcomes pipeline. There is no Debug action.
 
 **Failed-step gutter mark.** The server's step-trace parser reports each failed row's first failing step.
 `FailedStepLocator` maps that execution index to a `.feature` line using the `documentSymbol` tree, in the order
@@ -321,6 +323,9 @@ Reqnroll traces steps: the Feature's Background steps, then the enclosing Rule's
 plus the first line of each failed row's error) to each open editor's markup model. A Scenario Outline whose
 rows fail on different steps gets one mark per distinct step. Marks are in memory, replaced on re-run, and a
 file's marks are dropped on its first edit. A TRX-only fallback result has no step detail and gets no mark.
+In builds with the backend module, a run started from Rider's own test gutter marks gets the same marks: the
+backend sends Rider's results to the server, and `GutterRunOutcomes` applies changed outcomes on the
+`testOutcomes/changed` push (see the outcomes pipeline).
 
 ### 9.3 VS Code
 
@@ -388,7 +393,11 @@ has from its Gherkin parse.
    (`com.jetbrains.rider.unitTesting.*`) where the JVM frontend can only fire run/debug signals on sessions that
    the .NET backend (ReSharperHost) creates. A plugin cannot inject a test element from the JVM side. Native
    presence would need a separate C# ReSharper SDK backend plugin, a different project with its own build and
-   packaging, so Rider keeps its own execution.
+   packaging, so Rider keeps its own execution. *(The `.feature` breakpoints work added such a backend module,
+   which every plugin build bundles. Its `FeatureTestGutterStage` puts Rider's own test gutter
+   marks on Feature, Scenario and Examples-row lines, for the tests Rider already discovered in `.feature.cs`, so
+   runs and debug sessions go through the Unit Tests window; see Phase 10 of `docs/Rider-Gherkin-PSI-Plan.md`.
+   Rule lines, which have no test element, keep the plugin's own execution.)*
 8. **Visual Studio's glyph reflection is guarded.** The Test Explorer proxy types used to read outcomes are
    `internal`, so the bridge degrades to "no glyph" on any failure and Run/Debug (public API only) is unaffected.
    See the outcomes pipeline.
@@ -408,9 +417,13 @@ has from its Gherkin parse.
   on the expectation that Test Explorer runs every element. It has been exercised for containers; if it ever
   honoured only the first element, the fallback is one command per method.
 - Rider has no Debug action and no native tool-window presence.
-- Breakpoints in `.feature` files are not supported. The generated `#line` pragmas mean the test assembly's PDB
-  already carries `.feature`-relative sequence points, so this may be a narrow "register `.feature` as a
-  breakpoint source" problem per IDE rather than a from-scratch debug adapter.
+- Breakpoints in `.feature` files need no debug adapter of our own. The generated `#line` pragmas put each
+  `.feature` file in the test assembly's PDB under its absolute path, with a SHA-256 checksum of the file,
+  so the IDE's own .NET debugger binds a breakpoint on a step line directly. Visual Studio does this with no
+  extension code. VS Code shows the breakpoint gutter only for languages contributed under
+  `contributes.breakpoints`; the extension contributes `reqnroll` unconditionally,
+  and VS Code sends the breakpoints to every debug session, including the C# extension's `coreclr`
+  session. Rider does not allow breakpoints in `.feature` files yet.
 
 ## 13. Testing
 

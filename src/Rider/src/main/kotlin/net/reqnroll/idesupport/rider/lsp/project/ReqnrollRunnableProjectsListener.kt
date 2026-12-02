@@ -2,7 +2,7 @@ package net.reqnroll.idesupport.rider.lsp.project
 
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.rd.createLifetime
-import com.intellij.openapi.rd.util.RdCoroutineHost
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.startup.ProjectActivity
 import com.jetbrains.rider.model.runnableProjectsModel
 import com.jetbrains.rider.projectView.solution
@@ -10,7 +10,9 @@ import net.reqnroll.idesupport.rider.logging.ReqnrollDebugLogger
 import net.reqnroll.idesupport.rider.lsp.ReqnrollNotificationSender
 import net.reqnroll.idesupport.rider.lsp.protocol.ReqnrollProjectLoadedParams
 import net.reqnroll.idesupport.rider.lsp.protocol.ReqnrollProjectUnloadedParams
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Feeds `reqnroll/projectLoaded`/`reqnroll/projectUnloaded` from Rider's own runnable-projects
@@ -44,12 +46,10 @@ class ReqnrollRunnableProjectsListener : ProjectActivity {
         val lifetime = project.createLifetime()
         val tracker = ProjectLoadedTracker()
 
-        // RD reactive properties assert they're advised from the UI thread or a scheduler the RD
-        // dispatcher itself recognizes — a plain background ProjectActivity coroutine is neither,
-        // and .advise() throws IllegalStateException("Wrong thread ...") without this. Confirmed
-        // by decompiling Rider 2024.3.5's actual RdCoroutineHost class that .uiDispatcher is the
-        // correct RD-aware context for exactly this.
-        withContext(RdCoroutineHost.instance.uiDispatcher) {
+        // RD reactive properties assert they're advised from the UI thread — a plain background
+        // ProjectActivity coroutine isn't, and .advise() throws IllegalStateException("Wrong thread
+        // ...") without hopping onto the EDT first.
+        withContext(Dispatchers.EDT) {
             project.solution.runnableProjectsModel.projects.advise(lifetime) { runnableProjects ->
                 val current = runnableProjects.orEmpty()
                 val currentFiles = current.map { it.projectFilePath }.toSet()
@@ -88,19 +88,21 @@ class ReqnrollRunnableProjectsListener : ProjectActivity {
  * fixture.
  */
 internal class ProjectLoadedTracker {
-    private val lastSentParams = mutableMapOf<String, ReqnrollProjectLoadedParams>()
+    // Touched from the UI thread (server already running) and from the LSP state-change callback
+    // thread (server still starting), so every operation is a single atomic map call.
+    private val lastSentParams = ConcurrentHashMap<String, ReqnrollProjectLoadedParams>()
 
-    /** Returns project file paths that were previously tracked but are absent from [currentFiles], and stops tracking them. */
-    fun removedSince(currentFiles: Set<String>): Set<String> {
-        val removed = lastSentParams.keys - currentFiles
-        removed.forEach { lastSentParams.remove(it) }
-        return removed
-    }
+    /**
+     * Returns project file paths that were previously tracked but are absent from [currentFiles], and stops tracking them.
+     * Each path is reported by exactly one caller even when calls race: only the caller whose `remove` succeeds reports it.
+     */
+    fun removedSince(currentFiles: Set<String>): Set<String> =
+        lastSentParams.keys.filter { it !in currentFiles && lastSentParams.remove(it) != null }.toSet()
 
-    /** Returns `true` (and records [params] as sent) only if [params] differs from what was last sent for [projectFilePath]. */
-    fun shouldSend(projectFilePath: String, params: ReqnrollProjectLoadedParams): Boolean {
-        if (lastSentParams[projectFilePath] == params) return false
-        lastSentParams[projectFilePath] = params
-        return true
-    }
+    /**
+     * Returns `true` (and records [params] as sent) only if [params] differs from what was last sent for [projectFilePath].
+     * The compare and the update are one atomic `put`, so concurrent calls with equal params yield `true` at most once.
+     */
+    fun shouldSend(projectFilePath: String, params: ReqnrollProjectLoadedParams): Boolean =
+        lastSentParams.put(projectFilePath, params) != params
 }

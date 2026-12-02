@@ -19,19 +19,19 @@ import net.reqnroll.idesupport.rider.isFeatureExtension
 import net.reqnroll.idesupport.rider.logging.ReqnrollDebugLogger
 import net.reqnroll.idesupport.rider.lsp.LatestResponseGate
 import net.reqnroll.idesupport.rider.lsp.ReqnrollRequestSender
+import net.reqnroll.idesupport.rider.lsp.valueOrNull
 import org.eclipse.lsp4j.FoldingRange
 import net.reqnroll.idesupport.rider.lsp.localPathToLspUri
 
 /**
- * Renders Code Folding for `.feature` files directly against [Editor.getFoldingModel], bypassing
- * IntelliJ's PSI-based `com.intellij.lang.folding.FoldingBuilder` extension point entirely — same
- * reasoning as [net.reqnroll.idesupport.rider.inlayhints.ReqnrollFeatureInlayHintsController]'s doc
- * comment: `.feature` files have no [com.intellij.lang.ParserDefinition] registered, so a
- * language-scoped folding builder would never be invoked. Confirmed via bytecode inspection of
- * the pinned Rider 2024.3.5 `com.intellij.platform.lsp.api.LspServerDescriptor` (issue #162) that
- * there is also no generic-client `LspFoldingRangeSupport`-style opt-in for `textDocument/foldingRange`
- * — same class of gap as CodeLens/inlay hints/on-type formatting, all of which needed the same
- * kind of manual client-side glue.
+ * Renders Code Folding for `.feature` files from the server's `textDocument/foldingRange` response,
+ * directly against [Editor.getFoldingModel], on the Rider versions whose generic LSP client does not
+ * fold from that response itself. Confirmed via bytecode inspection of the pinned Rider 2024.3.5: it
+ * has no `LspFoldingRangeSupport` opt-in and no consumer for the request. Rider adds one in 2025.2.2
+ * (`LspFoldingBuilder`, enabled by default through `LspCustomization.foldingRangeCustomizer`), and then
+ * [NativeLspFolding.isAvailable] is true and this controller does nothing, so the same server ranges
+ * are rendered once, by the platform. This keeps folding driven by the server's one set of rules in
+ * every IDE. The controller can be deleted when the plugin's `pluginSinceBuild` reaches that Rider.
  *
  * [FoldRegion] (via [com.intellij.openapi.editor.RangeMarker]) is a [com.intellij.openapi.util.UserDataHolder],
  * so regions created here are tagged with [REQNROLL_REGION_KEY] to distinguish them from any
@@ -46,7 +46,7 @@ import net.reqnroll.idesupport.rider.lsp.localPathToLspUri
  * opened, which on solution/IDE startup happens well before the LSP server process exists —
  * confirmed live, the first request always came back null. With no further document edits there
  * was otherwise nothing to retry it, leaving folding permanently empty for files left open since
- * startup (issue #162 follow-up).
+ * startup.
  */
 class ReqnrollFeatureFoldingController : EditorFactoryListener {
     private class Session(
@@ -57,6 +57,7 @@ class ReqnrollFeatureFoldingController : EditorFactoryListener {
     )
 
     override fun editorCreated(event: EditorFactoryEvent) {
+        if (NativeLspFolding.isAvailable) return
         val editor = event.editor
         val project = editor.project ?: return
         val virtualFile = FileDocumentManager.getInstance().getFile(editor.document) ?: return
@@ -95,6 +96,7 @@ class ReqnrollFeatureFoldingController : EditorFactoryListener {
 
         /** Refreshes folding ranges for every currently open `.feature` editor belonging to [project]. */
         fun refreshOpenFeatureEditors(project: Project) {
+            if (NativeLspFolding.isAvailable) return
             for (editor in EditorFactory.getInstance().allEditors) {
                 if (editor.project != project) continue
                 val virtualFile = FileDocumentManager.getInstance().getFile(editor.document) ?: continue
@@ -107,17 +109,17 @@ class ReqnrollFeatureFoldingController : EditorFactoryListener {
             if (project.isDisposed || editor.isDisposed) return
             val gate = editor.getUserData(SESSION_KEY)?.gate ?: return
 
-            // ReqnrollRequestSender.foldingRange uses sendRequestSync, which blocks the calling
+            // ReqnrollRequestSender.foldingRange blocks the calling
             // thread — refresh() runs on the EDT (editorCreated and the SWING_THREAD debounce
             // alarm both dispatch there), so the request itself must run on a background thread,
             // matching ReqnrollFeatureInlayHintsController's identical rationale. The gate renders
-            // only the newest response and skips a failed (null) one (issue #990).
+            // only the newest response and skips a failed (null) one.
             gate.fetchThenApply(
                 fetch = fetch@{
                     if (project.isDisposed || editor.isDisposed) return@fetch null
 
                     val uri = localPathToLspUri(virtualFile.path)
-                    val ranges = ReqnrollRequestSender.foldingRange(project, uri)
+                    val ranges = ReqnrollRequestSender.foldingRange(project, uri).valueOrNull()
                     ReqnrollDebugLogger.verbose("ReqnrollFeatureFoldingController: ${ranges?.size ?: "null"} range(s) for $uri")
                     ranges
                 },

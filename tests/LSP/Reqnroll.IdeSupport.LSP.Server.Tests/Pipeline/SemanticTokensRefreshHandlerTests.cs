@@ -4,6 +4,7 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 using OmniSharp.Extensions.LanguageServer.Protocol.Server;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.LSP.Server.Concurrency;
+using Reqnroll.IdeSupport.LSP.Server.Hosting;
 using Reqnroll.IdeSupport.LSP.Server.Pipeline;
 
 namespace Reqnroll.IdeSupport.LSP.Server.Tests.Pipeline;
@@ -14,7 +15,7 @@ public class SemanticTokensRefreshHandlerTests : IDisposable
     private readonly IIdeSupportLogger _logger = Substitute.For<IIdeSupportLogger>();
 
     // A real, shared RefreshDebouncer — not a per-test-instance field on the handler itself —
-    // because that's exactly the distinction issue #156 turned on: MediatR constructs a new
+    // because MediatR constructs a new
     // handler instance per notification, so only debounce state living outside the handler
     // (here, this shared singleton stand-in) can actually collapse a burst across those instances.
     private readonly RefreshDebouncer _debouncer;
@@ -56,6 +57,35 @@ public class SemanticTokensRefreshHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task Handle_never_asks_a_client_that_gets_its_tokens_pushed_to_refresh_them()
+    {
+        SetRefreshSupport(true);
+
+        await new SemanticTokensRefreshHandler(_languageServer, _logger, _debouncer, clientIde: new ClientIdeContext("visualstudio"))
+            .Handle(new MatchCacheChangedNotification(DocumentUri.From("file:///f.feature"), 1), CancellationToken.None);
+        await Task.Delay(700);
+
+        _languageServer.Client.DidNotReceive().SendRequest(WorkspaceNames.SemanticTokensRefresh);
+    }
+
+    [Theory]
+    [InlineData("vscode")]
+    [InlineData("rider")]
+    [InlineData(null)]
+    public async Task Handle_still_asks_other_clients_to_refresh(string? ide)
+    {
+        SetRefreshSupport(true);
+        var sent = new TaskCompletionSource();
+        _languageServer.Client.When(c => c.SendRequest(Arg.Any<string>())).Do(_ => sent.TrySetResult());
+
+        await new SemanticTokensRefreshHandler(_languageServer, _logger, _debouncer, clientIde: new ClientIdeContext(ide))
+            .Handle(new MatchCacheChangedNotification(DocumentUri.From("file:///f.feature"), 1), CancellationToken.None);
+        await Task.WhenAny(sent.Task, Task.Delay(5000));
+
+        _languageServer.Client.Received(1).SendRequest(WorkspaceNames.SemanticTokensRefresh);
+    }
+
+    [Fact]
     public async Task Handle_does_not_send_refresh_when_the_client_declares_no_support()
     {
         SetRefreshSupport(false);
@@ -77,7 +107,7 @@ public class SemanticTokensRefreshHandlerTests : IDisposable
         _languageServer.Client.DidNotReceive().SendRequest(WorkspaceNames.SemanticTokensRefresh);
     }
 
-    // Issue #471: passing CancellationToken.None here (as this used to, silently) means a
+    // Passing CancellationToken.None here would mean a
     // superseding MatchCacheChangedNotification can never cancel a refresh already dispatched to
     // the client -- only one still waiting out the debounce delay. See
     // IRefreshDebouncer.Schedule's remarks.
@@ -114,9 +144,9 @@ public class SemanticTokensRefreshHandlerTests : IDisposable
     public async Task Handle_debounces_bursts_across_separate_handler_instances_sharing_the_debouncer()
     {
         // Reproduces the real production shape: MediatR constructs a new handler instance for
-        // every notification (issue #156). Three separate instances here, each backed by the same
-        // shared IRefreshDebouncer, should still collapse into a single refresh -- unlike the old
-        // instance-field debounce, which could never see across handler instances at all.
+        // every notification. Three separate instances here, each backed by the same
+        // shared IRefreshDebouncer, should still collapse into a single refresh -- unlike an
+        // instance-field debounce, which cannot see across handler instances.
         SetRefreshSupport(true);
         var sent = new TaskCompletionSource();
         _languageServer.Client.When(c => c.SendRequest(Arg.Any<string>())).Do(_ => sent.TrySetResult());

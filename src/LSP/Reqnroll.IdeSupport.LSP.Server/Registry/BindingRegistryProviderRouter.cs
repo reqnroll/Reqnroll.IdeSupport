@@ -7,6 +7,8 @@ using Reqnroll.IdeSupport.LSP.Core.Bindings;
 using Reqnroll.IdeSupport.LSP.Core.Documents;
 using Reqnroll.IdeSupport.LSP.Core.Matching;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
+using Reqnroll.IdeSupport.LSP.Server.Documents;
+using Reqnroll.IdeSupport.LSP.Server.Logging;
 using Reqnroll.IdeSupport.LSP.Server.Pipeline;
 using Reqnroll.IdeSupport.LSP.Server.Telemetry;
 using Reqnroll.IdeSupport.LSP.Server.Workspace;
@@ -44,7 +46,7 @@ namespace Reqnroll.IdeSupport.LSP.Server.Registry;
 /// When any project's registry changes the router publishes a
 /// <see cref="BindingRegistryReplacedNotification"/> (full connector run) or
 /// <see cref="BindingRegistryPatchedNotification"/> (incremental Roslyn patch) via MediatR
-/// (issue #577) so that open feature files belonging to that project are re-parsed and semantic
+/// so that open feature files belonging to that project are re-parsed and semantic
 /// tokens refreshed.
 /// </para>
 /// </remarks>
@@ -57,6 +59,8 @@ public sealed class BindingRegistryProviderRouter : IProjectBindingRegistryLooku
     private readonly ILspTelemetryService?     _telemetryService;
     private readonly IFileSystemForIDE         _fileSystem;
     private readonly IProjectFeatureFileLookup _featureFileLookup;
+    private readonly IBindingSourceFileProvider? _sourceFileProvider;
+    private readonly IClientOutputLog? _clientOutputLog;
 
     // Store (provider, handler) together so Dispose can unsubscribe by the exact delegate
     // that was passed to += in OnProjectDiscovered.
@@ -72,7 +76,9 @@ public sealed class BindingRegistryProviderRouter : IProjectBindingRegistryLooku
         IBindingMatchService matchService,
         IIdeSupportLogger logger,
         IFileSystemForIDE fileSystem,
-        ILspTelemetryService? telemetryService = null)
+        ILspTelemetryService? telemetryService = null,
+        ICSharpFileTextCache? csharpFileTextCache = null,
+        IClientOutputLog? clientOutputLog = null)
     {
         _scopeManager = scopeManager;
         _mediator     = mediator;
@@ -80,8 +86,15 @@ public sealed class BindingRegistryProviderRouter : IProjectBindingRegistryLooku
         _logger       = logger;
         _fileSystem   = fileSystem;
         _telemetryService = telemetryService;
+        _clientOutputLog = clientOutputLog;
 
         _featureFileLookup = new MembershipIndexFeatureFileLookup(scopeManager);
+
+        // Source files for the providers' source-level fallback when the connector cannot
+        // discover bindings. Without the open-buffer cache there is no fallback.
+        _sourceFileProvider = csharpFileTextCache is null
+            ? null
+            : new CsFileReconciliationSelector(scopeManager, csharpFileTextCache, fileSystem, logger);
 
         scopeManager.ProjectDiscovered += OnProjectDiscovered;
         scopeManager.ProjectRemoved    += OnProjectRemoved;
@@ -125,7 +138,7 @@ public sealed class BindingRegistryProviderRouter : IProjectBindingRegistryLooku
         {
             if (!_entries.TryGetValue(project, out var entry)) continue;
             var registry = entry.Provider.Current;
-            if (registry == ProjectBindingRegistry.Invalid) continue;
+            if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid)) continue;
             foreach (var sd in registry.StepDefinitions)
             {
                 if (sd.Implementation?.SourceLocation == null) continue;
@@ -157,7 +170,7 @@ public sealed class BindingRegistryProviderRouter : IProjectBindingRegistryLooku
         foreach (var (_, owner, registry) in GetAllRegistries())
         {
             if (expanded.Contains(owner)) continue;
-            if (registry == ProjectBindingRegistry.Invalid) continue;
+            if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid)) continue;
 
             var reportsAny = false;
             foreach (var sd in registry.StepDefinitions)
@@ -182,7 +195,7 @@ public sealed class BindingRegistryProviderRouter : IProjectBindingRegistryLooku
     private static HashSet<BindingId> CollectFileBindingIds(ProjectBindingRegistry registry, string filePath)
     {
         var ids = new HashSet<BindingId>();
-        if (registry == ProjectBindingRegistry.Invalid)
+        if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid))
             return ids;
 
         foreach (var binding in registry.StepDefinitions)
@@ -218,7 +231,8 @@ public sealed class BindingRegistryProviderRouter : IProjectBindingRegistryLooku
     private void OnProjectDiscovered(LspReqnrollProject project)
     {
         var provider = new ConnectorBindingRegistryProvider(
-            project, _logger, _fileSystem, _telemetryService, _featureFileLookup);
+            project, _logger, _fileSystem, _telemetryService, _featureFileLookup, _sourceFileProvider,
+            _clientOutputLog);
 
         // Capture project in a named local so the closure below can reference it.
         // Store the delegate so Dispose can unsubscribe by identity.
@@ -264,13 +278,13 @@ public sealed class BindingRegistryProviderRouter : IProjectBindingRegistryLooku
 
         // OnProviderChanged runs synchronously on whatever call stack raised
         // BindingRegistryChanged — ultimately a textDocument/didChange handler awaiting its way
-        // down here (issue #477). Discarding the Publish Task would not defer it: MediatR's
+        // down here. Discarding the Publish Task would not defer it: MediatR's
         // default publisher awaits each handler in turn with no Task.Run in between, so the
         // entire reparse-every-open-feature-file cascade would run inline on that caller's
         // thread. FireAndForget genuinely backgrounds it instead.
         //
         // isFullReplacement selects which of the two registry-change events this run actually
-        // was (issue #577): a connector run publishes Replaced, a Roslyn per-file patch
+        // was: a connector run publishes Replaced, a Roslyn per-file patch
         // publishes Patched.
         FireAndForgetExtensions.FireAndForget(
             () => isFullReplacement

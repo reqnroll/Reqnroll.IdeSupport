@@ -139,7 +139,11 @@ classDiagram
 **Visual Studio.** The layering is deliberate: `Wizards` (VS SDK glue) → `Wizards.Core` (logic, no VS
 dependency) → `Wizards.UI` (WPF). Telemetry events are named `OnFeatureFileAdded`, `OnConfigFileAdded`,
 `OnProjectTemplateWizardStarted` and `OnProjectTemplateWizardCompleted`. `WelcomeService` handles the
-first-install welcome and the version-gated upgrade/changelog flow.
+first-install welcome and the version-gated upgrade/changelog flow. The upgrade dialog shows the bundled
+`CHANGELOG.txt`, which the build writes from the Visual Studio and "All IDEs" entries of the repository's
+`CHANGELOG.md` (`tools/Changelog.ps1 Export`). `ChangeLogSelector` (Wizards.Core) picks the versions after the
+previously installed one up to the installed one, comparing only major and minor (`2026.3`), since the
+version headings carry no build number; `[Unreleased]` stands for the installed version in a local build.
 
 **VS Code.** One walkthrough, `reqnroll.getStarted`, containing a single page that introduces the extension and
 links to the end-user documentation. It opens once automatically on first activation per profile
@@ -186,8 +190,9 @@ repository and has no owner yet, so it should be built last and only once that p
 
 ## 9. Known limitations and open questions
 
-- VS Code has no New Project, New Item, snippet or upgrade-notice support yet (§7), and no `CHANGELOG.md`
-  surface of its own.
+- VS Code has no New Project, New Item, snippet or upgrade-notice support yet (§7). The packaged `CHANGELOG.md`
+  (the VS Code entries of the repository's `CHANGELOG.md`, written by `npm run changelog`) is shown only on the
+  Marketplace and in the Extensions view's Changelog tab.
 - Whether a Reqnroll `dotnet new` project template exists anywhere in the organization is unconfirmed; this
   repository is not authoritative for that. If one exists, New Project is only the wrapper command; if not it
   needs its own owner before the command can ship.

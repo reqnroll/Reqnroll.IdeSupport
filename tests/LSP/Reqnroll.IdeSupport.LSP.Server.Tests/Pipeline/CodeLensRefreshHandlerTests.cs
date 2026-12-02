@@ -11,7 +11,7 @@ namespace Reqnroll.IdeSupport.LSP.Server.Tests.Pipeline;
 
 /// <summary>
 /// Covers <see cref="CodeLensRefreshHandler"/>'s <c>isFullReplacement: false</c> call site to
-/// <see cref="CodeLensRefreshRequester.RequestRefreshAsync"/> (from PR #342), so a <c>.feature</c>
+/// <see cref="CodeLensRefreshRequester.RequestRefreshAsync"/>, so a <c>.feature</c>
 /// file edit's own code-lens refresh always requests an incremental refresh — unlike
 /// <c>BindingRegistryChangedHandler</c>, which requests a full replacement for a full binding
 /// registry rebuild. Mirrors sibling call-site coverage in
@@ -60,7 +60,7 @@ public class CodeLensRefreshHandlerTests : IDisposable
         _languageServer.DidNotReceiveWithAnyArgs().SendNotification(default!, default(object)!);
     }
 
-    // Issue #471: passing CancellationToken.None here (as this used to, silently) means a
+    // Passing CancellationToken.None here would mean a
     // superseding MatchCacheChangedNotification can never cancel a refresh already dispatched to
     // the client -- only one still waiting out the debounce delay. See
     // IRefreshDebouncer.Schedule's remarks.
@@ -94,5 +94,71 @@ public class CodeLensRefreshHandlerTests : IDisposable
         _languageServer.Received(1).SendNotification(
             CustomLspMethodNames.ReqnrollRefreshCodeLens,
             Arg.Is<RefreshCodeLensParams>(p => !p.IsFullReplacement));
+    }
+
+    [Fact]
+    public async Task Handle_refreshes_lenses_after_a_closed_file_was_rescanned_for_visual_studio()
+    {
+        var sent = new TaskCompletionSource();
+        _languageServer.When(l => l.SendNotification(Arg.Any<string>(), Arg.Any<object>()))
+            .Do(_ => sent.TrySetResult());
+
+        await CreateSut(new ClientIdeContext("visualstudio"))
+            .Handle(new ClosedFileMatchCacheChangedNotification(DocumentUri.From("file:///f.feature")), CancellationToken.None);
+        await Task.WhenAny(sent.Task, Task.Delay(5000));
+
+        _languageServer.Received(1).SendNotification(
+            CustomLspMethodNames.ReqnrollRefreshCodeLens,
+            Arg.Is<RefreshCodeLensParams>(p => !p.IsFullReplacement));
+    }
+
+    [Fact]
+    public async Task Handle_refreshes_lenses_after_a_closed_file_was_rescanned_for_other_clients()
+    {
+        var sent = new TaskCompletionSource();
+        _languageServer.Client.When(c => c.SendRequest(Arg.Any<string>())).Do(_ => sent.TrySetResult());
+
+        await CreateSut(new ClientIdeContext("vscode"))
+            .Handle(new ClosedFileMatchCacheChangedNotification(DocumentUri.From("file:///f.feature")), CancellationToken.None);
+        await Task.WhenAny(sent.Task, Task.Delay(5000));
+
+        _languageServer.Client.Received(1).SendRequest(LspStandardMethodNames.WorkspaceCodeLensRefresh);
+    }
+
+    [Fact]
+    public async Task A_burst_of_closed_file_and_open_file_notifications_sends_one_refresh()
+    {
+        var sent = new TaskCompletionSource();
+        _languageServer.When(l => l.SendNotification(Arg.Any<string>(), Arg.Any<object>()))
+            .Do(_ => sent.TrySetResult());
+        var handler = CreateSut(new ClientIdeContext("visualstudio"));
+
+        await handler.Handle(new ClosedFileMatchCacheChangedNotification(DocumentUri.From("file:///a.feature")), CancellationToken.None);
+        await handler.Handle(new ClosedFileMatchCacheChangedNotification(DocumentUri.From("file:///b.feature")), CancellationToken.None);
+        await handler.Handle(new MatchCacheChangedNotification(DocumentUri.From("file:///c.feature"), 1), CancellationToken.None);
+        await Task.WhenAny(sent.Task, Task.Delay(5000));
+        await Task.Delay(300);
+
+        _languageServer.Received(1).SendNotification(
+            CustomLspMethodNames.ReqnrollRefreshCodeLens, Arg.Any<RefreshCodeLensParams>());
+    }
+
+    [Fact]
+    public async Task For_visual_studio_the_refresh_waits_for_a_longer_pause_than_for_other_clients()
+    {
+        var sent = new TaskCompletionSource();
+        _languageServer.When(l => l.SendNotification(Arg.Any<string>(), Arg.Any<object>()))
+            .Do(_ => sent.TrySetResult());
+
+        await CreateSut(new ClientIdeContext("visualstudio"))
+            .Handle(new MatchCacheChangedNotification(DocumentUri.From("file:///f.feature"), 1), CancellationToken.None);
+        await Task.Delay(1200);
+
+        _languageServer.DidNotReceive().SendNotification(
+            CustomLspMethodNames.ReqnrollRefreshCodeLens, Arg.Any<RefreshCodeLensParams>());
+
+        await Task.WhenAny(sent.Task, Task.Delay(5000));
+        _languageServer.Received(1).SendNotification(
+            CustomLspMethodNames.ReqnrollRefreshCodeLens, Arg.Any<RefreshCodeLensParams>());
     }
 }

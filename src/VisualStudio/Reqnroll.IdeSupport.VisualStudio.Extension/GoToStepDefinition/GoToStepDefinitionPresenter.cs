@@ -13,7 +13,7 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.GoToStepDefinition;
 
 /// <summary>
 /// Runs Go To Definition for a <c>.feature</c> caret position on behalf of
-/// <c>GoToDefinitionCommandFilter</c> (issue #757): no definition → status-bar message, one →
+/// <c>GoToDefinitionCommandFilter</c>: no definition → status-bar message, one →
 /// navigate straight to it, several → the Find All References window titled after the step
 /// (<see cref="StepDefinitionsWindowTitle"/>) instead of VS's <c>'{word}' declarations</c>, listing
 /// each binding as <c>Class.Method · expression</c>.
@@ -29,7 +29,7 @@ internal sealed class GoToStepDefinitionPresenter
     /// <summary>
     /// Creates the presenter over the definition service and the shared step-definitions renderer.
     /// <paramref name="goToDefinitionRun"/> is called with the navigable row count each time the user runs
-    /// Go To Definition (issue #898); the extension turns it into the "GoToStepDefinition command executed" event.
+    /// Go To Definition; the extension turns it into the "Command.GoToStepDefinition" event.
     /// </summary>
     public GoToStepDefinitionPresenter(
         FindStepDefinitionsService service,
@@ -45,7 +45,7 @@ internal sealed class GoToStepDefinitionPresenter
         _logger           = logger;
     }
 
-    /// <summary>Matches <c>GoToDefinitionRedirect.HasNavigableDefinitionAsync</c> (issue #898).</summary>
+    /// <summary>Matches <c>GoToDefinitionRedirect.HasNavigableDefinitionAsync</c>.</summary>
     public Task<bool> HasNavigableDefinitionAsync(
         string fileUri, int line0, int char0, CancellationToken cancellationToken) =>
         _service.HasNavigableDefinitionAsync(fileUri, line0, char0, cancellationToken);
@@ -70,14 +70,14 @@ internal sealed class GoToStepDefinitionPresenter
         }
         catch (Exception ex) when (LspRequestFailure.TryGetReason(ex, out var reason))
         {
-            // Issue #1020: a failed lookup is not "no step definition found".
+            // A failed lookup is not "no step definition found".
             _logger.LogWarning(
                 "GoToStepDefinitionPresenter: lookup failed at {FileUri}:{Line0}:{Char0}: {Reason}", fileUri, line0, char0, reason);
             await ShowStatusAsync($"Reqnroll: Go to Step Definition failed - {reason}.", cancellationToken);
             return;
         }
 
-        _goToDefinitionRun?.Invoke(items.Count(item => item.IsResolved && item.SourceFile is { Length: > 0 }));
+        _goToDefinitionRun?.Invoke(items.Count(IsNavigable));
 
         if (items.Count == 0)
         {
@@ -90,9 +90,15 @@ internal sealed class GoToStepDefinitionPresenter
         if (items.Count == 1)
         {
             var item = items[0];
-            if (!item.IsResolved || item.SourceFile is not { Length: > 0 })
+            if (!HasLocalSource(item) && item.MethodIdentity is not null)
             {
-                // Same wording as the unresolved row in the Find Unused Step Definitions list (issue #540).
+                await NavigateByIdentityAsync(item, item.MethodIdentity, fileUri, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            if (!HasLocalSource(item) || item.SourceFile is not { } sourceFile)
+            {
+                // Same wording as the unresolved row in the Find Unused Step Definitions list.
                 _logger.LogInformation(
                     "GoToStepDefinitionPresenter: {ClassName}.{MethodName} has no local source (recorded at {RecordedSourceFile}).",
                     item.ClassName, item.MethodName, item.RecordedSourceFile);
@@ -103,7 +109,7 @@ internal sealed class GoToStepDefinitionPresenter
             }
 
             var target = new NavigationTarget(
-                $"{Path.GetFileName(item.SourceFile)}:{item.SourceLine + 1}", item.SourceFile, item.SourceLine, item.SourceChar);
+                $"{Path.GetFileName(sourceFile)}:{item.SourceLine + 1}", sourceFile, item.SourceLine, item.SourceChar);
             await NavigationPickerHelper
                 .PickAndNavigateAsync(new[] { target }, _navigationLogger, "Go to Step Definition", cancellationToken)
                 .ConfigureAwait(false);
@@ -114,6 +120,33 @@ internal sealed class GoToStepDefinitionPresenter
         _logger.LogInformation(
             "GoToStepDefinitionPresenter: {ItemCount} step definitions; rendering {Title}.", items.Count, title);
         await _renderer.RenderAsync(title, items, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Whether Go To Definition can open <paramref name="item"/>: from its local source file, or, with
+    /// no local source, through Visual Studio's symbol navigation by its method identity.
+    /// </summary>
+    internal static bool IsNavigable(StepDefinitionListItem item) =>
+        HasLocalSource(item) || item.MethodIdentity is not null;
+
+    private static bool HasLocalSource(StepDefinitionListItem item) =>
+        item.IsResolved && item.SourceFile is { Length: > 0 };
+
+    private async Task NavigateByIdentityAsync(
+        StepDefinitionListItem item, BindingMethodIdentity identity, string fileUri, CancellationToken cancellationToken)
+    {
+        _logger.LogInformation(
+            "GoToStepDefinitionPresenter: {ClassName}.{MethodName} has no local source; navigating to {DocumentationCommentId}.",
+            item.ClassName, item.MethodName, identity.DocumentationCommentId);
+
+        var navigated = await ExternalBindingNavigator
+            .NavigateAsync(identity, new Uri(fileUri).LocalPath, _navigationLogger, cancellationToken)
+            .ConfigureAwait(false);
+        if (!navigated)
+            await ShowStatusAsync(
+                $"Reqnroll: could not open {item.ClassName}.{item.MethodName} — its source is not on this machine " +
+                "and Visual Studio could not navigate to it (rebuild the project, or enable navigation to decompiled sources).",
+                cancellationToken);
     }
 
     private static Task ShowStatusAsync(string message, CancellationToken cancellationToken) =>

@@ -17,6 +17,7 @@
   <ItemGroup>
     <PackageReference Include="AwesomeAssertions" Version="9.4.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="GitHubActionsTestLogger" Version="3.0.5" PrivateAssets="all" />
     <PackageReference Include="Nerdbank.Streams" Version="2.11.79" />
     <PackageReference Include="OmniSharp.Extensions.LanguageClient" Version="0.19.9" />
     <PackageReference Include="OmniSharp.Extensions.LanguageServer" Version="0.19.9" />
@@ -34,11 +35,16 @@
 
   <ItemGroup>
     <ProjectReference Include="../../../src/LSP/Reqnroll.IdeSupport.LSP.Server/Reqnroll.IdeSupport.LSP.Server.csproj" />
-    <ProjectReference Include="../../Reqnroll.SampleProjectGenerator.Core/Reqnroll.SampleProjectGenerator.Core.csproj" />
     <!-- Build the bindings fixture first, but do NOT load it into the specs host: the
          out-of-process connector loads it from disk.  ReferenceOutputAssembly=false keeps
-         the fixture (and its Reqnroll dependency) out of the test host's assembly graph. -->
+         the fixture (and its Reqnroll dependency) out of the test host's assembly graph.
+         The bindings fixture targets several frameworks; SkipGetTargetFrameworkProperties builds
+         all of them rather than only the one nearest to the specs' own framework. -->
     <ProjectReference Include="../Reqnroll.IdeSupport.LSP.Server.Specs.BindingsFixture/Reqnroll.IdeSupport.LSP.Server.Specs.BindingsFixture.csproj"
+                      ReferenceOutputAssembly="false"
+                      SkipGetTargetFrameworkProperties="true"
+                      Private="false" />
+    <ProjectReference Include="../Reqnroll.IdeSupport.LSP.Server.Specs.ExternalBindingsFixture/Reqnroll.IdeSupport.LSP.Server.Specs.ExternalBindingsFixture.csproj"
                       ReferenceOutputAssembly="false"
                       Private="false" />
   </ItemGroup>
@@ -49,11 +55,14 @@
   <Target Name="DeployDiscoveryAssets" AfterTargets="Build">
     <PropertyGroup>
       <_ServerConnectors>$(MSBuildThisFileDirectory)..\..\..\src\LSP\Reqnroll.IdeSupport.LSP.Server\bin\$(Configuration)\net10.0\win-x64\Connectors\</_ServerConnectors>
-      <_FixtureOutput>$(MSBuildThisFileDirectory)..\Reqnroll.IdeSupport.LSP.Server.Specs.BindingsFixture\bin\$(Configuration)\net10.0\</_FixtureOutput>
+      <!-- One sub-folder per target framework (net481, net8.0, net10.0), deployed as-is. -->
+      <_FixtureOutput>$(MSBuildThisFileDirectory)..\Reqnroll.IdeSupport.LSP.Server.Specs.BindingsFixture\bin\$(Configuration)\</_FixtureOutput>
+      <_ExternalBindingsFixtureOutput>$(MSBuildThisFileDirectory)..\Reqnroll.IdeSupport.LSP.Server.Specs.ExternalBindingsFixture\bin\$(Configuration)\net10.0\</_ExternalBindingsFixtureOutput>
     </PropertyGroup>
     <ItemGroup>
       <_ConnectorFiles Include="$(_ServerConnectors)**\*.*" />
       <_FixtureFiles Include="$(_FixtureOutput)**\*.*" />
+      <_ExternalBindingsFixtureFiles Include="$(_ExternalBindingsFixtureOutput)**\*.*" />
     </ItemGroup>
     <Copy SourceFiles="@(_ConnectorFiles)"
           DestinationFiles="@(_ConnectorFiles->'$(OutDir)Connectors\%(RecursiveDir)%(Filename)%(Extension)')"
@@ -63,6 +72,10 @@
           DestinationFiles="@(_FixtureFiles->'$(OutDir)Fixtures\Bindings\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true"
           Condition="Exists('$(_FixtureOutput)')" />
+    <Copy SourceFiles="@(_ExternalBindingsFixtureFiles)"
+          DestinationFiles="@(_ExternalBindingsFixtureFiles->'$(OutDir)Fixtures\ExternalBindings\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true"
+          Condition="Exists('$(_ExternalBindingsFixtureOutput)')" />
   </Target>
 
 </Project>

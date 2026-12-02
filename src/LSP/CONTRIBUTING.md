@@ -33,8 +33,9 @@ src/LSP/
   Where a new type goes (Core vs Server): see "Where code goes" in
   docs/LSP-IDE-Support-Architecture.md ("Where code goes") — Core takes whatever implements Reqnroll LSP
   functionality regardless of plumbing; Server takes the plumbing and the timing/scheduling semantics.
-  Reqnroll.IdeSupport.LSP.Connector ← out-of-process reflection-based binding discovery, one variant per TFM
-                                      (Reqnroll-Generic-net8.0, -net481, …); invoked as a short-lived child
+  Reqnroll.IdeSupport.LSP.Connector ← out-of-process reflection-based binding discovery: one .NET build
+                                      (Reqnroll-Generic-net6.0, rolls forward to the newest installed runtime)
+                                      and one per .NET Framework version (-net462, -net472, -net481); invoked as a short-lived child
                                       process by the server, never referenced in-proc
 
 src/Core/Reqnroll.IdeSupport.Common ← shared config/logging/analytics contracts, referenced by everything
@@ -119,9 +120,9 @@ Useful options on `run`:
 | Option | Purpose |
 |---|---|
 | `--iterations <n>` / `--warmup <n>` | Measured / discarded iterations per interactive operation (defaults: 50 / 10) |
-| `--files <n>` | How many corpus feature files to cycle through (default 10) — avoids measuring one over-warmed document |
+| `--files <n>` | How many corpus feature files to cycle through (default 50, the whole corpus) — avoids measuring one over-warmed document |
 | `--out <path>` | Write results as JSON (same shape as the future CI regression-tracking baseline) |
-| `--corpus-assembly <path>` | Path to a **built** corpus bindings assembly; enables the two binding-discovery batch scenarios (skipped, never faked, without it) |
+| `--corpus-assembly <path>` | Path to a **built** corpus bindings assembly; enables the scenarios that need a loaded corpus project: binding discovery, rename, find-unused, `reqnroll.json` reconfiguration and project membership (skipped, never faked, without it) |
 | `--assert` | Enforce the absolute §9 targets and exit non-zero on a miss — **only on a designated reference machine**, shared/CI hardware is too noisy for absolute pass/fail (or set `REQNROLL_PERF_REFERENCE_MACHINE=1`) |
 | `--no-batch` | Skip the batch scenarios (cold-start scan) for a quick run |
 
@@ -173,6 +174,13 @@ understanding why it failed first.
   dynamic registration for that capability — don't reach for the manual path by default.
 - Custom `reqnroll/*` protocol surface (params DTOs, method-name constants) lives under
   `Protocol/` — add new custom methods there rather than inline string literals.
+
+## Value types: class, record or record struct
+
+Choosing between a class, a `record` and a `readonly record struct` follows
+[design-decisions.md §9](../../docs/architecture/design-decisions.md): records only where two instances
+with equal members are the same thing. Bindings, matches, registries and tree nodes have identity and
+stay classes; path-aware or snapshot-aware equality is written by hand in a sealed class.
 
 ## Server logging and trace verbosity
 

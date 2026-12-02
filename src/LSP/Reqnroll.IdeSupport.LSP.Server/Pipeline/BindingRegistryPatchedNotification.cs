@@ -6,14 +6,13 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// <summary>
 /// Published when a project's <see cref="Reqnroll.IdeSupport.LSP.Core.Bindings.ProjectBindingRegistry"/>
 /// receives an incremental, in-place patch rather than a wholesale replacement — an immediate
-/// Roslyn source-level update from a live <c>.cs</c> edit, or a membership-index delta that may
-/// have re-attributed an already-open buffer's ownership.
+/// Roslyn source-level update from a live <c>.cs</c> edit. Published only by
+/// <see cref="Registry.BindingRegistryProviderRouter"/>.
 /// </summary>
 /// <remarks>
 /// <para>
-/// One of three events that previously shared a single <c>BindingRegistryChangedNotification</c>
-/// type (issue #577) — see <see cref="BindingRegistryReplacedNotification"/>'s remarks for why
-/// they were split.
+/// One of two registry-change events — see
+/// <see cref="BindingRegistryReplacedNotification"/>'s remarks for why they are separate.
 /// </para>
 /// <para>
 /// Re-parsing only the currently open feature files owned by <see cref="Project"/> is sufficient
@@ -23,7 +22,7 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// didn't (e.g. a method-body edit) never reaches here, since there is nothing to re-parse.
 /// </para>
 /// <para>
-/// <b>Consumers must be idempotent (issue #578):</b> handling the same notification twice for the
+/// <b>Consumers must be idempotent:</b> handling the same notification twice for the
 /// same <see cref="Project"/> must leave the same observable end state as handling it once.
 /// </para>
 /// </remarks>

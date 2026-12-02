@@ -1,8 +1,8 @@
 {
-  "name": "reqnroll-ide-support",
-  "displayName": "Reqnroll Extension for VS Code (Preview)",
+  "name": "reqnroll-ide-support-vscode",
+  "displayName": "Reqnroll Extension for Visual Studio Code (Preview)",
   "description": "[Preview] Support for Reqnroll & Gherkin — syntax highlighting, navigation, completion, and more.",
-  "version": "2026.1.99999",
+  "version": "2026.3.99999",
   "publisher": "Reqnroll",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -16,6 +16,12 @@
   },
   "engines": {
     "vscode": "^1.96.0"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Reqnroll evaluates the workspace's project files with MSBuild and writes test settings into the workspace, which can run code from an untrusted repository."
+    }
   },
   "categories": [
     "Programming Languages",
@@ -33,8 +39,6 @@
     "feature"
   ],
   "activationEvents": [
-    "onLanguage:plaintext",
-    "onLanguage:reqnroll",
     "workspaceContains:**/*.feature"
   ],
   "contributes": {
@@ -48,6 +52,11 @@
           ".feature"
         ],
         "configuration": "./language-configuration.json"
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "reqnroll"
       }
     ],
     "grammars": [
@@ -204,7 +213,7 @@
     },
     "configurationDefaults": {
       "[reqnroll]": {
-        "editor.defaultFormatter": "Reqnroll.reqnroll-ide-support",
+        "editor.defaultFormatter": "Reqnroll.reqnroll-ide-support-vscode",
         "editor.formatOnType": true
       }
     },
@@ -279,6 +288,7 @@
     "format:check": "prettier --check \"src/**/*.ts\"",
     "test": "node ./out/test/runTest.js",
     "package": "vsce package",
+    "changelog": "pwsh -NoProfile -File ../../tools/Changelog.ps1 Export -Ide VSCode -OutputPath CHANGELOG.md",
     "build:server": "bash scripts/publish-server.sh",
     "build:server:dev": "node scripts/dev-publish-server.mjs",
     "build:testlogger": "bash scripts/publish-testlogger.sh",
@@ -295,19 +305,19 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/mocha": "^10.0.0",
-    "@types/node": "^26.6.4",
+    "@types/node": "^26.6.11",
     "@types/vscode": "~1.96.0",
     "@types/xml2js": "^0.4.14",
     "@vscode/test-electron": "^3.1.0",
-    "@vscode/vsce": "^4.0.0",
+    "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
-    "eslint": "^10.12.0",
+    "eslint": "^10.15.0",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.0",
+    "lint-staged": "^17.6.2",
     "mocha": "^12.0.3",
-    "prettier": "^3.9.9",
+    "prettier": "^3.10.1",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.71.1",
+    "typescript-eslint": "^8.74.0",
     "vscode-oniguruma": "^2.0.1",
     "vscode-textmate": "^9.3.2"
   },
@@ -317,7 +327,7 @@
   },
   "dependencies": {
     "@vscode/extension-telemetry": "^1.5.2",
-    "vscode-languageclient": "^10.1.2",
+    "vscode-languageclient": "^11.0.1",
     "xml2js": "^0.6.2"
   }
 }

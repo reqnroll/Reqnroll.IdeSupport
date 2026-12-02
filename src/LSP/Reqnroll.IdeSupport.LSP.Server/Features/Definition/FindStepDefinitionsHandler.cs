@@ -18,7 +18,7 @@ using Reqnroll.IdeSupport.LSP.Server.Workspace;
 namespace Reqnroll.IdeSupport.LSP.Server.Features.Definition;
 
 /// <summary>
-/// Handles the custom <c>reqnroll/findStepDefinitions</c> request (issue #757): the step-definition
+/// Handles the custom <c>reqnroll/findStepDefinitions</c> request: the step-definition
 /// bindings matching the step at a <c>.feature</c> caret position, with the per-binding detail a
 /// results list needs — class, method, binding expression and whether the source is on this machine.
 /// </summary>
@@ -30,7 +30,7 @@ namespace Reqnroll.IdeSupport.LSP.Server.Features.Definition;
 /// <para>
 /// Unlike <c>textDocument/definition</c>, bindings whose source file is not on this machine are
 /// included (with <see cref="StepDefinitionItem.IsResolved"/> false) so the client can say why a row
-/// cannot be navigated rather than silently leaving it out (issue #540).
+/// cannot be navigated rather than silently leaving it out.
 /// </para>
 /// </remarks>
 public sealed class FindStepDefinitionsHandler
@@ -70,7 +70,7 @@ public sealed class FindStepDefinitionsHandler
         if (step is null)
             return Task.FromResult(new FindStepDefinitionsResponse());
 
-        var items = _resolver.GetBindingsWithSource(step).Select(ToItem).ToList();
+        var items = _resolver.GetBindingsForNavigation(step).Select(ToItem).ToList();
         var resolvedCount = items.Count(i => i.IsResolved);
 
         // Same shape as DefinitionHandler's/FindHooksHandler's result line, so the server log alone
@@ -80,10 +80,10 @@ public sealed class FindStepDefinitionsHandler
             $"{request.Position.Line}:{request.Position.Character} in {uri}");
 
         // A lookup event, not a navigation: Visual Studio also sends this request on Ctrl+hover to decide
-        // whether to underline a word (issue #898). The user's actual navigation is reported by the client
-        // as GoToStepDefinitionCommandExecuted. LocationCount counts navigable rows. DefinitionHandler sends the same
+        // whether to underline a word. The user's actual navigation is reported by the client
+        // as Command.GoToStepDefinition. LocationCount counts navigable rows. DefinitionHandler sends the same
         // event (Protocol = textDocument/definition) for VS Code and Rider.
-        _telemetryService?.SendEvent(TelemetryEvents.FindStepDefinitionsCommandExecuted, new()
+        _telemetryService?.SendEvent(TelemetryEvents.LookupFindStepDefinitions, new()
         {
             ["LocationCount"] = resolvedCount,
             [TelemetryProperties.Status] = StepAtPositionResolver.ClassifyStatus(step, resolvedCount),
@@ -97,9 +97,11 @@ public sealed class FindStepDefinitionsHandler
     {
         var impl = binding.Implementation;
         var (className, methodName) = FindUnusedStepDefinitionsService.ParseMethod(impl.Method);
-        var loc = impl.SourceLocation!.IsResolved
+        // Null for a binding known only by its method identity (no source recorded at all).
+        var loc = impl.SourceLocation is { IsResolved: true }
             ? impl.SourceLocation.WithIdentifierLocation(impl.Method, _fileSystem)
             : impl.SourceLocation;
+        var isResolved = loc?.IsResolved == true;
 
         return new StepDefinitionItem
         {
@@ -110,13 +112,14 @@ public sealed class FindStepDefinitionsHandler
             MethodName         = methodName,
             BindingExpression  = binding.DisplayExpression,
             StepDefinitionType = StepDefinitionItem.ToWireType(binding.StepDefinitionType),
-            SourceFile         = loc.IsResolved ? loc.SourceFile : null,
-            SourceLine         = loc.SourceFileLine - 1,     // 1-based → 0-based
-            SourceChar         = loc.SourceFileColumn - 1,   // 1-based → 0-based
-            IsResolved         = loc.IsResolved,
-            RecordedSourceFile = loc.IsResolved && PathUtils.IsSamePath(loc.SourceFile, loc.RecordedSourceFile)
+            SourceFile         = isResolved ? loc!.SourceFile : null,
+            SourceLine         = loc is null ? 0 : loc.SourceFileLine - 1,     // 1-based → 0-based
+            SourceChar         = loc is null ? 0 : loc.SourceFileColumn - 1,   // 1-based → 0-based
+            IsResolved         = isResolved,
+            RecordedSourceFile = loc is null || (isResolved && PathUtils.IsSamePath(loc.SourceFile, loc.RecordedSourceFile))
                 ? null
                 : loc.RecordedSourceFile,
+            MethodIdentity     = MethodIdentityItem.From(impl.Identity),
         };
     }
 }

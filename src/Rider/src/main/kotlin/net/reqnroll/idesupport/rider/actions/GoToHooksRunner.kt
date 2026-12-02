@@ -7,7 +7,10 @@ import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import net.reqnroll.idesupport.rider.logging.ReqnrollDebugLogger
+import net.reqnroll.idesupport.rider.lsp.LspRequestResult
 import net.reqnroll.idesupport.rider.lsp.ReqnrollRequestSender
+import net.reqnroll.idesupport.rider.lsp.noAnswerMessage
+import net.reqnroll.idesupport.rider.lsp.valueOrNull
 import net.reqnroll.idesupport.rider.lsp.protocol.FindHookLocation
 import net.reqnroll.idesupport.rider.lsp.protocol.FindHooksResponse
 import net.reqnroll.idesupport.rider.telemetry.RiderTelemetryTransmitter
@@ -23,8 +26,8 @@ object GoToHooksRunner {
      * Runs the request on a background task and navigates (or shows a chooser) once it
      * completes. [ownLevelOnly] is set only when invoked from a hook-count CodeVision lens
      * (HookCodeVisionProvider/StepHooksCodeVisionProvider), so the picker matches exactly what
-     * the lens counted. [alwaysShowPicker] is likewise set only by those lenses (issue #372
-     * follow-up — mirrors VS Code's `alwaysShowPicker`), so clicking a lens always lets the user
+     * the lens counted. [alwaysShowPicker] is likewise set only by those lenses
+     * (mirrors VS Code's `alwaysShowPicker`), so clicking a lens always lets the user
      * see which hook it refers to rather than jumping straight there; the manual "Go to Hooks"
      * action (GoToHooksAction) keeps the direct-navigate shortcut for a single match.
      */
@@ -33,30 +36,29 @@ object GoToHooksRunner {
         ownLevelOnly: Boolean = false, alwaysShowPicker: Boolean = false,
         source: String = RiderTelemetryTransmitter.GO_TO_HOOK_SOURCE_COMMAND,
     ) {
-        ReqnrollDebugLogger.info("GoToHooksRunner: invoked for $uri at $line:$character")
+        ReqnrollDebugLogger.info("GoToHooksRunner: invoked for $uri at $line:$character", project = project)
 
         // A genuine navigation -- GoToHooksAction and the hook-count lens click are its only callers, and Rider's own
         // hook-count CodeVision lens resolves its counts without ever calling reqnroll/findHooks,
-        // so unlike VS's classic CodeLens there's no prefetch call through here to mislabel
-        // (issue #698).
+        // so unlike VS's classic CodeLens there's no prefetch call through here to mislabel.
         RiderTelemetryTransmitter.transmit(
-            RiderTelemetryTransmitter.GO_TO_HOOK_COMMAND_EXECUTED, telemetryProperties(source))
+            project, RiderTelemetryTransmitter.COMMAND_GO_TO_HOOK, telemetryProperties(source))
 
         ProgressManager.getInstance().run(object : Task.Backgroundable(
             project, "Reqnroll: Finding Hooks", true) {
             override fun run(indicator: ProgressIndicator) {
-                val response = ReqnrollRequestSender.findHooks(project, uri, line, character, ownLevelOnly)
+                val result = ReqnrollRequestSender.findHooks(project, uri, line, character, ownLevelOnly)
                 ReqnrollDebugLogger.info(
-                    "GoToHooksRunner: ${response?.hooks?.size ?: "null"} hook(s) returned")
+                    "GoToHooksRunner: ${result.valueOrNull()?.hooks?.size?.let { "$it hook(s) returned" } ?: "no answer: $result"}", project = project)
                 ApplicationManager.getApplication().invokeLater {
                     if (project.isDisposed) return@invokeLater
-                    showResult(project, response, alwaysShowPicker)
+                    showResult(project, result, alwaysShowPicker)
                 }
             }
         })
     }
 
-    /** `Source` property of the telemetry event (issue #861); pure so it is testable without a project. */
+    /** `Source` property of the telemetry event; pure so it is testable without a project. */
     internal fun telemetryProperties(source: String): Map<String, String> =
         mapOf(RiderTelemetryTransmitter.GO_TO_HOOK_SOURCE_PROPERTY to source)
 
@@ -69,10 +71,10 @@ object GoToHooksRunner {
         if (place == ActionPlaces.EDITOR_POPUP) RiderTelemetryTransmitter.GO_TO_HOOK_SOURCE_CONTEXT_MENU
         else RiderTelemetryTransmitter.GO_TO_HOOK_SOURCE_COMMAND
 
-    private fun showResult(project: Project, response: FindHooksResponse?, alwaysShowPicker: Boolean) {
+    private fun showResult(project: Project, result: LspRequestResult<FindHooksResponse>, alwaysShowPicker: Boolean) {
+        val response = result.valueOrNull()
         if (response == null) {
-            ReqnrollNotify.error(
-                project, "The Reqnroll LSP server is not running or did not respond.", "Find Hooks")
+            ReqnrollNotify.error(project, result.noAnswerMessage, "Find Hooks")
             return
         }
 

@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -158,7 +159,7 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
                 return Task.CompletedTask;
             });
             // Unlike the two above, workspace/codeLens/refresh is not capability-gated — the server
-            // sends it unconditionally (see BindingRegistryChangedHandler.RequestCodeLensRefreshAsync),
+            // sends it unconditionally (see CodeLensRefreshRequester),
             // so no ClientCapabilities.Workspace.CodeLens advertisement is needed for this to fire.
             options.OnRequest(LspStandardMethodNames.WorkspaceCodeLensRefresh, (CancellationToken _) =>
             {
@@ -168,8 +169,7 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
 
             // reqnroll/testOutcomes/changed: the outcome listener's throttled (250ms) "re-pull your
             // Run lenses" signal. A notification, not a request — nothing to send back, just a
-            // timestamp and a counter so an ingest can be timed against the push it caused
-            // (issue #714, harness plumbing F).
+            // timestamp and a counter so an ingest can be timed against the push it caused.
             options.OnNotification(CustomLspMethodNames.ReqnrollTestOutcomesChanged, (TestOutcomesChangedParams _) =>
             {
                 lock (_testOutcomesLock)
@@ -222,18 +222,34 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
     /// running against an empty registry.
     /// </summary>
     public void SendCorpusProjectLoaded(string corpusRoot, string corpusAssemblyPath) =>
-        Client.SendNotification("reqnroll/projectLoaded", new
+        Client.SendNotification(CustomLspMethodNames.ReqnrollProjectLoaded, new
         {
             workspaceFolder = corpusRoot,
             projectFile = Path.Combine(corpusRoot, "Reqnroll.IdeSupport.LSP.Server.Benchmarks.Corpus.csproj"),
             projectFolder = corpusRoot,
             outputAssemblyPath = corpusAssemblyPath,
             targetFrameworkMoniker = ".NETCoreApp,Version=v10.0",
-            // The server only runs binding discovery for a Reqnroll test project (issue #731): it
+            // The server only runs binding discovery for a Reqnroll test project: it
             // needs a Reqnroll package reference, or Reqnroll.dll beside the output assembly, which
             // the corpus bin folder doesn't have. Report the reference the corpus csproj declares,
             // as VS does.
             packageReferences = new[] { new { packageId = "Reqnroll", version = "3.2.0", installPath = "" } },
+        });
+
+    /// <summary>
+    /// Sends <c>reqnroll/projectFiles</c> for the corpus project that <see cref="SendCorpusProjectLoaded"/>
+    /// announced. <paramref name="baseline"/> selects a full snapshot (every entry is a member) or a delta
+    /// (each entry's <c>Added</c> flag says whether it joins or leaves the project). Kinds and roles are
+    /// sent as integers, as the Visual Studio client sends them.
+    /// </summary>
+    public void SendCorpusProjectFiles(
+        string corpusRoot, bool baseline, IEnumerable<(string Path, bool IsBinding, bool Added)> files) =>
+        Client.SendNotification(CustomLspMethodNames.ReqnrollProjectFiles, new
+        {
+            projectFile = Path.Combine(corpusRoot, "Reqnroll.IdeSupport.LSP.Server.Benchmarks.Corpus.csproj"),
+            targetFrameworkMoniker = ".NETCoreApp,Version=v10.0",
+            kind = baseline ? 0 : 1,
+            files = files.Select(f => new { path = f.Path, role = f.IsBinding ? 1 : 0, added = f.Added }).ToArray(),
         });
 
     // ── Timed request ───────────────────────────────────────────────────────────
@@ -317,7 +333,7 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
     /// <summary>
     /// Sends <c>reqnroll/renameApplied</c> — the confirmation that commits (or, with
     /// <paramref name="applied"/> <see langword="false"/>, drops) the registry/match-cache updates
-    /// a prior <c>textDocument/rename</c> staged for <paramref name="uri"/> (issue #671, R3). A
+    /// a prior <c>textDocument/rename</c> staged for <paramref name="uri"/>. A
     /// notification, not a request: there is no response to await, so callers needing to know when
     /// the resulting reparse cascade has landed should follow this with
     /// <see cref="WaitForDiagnosticsAsync"/> against an open document the cascade will republish
@@ -374,7 +390,7 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
             }, ct);
 
     /// <summary>
-    /// <c>reqnroll/findStepDefinitions</c> (issue #757) — the step-definition bindings of the step at a
+    /// <c>reqnroll/findStepDefinitions</c> — the step-definition bindings of the step at a
     /// <c>.feature</c> position, with class/method/expression detail.
     /// </summary>
     public Task<FindStepDefinitionsResponse?> RequestFindStepDefinitionsAsync(
@@ -387,7 +403,7 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
             }, ct);
 
     /// <summary>
-    /// <c>reqnroll/findMatchingScenarios</c> (issue #373) — the inverse of
+    /// <c>reqnroll/findMatchingScenarios</c> — the inverse of
     /// <see cref="RequestFindHooksAsync"/>: given a `.cs` position pinned to a hook-binding
     /// attribute, returns every scenario its scope matches. <paramref name="line"/>/
     /// <paramref name="character"/> must be the attribute's exact position (0-based), same as a
@@ -405,12 +421,12 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
             }, ct);
 
     /// <summary>
-    /// <c>reqnroll/resolveTestTargets</c> (issue #262/#495) — resolves the generated test method(s)
+    /// <c>reqnroll/resolveTestTargets</c> — resolves the generated test method(s)
     /// for the scenario/Outline/example-row header at <paramref name="range"/> in <paramref name="uri"/>.
     /// Backs the Run CodeLens bridge on all three IDE clients; unlike <see cref="RequestFindHooksAsync"/>
     /// (cursor position), this takes an explicit range the same way a real client's per-line
     /// resolution does (VS's <c>RunTestCodeLensDataPoint</c>, VS Code's <c>resolveCodeLens</c>,
-    /// Rider's <c>RunLensSupport</c> — see issue #495's per-client split).
+    /// Rider's <c>RunLensSupport</c>).
     /// </summary>
     public Task<ResolveTestTargetsResponse?> RequestResolveTestTargetsAsync(
         DocumentUri uri, OmniSharp.Extensions.LanguageServer.Protocol.Models.Range range, CancellationToken ct = default) =>
@@ -421,7 +437,7 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
                 Range = range,
             }, ct);
 
-    // ── Test outcomes (issues #700/#714) ────────────────────────────────────────
+    // ── Test outcomes ────────────────────────────────────────
 
     /// <summary>
     /// <c>reqnroll/testOutcomes/registerRun</c> — the IDE's runsettings-injection service's call,
@@ -430,7 +446,7 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
     /// may call it whenever it needs an endpoint to post synthetic results at.
     /// </summary>
     public Task<RegisterTestRunResponse?> RequestRegisterTestRunAsync(CancellationToken ct = default) =>
-        RequestAsync<RegisterTestRunResponse?>(CustomLspMethodNames.ReqnrollRegisterTestRun, new RegisterTestRunParams(), ct);
+        RequestAsync<RegisterTestRunResponse?>(CustomLspMethodNames.ReqnrollTestOutcomesRegisterRun, new RegisterTestRunParams(), ct);
 
     /// <summary>
     /// <c>reqnroll/testOutcomes/getOutcome</c> — the Run CodeLens's outcome lookup.
@@ -440,7 +456,7 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
     /// </summary>
     public Task<GetTestOutcomeResponse?> RequestGetTestOutcomeAsync(
         string assemblyPath, string typeFullName, string methodName, CancellationToken ct = default) =>
-        RequestAsync<GetTestOutcomeResponse?>(CustomLspMethodNames.ReqnrollGetTestOutcome,
+        RequestAsync<GetTestOutcomeResponse?>(CustomLspMethodNames.ReqnrollTestOutcomesGetOutcome,
             new GetTestOutcomeParams
             {
                 AssemblyPath = assemblyPath,
@@ -506,7 +522,7 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
 
     /// <summary>
     /// Simulates the client's file-watcher reporting a <c>reqnroll.json</c> change — the trigger for
-    /// <c>WatchedFilesHandler</c> → <c>ReqnrollConfigChangedHandler</c> → per-file re-diagnose. Fire
+    /// <c>WatchedFilesHandler</c> → <c>ProjectConfigurationChangedHandler</c> → per-file re-diagnose. Fire
     /// and forget, like every other <c>workspace/didChangeWatchedFiles</c> notification.
     /// </summary>
     public void SendConfigFileChanged(DocumentUri reqnrollJsonUri) =>
@@ -527,8 +543,8 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
         WaitForRefreshAsync(() => _lastInlayHintRefreshTimestamp, sinceTimestamp, timeoutMs);
 
     // Not capability-gated (see the OnRequest registration above), but otherwise debounced (500ms)
-    // the same way — triggered by BindingRegistryChangedHandler's incremental-Roslyn-patch path,
-    // not by a plain .feature edit, so callers must edit a .cs binding file to exercise this one.
+    // the same way. Feature-file reconciles end with it (registry, membership and configuration
+    // changes), as do match-cache changes; a plain .feature edit's own refresh is debounced with them.
     public Task<double?> WaitForCodeLensRefreshAsync(long sinceTimestamp, int timeoutMs = 3000) =>
             WaitForRefreshAsync(() => _lastCodeLensRefreshTimestamp, sinceTimestamp, timeoutMs);
 

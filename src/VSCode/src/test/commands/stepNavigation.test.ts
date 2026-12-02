@@ -39,7 +39,7 @@ async function withStubbedWindow<T>(
 // so these tests exercise vscode.Uri#fsPath's actual, platform-specific separator convention --
 // this suite runs in the real Extension Host, on Linux CI runners as well as Windows.
 suite('stepNavigation', () => {
-  // ── doGoToStepDefinition (reqnroll/findStepDefinitions, issue #757) ──────────
+  // ── doGoToStepDefinition (reqnroll/findStepDefinitions) ──────────
 
   suite('doGoToStepDefinition', () => {
     const stepsFile = path.join(path.parse(process.cwd()).root, 'work', 'Steps.cs');
@@ -82,7 +82,7 @@ suite('stepNavigation', () => {
       assert.match(info ?? '', /No step definition found/);
     });
 
-    test('sends "GoToStepDefinition command executed" with the navigable LocationCount (issue #899)', async () => {
+    test('sends "Command.GoToStepDefinition" with the navigable LocationCount', async () => {
       const client = {
         sendRequest: () =>
           Promise.resolve({
@@ -107,11 +107,14 @@ suite('stepNavigation', () => {
       } as unknown as LanguageClient;
       const telemetryContext = { subscriptions: [] } as unknown as vscode.ExtensionContext;
       const proto = TelemetryReporter.prototype as unknown as {
-        sendTelemetryEvent: (eventName: string, properties?: Record<string, string>) => void;
+        sendDangerousTelemetryEvent: (
+          eventName: string,
+          properties?: Record<string, string>,
+        ) => void;
       };
-      const original = proto.sendTelemetryEvent;
+      const original = proto.sendDangerousTelemetryEvent;
       const sent: Array<[string, Record<string, string> | undefined]> = [];
-      proto.sendTelemetryEvent = (eventName, properties) => {
+      proto.sendDangerousTelemetryEvent = (eventName, properties) => {
         sent.push([eventName, properties]);
       };
 
@@ -121,11 +124,11 @@ suite('stepNavigation', () => {
           doGoToStepDefinition(client),
         );
       } finally {
-        proto.sendTelemetryEvent = original;
+        proto.sendDangerousTelemetryEvent = original;
         for (const sub of telemetryContext.subscriptions) sub.dispose();
       }
 
-      const events = sent.filter(([name]) => name === 'GoToStepDefinition command executed');
+      const events = sent.filter(([name]) => name === 'Command.GoToStepDefinition');
       assert.strictEqual(events.length, 1);
       assert.strictEqual(String(events[0][1]?.LocationCount), '1');
     });
@@ -218,6 +221,27 @@ suite('stepNavigation', () => {
       });
 
       const result = distinctByPosition([at('A', 10), at('A', 10), at('B', 20)]);
+
+      assert.deepStrictEqual(
+        result.map((r) => r.methodName),
+        ['A', 'B'],
+      );
+    });
+
+    test('keeps apart bindings that record no source but have different method identities', () => {
+      // Two bindings from an assembly built without a PDB: no file, position 0:0 for both.
+      const external = (methodName: string) => ({
+        methodName,
+        isResolved: false,
+        sourceLine: 0,
+        sourceChar: 0,
+        methodIdentity: {
+          assemblyIdentity: 'External, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null',
+          documentationCommentId: `M:External.Steps.${methodName}`,
+        },
+      });
+
+      const result = distinctByPosition([external('A'), external('B'), external('A')]);
 
       assert.deepStrictEqual(
         result.map((r) => r.methodName),

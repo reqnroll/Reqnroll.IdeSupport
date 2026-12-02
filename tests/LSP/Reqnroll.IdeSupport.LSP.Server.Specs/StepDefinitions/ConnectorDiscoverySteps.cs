@@ -20,7 +20,7 @@ namespace Reqnroll.IdeSupport.LSP.Server.Specs.StepDefinitions;
 [Binding]
 public sealed class ConnectorDiscoverySteps
 {
-    /// <summary>The fixture assembly targets net10.0, and the connector is chosen by TFM.</summary>
+    /// <summary>The external-bindings fixture targets net10.0, and the connector is chosen by TFM.</summary>
     private const string FixtureTargetFrameworkMoniker = ".NETCoreApp,Version=v10.0";
 
     private readonly LspScenarioContext _ctx;
@@ -28,10 +28,22 @@ public sealed class ConnectorDiscoverySteps
     public ConnectorDiscoverySteps(LspScenarioContext ctx) => _ctx = ctx;
 
     [When("the project is announced with the prebuilt bindings fixture")]
-    public async Task WhenTheProjectIsAnnouncedWithTheFixture()
+    public Task WhenTheProjectIsAnnouncedWithTheFixture()
+        => AnnounceBindingsFixtureAsync(FixtureDiscovery.DefaultTargetFramework);
+
+    /// <summary>
+    /// Announces the scenario's project with the output of one of the fixture's target frameworks,
+    /// the way an IDE announces a multi-targeted project: one target framework at a time, for the
+    /// same project file. Announcing it again with another framework re-targets that project.
+    /// </summary>
+    [When(@"the project is announced with the prebuilt bindings fixture's (.*) output")]
+    public Task WhenTheProjectIsAnnouncedWithTheFixtureOutput(string targetFramework)
+        => AnnounceBindingsFixtureAsync(targetFramework);
+
+    private async Task AnnounceBindingsFixtureAsync(string targetFramework)
     {
-        Skip.IfNot(FixtureDiscovery.IsAvailable,
-            "The connector binaries and/or the ReqnrollBindingsFixture assembly were not deployed " +
+        Skip.IfNot(FixtureDiscovery.IsAvailableFor(targetFramework),
+            $"The connector binaries and/or the ReqnrollBindingsFixture {targetFramework} build were not deployed " +
             "next to the test host; build the solution so the specs' DeployDiscoveryAssets target runs.");
 
         await _ctx.EnsureStartedAsync().ConfigureAwait(false);
@@ -40,22 +52,110 @@ public sealed class ConnectorDiscoverySteps
         // other steps belong to it; only the output assembly points at the fixture.
         var project = _ctx.RegisterProject(
             LspScenarioContext.DefaultProjectFileName,
-            targetFrameworkMoniker: FixtureTargetFrameworkMoniker);
+            targetFrameworkMoniker: FixtureDiscovery.TargetFrameworkMonikerFor(targetFramework));
 
         _ctx.Harness.Client.SendProjectLoaded(new
         {
             workspaceFolder = _ctx.WorkspaceFolder,
             projectFile = project.ProjectFile,
             projectFolder = project.ProjectFolder,
-            outputAssemblyPath = FixtureDiscovery.FixtureAssemblyPath,
+            outputAssemblyPath = FixtureDiscovery.FixtureAssemblyPathFor(targetFramework),
             targetFrameworkMoniker = project.TargetFrameworkMoniker,
             // The fixture is a Reqnroll project and has to say so: only its own assembly is
             // deployed next to the test host, so the output-folder fallback in
-            // ReqnrollProjectDetector cannot see a Reqnroll runtime there (issue #731).
+            // ReqnrollProjectDetector cannot see a Reqnroll runtime there.
             packageReferences = new object[]
             {
                 new { packageId = "Reqnroll", version = "2.1.0", installPath = "" }
             }
         });
+    }
+
+    /// <summary>
+    /// Announces a project whose output assembly is the prebuilt <c>ReqnrollExternalBindingsFixture</c>,
+    /// with its <c>reqnroll.json</c> in the project folder, where the server looks for it. That
+    /// configuration names the two binding assemblies the fixture references: one as a DLL, one as a
+    /// NuGet package.
+    /// </summary>
+    [When("the project is announced with the prebuilt external bindings fixture")]
+    public async Task WhenTheProjectIsAnnouncedWithTheExternalBindingsFixture()
+    {
+        Skip.IfNot(FixtureDiscovery.IsExternalBindingsFixtureAvailable,
+            "The connector binaries and/or the ReqnrollExternalBindingsFixture assembly were not deployed " +
+            "next to the test host; build the solution so the specs' DeployDiscoveryAssets target runs.");
+
+        await _ctx.EnsureStartedAsync().ConfigureAwait(false);
+
+        var project = _ctx.RegisterProject(
+            LspScenarioContext.DefaultProjectFileName,
+            targetFrameworkMoniker: FixtureTargetFrameworkMoniker);
+        File.Copy(
+            Path.Combine(FixtureDiscovery.ExternalBindingsFixtureFolder, "reqnroll.json"),
+            Path.Combine(project.ProjectFolder, "reqnroll.json"),
+            overwrite: true);
+
+        _ctx.Harness.Client.SendProjectLoaded(new
+        {
+            workspaceFolder = _ctx.WorkspaceFolder,
+            projectFile = project.ProjectFile,
+            projectFolder = project.ProjectFolder,
+            outputAssemblyPath = FixtureDiscovery.ExternalBindingsFixtureAssemblyPath,
+            targetFrameworkMoniker = project.TargetFrameworkMoniker,
+            packageReferences = new object[]
+            {
+                new { packageId = "Reqnroll", version = "3.2.0", installPath = "" },
+                new { packageId = "Reqnroll.IdeSupport.Specs.PackagedBindings", version = "1.0.0", installPath = "" }
+            }
+        });
+    }
+
+    /// <summary>
+    /// Announces a Reqnroll project whose output assembly exists but is not a valid assembly, so
+    /// the real out-of-process connector starts and fails to load it.
+    /// </summary>
+    [When("the project is announced with an output assembly the connector cannot load")]
+    public async Task WhenTheProjectIsAnnouncedWithAnUnloadableAssembly()
+    {
+        Skip.IfNot(FixtureDiscovery.IsAvailable,
+            "The connector binaries were not deployed next to the test host; build the solution so " +
+            "the specs' DeployDiscoveryAssets target runs.");
+
+        await _ctx.EnsureStartedAsync().ConfigureAwait(false);
+
+        var project = _ctx.RegisterProject(
+            LspScenarioContext.DefaultProjectFileName,
+            targetFrameworkMoniker: FixtureTargetFrameworkMoniker);
+
+        var assemblyPath = Path.Combine(project.ProjectFolder, "bin", "Debug", "net10.0", "Sample.dll");
+        Directory.CreateDirectory(Path.GetDirectoryName(assemblyPath)!);
+        await File.WriteAllTextAsync(assemblyPath, "this is not an assembly").ConfigureAwait(false);
+
+        _ctx.Harness.Client.SendProjectLoaded(new
+        {
+            workspaceFolder = _ctx.WorkspaceFolder,
+            projectFile = project.ProjectFile,
+            projectFolder = project.ProjectFolder,
+            outputAssemblyPath = assemblyPath,
+            targetFrameworkMoniker = project.TargetFrameworkMoniker,
+            packageReferences = new object[]
+            {
+                new { packageId = "Reqnroll", version = "2.1.0", installPath = "" }
+            }
+        });
+    }
+
+    [Then(@"a warning containing ""([^""]*)"" is sent to the Reqnroll output pane within (\d+) seconds")]
+    public async Task ThenAWarningIsSentToTheOutputPane(string text, int seconds)
+    {
+        // MessageType.Warning in the LSP LogMessageParams shape.
+        const int warning = 2;
+        var sent = await _ctx.Harness.WaitForReqnrollLogMessageAsync(
+                (type, message) => type == warning && message.Contains(text, StringComparison.Ordinal),
+                seconds * 1000)
+            .ConfigureAwait(false);
+
+        Assert.True(sent,
+            $"expected a reqnroll/logMessage warning containing '{text}'; received: " +
+            string.Join(" | ", _ctx.Harness.ReqnrollLogMessages.Select(m => $"[{m.Type}] {m.Message}")));
     }
 }

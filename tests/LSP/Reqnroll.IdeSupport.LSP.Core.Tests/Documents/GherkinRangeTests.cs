@@ -12,6 +12,41 @@ public class GherkinRangeTests
 
     private static StubGherkinTextSnapshot CreateSnapshot(string text) => new(text);
 
+    // ── Equality ────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Ranges_over_the_same_snapshot_with_the_same_extent_are_equal_and_hash_alike()
+    {
+        var snapshot = CreateSnapshot(ThreeLines);
+        var first = new GherkinRange(snapshot, 2, 3);
+        object second = new GherkinRange(snapshot, 2, 3);
+
+        first.Equals(second).Should().BeTrue();
+        second.GetHashCode().Should().Be(first.GetHashCode());
+    }
+
+    [Fact]
+    public void Ranges_differing_in_start_length_or_snapshot_are_not_equal()
+    {
+        var snapshot = CreateSnapshot(ThreeLines);
+        var range = new GherkinRange(snapshot, 2, 3);
+
+        range.Equals((object)new GherkinRange(snapshot, 3, 3)).Should().BeFalse();
+        range.Equals((object)new GherkinRange(snapshot, 2, 4)).Should().BeFalse();
+        range.Equals((object)new GherkinRange(CreateSnapshot(ThreeLines), 2, 3)).Should().BeFalse();
+        range.Equals((object)"not a range").Should().BeFalse();
+    }
+
+    // ── Formatting ──────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(2, 3, "[2,5)")]
+    [InlineData(0, 0, "[0,0)")]
+    public void ToString_formats_the_half_open_interval_without_the_snapshot(int start, int length, string expected)
+    {
+        new GherkinRange(CreateSnapshot(ThreeLines), start, length).ToString().Should().Be(expected);
+    }
+
     // ── ResolveOffset via StartLinePosition/EndLinePosition ─────────────────────
 
     [Fact]
@@ -115,7 +150,7 @@ public class GherkinRangeTests
         }
     }
 
-    // Mirrors ResolveOffset's pre-#471 implementation, kept here only as an independent oracle
+    // Mirrors ResolveOffset's linear-scan semantics, kept here only as an independent oracle
     // for the test above -- not the production code path.
     private static (int Line, int Character) ReferenceLinearScan(IGherkinTextSnapshot snapshot, int offset)
     {

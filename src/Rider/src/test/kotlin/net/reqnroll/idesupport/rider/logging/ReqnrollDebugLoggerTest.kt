@@ -1,7 +1,9 @@
 package net.reqnroll.idesupport.rider.logging
 
+import com.intellij.openapi.project.Project
 import net.reqnroll.idesupport.rider.telemetry.ClientExceptionTelemetry
 import java.io.File
+import java.lang.reflect.Proxy
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -14,7 +16,7 @@ class ReqnrollDebugLoggerTest {
         // Instant has no timezone of its own; formatTimestamp must render it in UTC even if the
         // JVM's default timezone (java.util.TimeZone.getDefault) is something else entirely —
         // otherwise a log collected from a machine in an unknown timezone couldn't be correlated
-        // with the UTC timestamps the LSP server and VS extension write (issue #625).
+        // with the UTC timestamps the LSP server and VS extension write.
         assertEquals(
             "2026-09-06T14:02:11.123Z",
             ReqnrollDebugLogger.formatTimestamp(Instant.parse("2026-09-06T14:02:11.123Z")),
@@ -23,8 +25,8 @@ class ReqnrollDebugLoggerTest {
 
     @Test
     fun `formatLine pads the level to a fixed width and matches the dotnet side's shape`() {
-        // Portable subset of Reqnroll.IdeSupport.Common.Logging.LogLineFormatter.FormatPreamble
-        // (issue #626): "<UTC timestamp> [<level padded to 7>] <message>" - no thread id, no
+        // Portable subset of Reqnroll.IdeSupport.Common.Logging.LogLineFormatter.FormatPreamble:
+        // "<UTC timestamp> [<level padded to 7>] <message>" - no thread id, no
         // source/caller segment (see the class doc comment for why those don't port here).
         assertEquals(
             "2026-09-06T14:02:11.123Z [Info   ] hello",
@@ -88,17 +90,94 @@ class ReqnrollDebugLoggerTest {
         )
     }
 
-    // Console-sink dispatch (issue #662) — the "Reqnroll" tool window's own mirroring mechanism.
+    // Console-sink dispatch — the "Reqnroll" tool window's own mirroring mechanism.
     // These exercise the real info/warn/error entry points (unlike the pure-function tests above)
     // since the sink dispatch happens inside `log()`; the file write itself stays best-effort/
     // exception-swallowed either way, so this doesn't risk failing the test on a read-only CI
     // filesystem.
 
+    /** Records live entries in [entries] and replayed history in [replayed]. */
     private class RecordingSink : ReqnrollConsoleSink {
         val entries = mutableListOf<Triple<String, String, Throwable?>>()
-        override fun accept(level: String, message: String, throwable: Throwable?) {
-            entries.add(Triple(level, message, throwable))
+        val replayed = mutableListOf<ReqnrollConsoleEntry>()
+        override fun accept(entry: ReqnrollConsoleEntry, isReplay: Boolean) {
+            if (isReplay) {
+                replayed.add(entry)
+            } else {
+                entries.add(Triple(entry.level, entry.message, entry.throwable))
+            }
         }
+    }
+
+    @Test
+    fun `addConsoleSink replays earlier Info-and-above entries oldest first, excluding Verbose`() {
+        ReqnrollDebugLogger.clearConsoleHistoryForTests()
+        ReqnrollDebugLogger.info("started")
+        ReqnrollDebugLogger.verbose("chatter")
+        ReqnrollDebugLogger.warn("careful")
+
+        val sink = RecordingSink()
+        ReqnrollDebugLogger.addConsoleSink(sink)
+        try {
+            ReqnrollDebugLogger.info("live")
+        } finally {
+            ReqnrollDebugLogger.removeConsoleSink(sink)
+        }
+
+        assertEquals(listOf("Info" to "started", "Warning" to "careful"), sink.replayed.map { it.level to it.message })
+        assertEquals(listOf(Triple<String, String, Throwable?>("Info", "live", null)), sink.entries)
+    }
+
+    @Test
+    fun `replayed entries keep the timestamp they were logged at`() {
+        ReqnrollDebugLogger.clearConsoleHistoryForTests()
+        val before = Instant.now()
+        ReqnrollDebugLogger.info("stamped")
+        val after = Instant.now()
+
+        val sink = RecordingSink()
+        ReqnrollDebugLogger.addConsoleSink(sink)
+        ReqnrollDebugLogger.removeConsoleSink(sink)
+
+        val timestamp = sink.replayed.single().timestamp
+        assertTrue(!timestamp.isBefore(before) && !timestamp.isAfter(after), "$timestamp not in [$before, $after]")
+    }
+
+    @Test
+    fun `replay history keeps only the most recent CONSOLE_HISTORY_CAPACITY entries`() {
+        ReqnrollDebugLogger.clearConsoleHistoryForTests()
+        val total = ReqnrollDebugLogger.CONSOLE_HISTORY_CAPACITY + 3
+        for (i in 0 until total) {
+            ReqnrollDebugLogger.info("entry $i")
+        }
+
+        val sink = RecordingSink()
+        ReqnrollDebugLogger.addConsoleSink(sink)
+        ReqnrollDebugLogger.removeConsoleSink(sink)
+
+        assertEquals(ReqnrollDebugLogger.CONSOLE_HISTORY_CAPACITY, sink.replayed.size)
+        assertEquals("entry 3", sink.replayed.first().message)
+        assertEquals("entry ${total - 1}", sink.replayed.last().message)
+    }
+
+    @Test
+    fun `a throwing sink during replay does not stop it from being registered`() {
+        ReqnrollDebugLogger.clearConsoleHistoryForTests()
+        ReqnrollDebugLogger.info("old")
+        val live = mutableListOf<String>()
+        val sink = ReqnrollConsoleSink { entry, isReplay ->
+            if (isReplay) throw IllegalStateException("replay failure")
+            live.add(entry.message)
+        }
+
+        ReqnrollDebugLogger.addConsoleSink(sink)
+        try {
+            ReqnrollDebugLogger.info("new")
+        } finally {
+            ReqnrollDebugLogger.removeConsoleSink(sink)
+        }
+
+        assertEquals(listOf("new"), live)
     }
 
     @Test
@@ -126,7 +205,7 @@ class ReqnrollDebugLoggerTest {
     @Test
     fun `verbose (the per-request-chatter level) never reaches a registered console sink`() {
         // The threshold this asserts is fixed, not configurable — see verbose()'s doc comment
-        // for why (issue #662, matching VsOutputPaneLogger's hardcoded TraceLevel.Info on the VS
+        // for why (matching VsOutputPaneLogger's hardcoded TraceLevel.Info on the VS
         // side): Verbose is where folding/inlay-hints/per-viewport-CodeLens/etc. log,
         // and none of that belongs in the curated console.
         val sink = RecordingSink()
@@ -149,6 +228,113 @@ class ReqnrollDebugLoggerTest {
         ReqnrollDebugLogger.error("too late")
 
         assertEquals(emptyList(), sink.entries)
+    }
+
+    // Per-project console filtering: every open solution has its own console, and each shows only
+    // its own project's entries plus plugin-wide ones (those logged with no project).
+
+    /** A stand-in [Project]; the logger only compares projects by identity, so no method is ever called. */
+    private fun fakeProject(name: String): Project =
+        Proxy.newProxyInstance(Project::class.java.classLoader, arrayOf(Project::class.java)) { proxy, method, args ->
+            when (method.name) {
+                "equals" -> proxy === args?.get(0)
+                "hashCode" -> System.identityHashCode(proxy)
+                "toString" -> "FakeProject($name)"
+                else -> throw UnsupportedOperationException(method.name)
+            }
+        } as Project
+
+    @Test
+    fun `a project's sink receives its own and plugin-wide live entries but not another project's`() {
+        val alpha = fakeProject("alpha")
+        val beta = fakeProject("beta")
+        val alphaSink = RecordingSink()
+        val betaSink = RecordingSink()
+        ReqnrollDebugLogger.addConsoleSink(alphaSink, alpha)
+        ReqnrollDebugLogger.addConsoleSink(betaSink, beta)
+        try {
+            ReqnrollDebugLogger.info("alpha started", project = alpha)
+            ReqnrollDebugLogger.warn("beta careful", project = beta)
+            ReqnrollDebugLogger.error("alpha broken", project = alpha)
+            ReqnrollDebugLogger.info("plugin-wide")
+        } finally {
+            ReqnrollDebugLogger.removeConsoleSink(alphaSink)
+            ReqnrollDebugLogger.removeConsoleSink(betaSink)
+        }
+
+        assertEquals(listOf("alpha started", "alpha broken", "plugin-wide"), alphaSink.entries.map { it.second })
+        assertEquals(listOf("beta careful", "plugin-wide"), betaSink.entries.map { it.second })
+    }
+
+    @Test
+    fun `a project's sink replays only its own and plugin-wide history`() {
+        ReqnrollDebugLogger.clearConsoleHistoryForTests()
+        val alpha = fakeProject("alpha")
+        val beta = fakeProject("beta")
+        ReqnrollDebugLogger.info("plugin started")
+        ReqnrollDebugLogger.info("alpha server started", project = alpha)
+        ReqnrollDebugLogger.warn("beta server crashed", project = beta)
+        ReqnrollDebugLogger.info("alpha connected", project = alpha)
+
+        val alphaSink = RecordingSink()
+        val betaSink = RecordingSink()
+        ReqnrollDebugLogger.addConsoleSink(alphaSink, alpha)
+        ReqnrollDebugLogger.addConsoleSink(betaSink, beta)
+        ReqnrollDebugLogger.removeConsoleSink(alphaSink)
+        ReqnrollDebugLogger.removeConsoleSink(betaSink)
+
+        assertEquals(
+            listOf("plugin started", "alpha server started", "alpha connected"),
+            alphaSink.replayed.map { it.message },
+        )
+        assertEquals(listOf("plugin started", "beta server crashed"), betaSink.replayed.map { it.message })
+    }
+
+    @Test
+    fun `a sink registered without a project receives every project's entries`() {
+        ReqnrollDebugLogger.clearConsoleHistoryForTests()
+        val alpha = fakeProject("alpha")
+        ReqnrollDebugLogger.info("alpha old", project = alpha)
+
+        val sink = RecordingSink()
+        ReqnrollDebugLogger.addConsoleSink(sink)
+        try {
+            ReqnrollDebugLogger.info("alpha new", project = alpha)
+        } finally {
+            ReqnrollDebugLogger.removeConsoleSink(sink)
+        }
+
+        assertEquals(listOf("alpha old"), sink.replayed.map { it.message })
+        assertEquals(listOf("alpha new"), sink.entries.map { it.second })
+    }
+
+    @Test
+    fun `entries record whether they belong to a project`() {
+        val alpha = fakeProject("alpha")
+        ReqnrollDebugLogger.clearConsoleHistoryForTests()
+        ReqnrollDebugLogger.warn("mine", project = alpha)
+        ReqnrollDebugLogger.warn("plugin-wide")
+
+        val sink = RecordingSink()
+        ReqnrollDebugLogger.addConsoleSink(sink, alpha)
+        ReqnrollDebugLogger.removeConsoleSink(sink)
+
+        assertEquals(listOf("mine" to true, "plugin-wide" to false), sink.replayed.map { it.message to it.hasProject })
+    }
+
+    @Test
+    fun `isVisibleTo shows plugin-wide entries everywhere and project entries only to that project`() {
+        val alpha = fakeProject("alpha")
+        val beta = fakeProject("beta")
+        val now = Instant.now()
+        val pluginWide = ReqnrollConsoleEntry(now, "Info", "x", null)
+        val alphaEntry = ReqnrollConsoleEntry(now, "Info", "x", null, alpha)
+
+        assertTrue(pluginWide.isVisibleTo(alpha))
+        assertTrue(pluginWide.isVisibleTo(null))
+        assertTrue(alphaEntry.isVisibleTo(alpha))
+        assertTrue(alphaEntry.isVisibleTo(null))
+        assertFalse(alphaEntry.isVisibleTo(beta))
     }
 
     @Test

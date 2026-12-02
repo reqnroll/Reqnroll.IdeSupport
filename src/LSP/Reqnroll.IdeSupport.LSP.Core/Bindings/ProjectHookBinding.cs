@@ -15,13 +15,22 @@ public class ProjectHookBinding : ProjectBinding
 
     /// <summary>The lifecycle event this hook runs on.</summary>
     public HookType HookType { get; }
-    /// <summary>The relative execution order among hooks of the same <see cref="HookType"/> (lower runs first).</summary>
+    /// <summary>
+    /// The relative execution order among hooks of the same <see cref="HookType"/> (lower runs first).
+    /// <see cref="DefaultHookOrder"/> when the order was not given, and also when it was given but
+    /// could not be evaluated (see <see cref="HasUnresolvedOrder"/>).
+    /// </summary>
     public int HookOrder { get; }
+
+    /// <summary>True when the hook's <c>Order</c> argument was given but could not be evaluated.</summary>
+    public bool HasUnresolvedOrder => (Unresolved & BindingArguments.HookOrder) != 0;
 
     /// <summary>Creates a hook binding, defaulting its order to <see cref="DefaultHookOrder"/> when not specified.</summary>
     public ProjectHookBinding(ProjectBindingImplementation implementation, BindingScope scope, HookType hookType,
-        int? hookOrder, string error, SourceLocation errorLocation = null)
-        : base(implementation, scope, error, errorLocation)
+        int? hookOrder, string error, SourceLocation errorLocation = null,
+        BindingArguments unresolved = BindingArguments.None,
+        BindingArguments compiledValues = BindingArguments.All)
+        : base(implementation, scope, error, errorLocation, unresolved, compiledValues)
     {
         HookType = hookType;
         HookOrder = hookOrder ?? DefaultHookOrder;

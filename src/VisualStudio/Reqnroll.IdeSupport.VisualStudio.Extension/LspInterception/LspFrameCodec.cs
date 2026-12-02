@@ -5,14 +5,14 @@ using System.IO.Pipelines;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspInterception;
 
 /// <summary>
-/// Pure LSP wire-protocol codec (<c>Content-Length: N\r\n\r\nBODY</c>) — the first of the seams
-/// <c>LspInterceptingPipe</c> is being split into (issue #587, step 1 of the issue's own ordered,
-/// low-risk-first list). Carries no session state: everything here operates only on the
+/// Pure LSP wire-protocol codec (<c>Content-Length: N\r\n\r\nBODY</c>) — one of the seams
+/// <c>LspInterceptingPipe</c> is split into. Carries no session state: everything here operates only on the
 /// <see cref="PipeReader"/>/<see cref="PipeWriter"/> or raw bytes passed in, which is what makes it
 /// independently testable against captured frames — including the partial/malformed/oversized cases
 /// that are awkward to reach through the full pipe.
@@ -154,7 +154,15 @@ internal static class LspFrameCodec
         JObject? body;
         try
         {
-            body = JObject.Parse(Utf8NoBom.GetString(bodyBytes));
+            // DateParseHandling.None keeps ISO-date-looking strings as strings, so a frame that is
+            // mutated and re-encoded does not have such values rewritten as DateTime.
+            using var jsonReader = new JsonTextReader(new System.IO.StringReader(Utf8NoBom.GetString(bodyBytes)))
+            {
+                DateParseHandling = DateParseHandling.None
+            };
+            body = JObject.Load(jsonReader);
+            // JObject.Parse rejects content after the object; Load does not, so read to the end to keep that.
+            while (jsonReader.Read()) { }
         }
         catch (Exception)
         {

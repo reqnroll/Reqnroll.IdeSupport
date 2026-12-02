@@ -48,7 +48,7 @@ public sealed class FindUnusedStepDefinitionsHandler
         var allRegistries = _registryLookup.GetAllRegistries();
 
         // Owner.ProjectFile is the full .csproj path; its directory is what "this project's own
-        // folder" means for FindUnusedStepDefinitionsService's ownership attribution (issue #547).
+        // folder" means for FindUnusedStepDefinitionsService's ownership attribution.
         var unused = _service.FindUnusedStepDefinitions(
             allRegistries
                 .Select(r => (r.ProjectName, Path.GetDirectoryName(r.Owner.ProjectFile) ?? string.Empty, r.Registry))
@@ -68,7 +68,7 @@ public sealed class FindUnusedStepDefinitionsHandler
             StepDefinitionType = StepDefinitionItem.ToWireType(u.StepDefinitionType),
         }).ToList();
 
-        _telemetryService?.SendEvent(TelemetryEvents.FindUnusedStepDefinitionsCommandExecuted, new()
+        _telemetryService?.SendEvent(TelemetryEvents.CommandFindUnusedStepDefinitions, new()
         {
             ["UnusedStepDefinitions"] = items.Count,
             [TelemetryProperties.ScannedProjects] = allRegistries.Count,
@@ -87,7 +87,7 @@ public sealed class FindUnusedStepDefinitionsHandler
     /// </summary>
     private static int CountScannedStepDefinitions(IEnumerable<ProjectBindingRegistry> registries) =>
         registries
-            .Where(r => r != ProjectBindingRegistry.Invalid)
+            .Where(r => !ReferenceEquals(r, ProjectBindingRegistry.Invalid))
             .SelectMany(r => r.StepDefinitions)
             .Where(sd => sd.IsValid && sd.Implementation?.SourceLocation is not null)
             .Select(BindingId.For)

@@ -35,7 +35,7 @@ flowchart LR
     RTH --> BR
     RTH --> SES["RenameSessionManager<br/>(30 s pending target)"]
     WEB -->|"annotated DocumentChanges or legacy Changes"| CLIENT
-    RH --> PAC["RenamePostApplyCoordinator<br/>(push edit for VS; invalidate closed-file caches)"]
+    RH --> PAC["RenamePostApplyCoordinator<br/>(push edit for VS; re-derive closed-file match sets)"]
 ```
 
 ## 3. Flows
@@ -61,7 +61,7 @@ sequenceDiagram
         IDE->>R: textDocument/rename (uri, position, newName)
         R->>V: ValidateNewName (rules 3 to 6)
         alt invalid
-            R-->>IDE: ResponseError with message
+            R-->>IDE: ResponseError -32803 (edit rejected) with message, shown in a dialog
         else valid
             R->>S: attribute span + literal kind (from buffer or disk)
             R->>W: 1 C# edit + N feature edits
@@ -99,6 +99,68 @@ sequenceDiagram
     R-->>IDE: WorkspaceEdit
 ```
 
+### 3.3 Applying the edit
+
+Both flows above end with the edit built. The server's caches (binding registry, match sets of closed feature files)
+are updated only once the client says it applied the edit, so the server stages the updates before it answers and
+commits or drops them later. Visual Studio applies the edit only from a `workspace/applyEdit` push, which the server
+sends after the response; the other clients apply the edit returned in the response and report back.
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant IDE
+    participant SC as SourceControlEditCheckInterceptor (VS only)
+    participant R as RenameHandler
+    participant C as RenamePostApplyCoordinator
+
+    IDE->>R: textDocument/rename (uri, position, newName)
+    R->>C: StagePendingCommit (cache updates the edit implies)
+    alt Visual Studio (AppliesRenameResponseEditNatively)
+        R-->>IDE: empty WorkspaceEdit
+        IDE-->>U: status bar "Step renamed successfully"
+        Note over R,C: response sent first, then the push runs on its own
+        C->>SC: workspace/applyEdit (the real edit)
+        opt it changes read-only files
+            SC->>U: source control prompt (QueryEditFiles, all files at once)
+        end
+        alt editing allowed
+            SC->>IDE: workspace/applyEdit
+            IDE-->>C: applied: true, or applied: false (failureReason)
+        else editing refused or cancelled
+            SC-->>C: applied: false ("X is read-only and was not made writable")
+        end
+        alt applied
+            C->>C: commit staged cache updates
+        else not applied, or push failed
+            C->>C: drop staged cache updates
+            C->>IDE: reqnroll/renameNotApplied (uri, message)
+            IDE-->>U: dialog "The step was not renamed: ..."
+        end
+    else VS Code, Rider
+        R-->>IDE: WorkspaceEdit
+        IDE->>IDE: apply the edit
+        alt applied
+            IDE->>R: reqnroll/renameApplied (applied: true)
+            R->>C: commit staged cache updates
+        else not applied
+            IDE-->>U: error from the client
+            IDE->>R: reqnroll/renameApplied (applied: false)
+            R->>C: drop staged cache updates
+        end
+    end
+```
+
+The push cannot happen inside the request: applying it makes Visual Studio open closed files, and the resulting
+`didOpen` would cancel the still-running rename request with `ContentModified`. So a failed push has no request left to
+fail, which is why it is reported with its own notification.
+
+Source control is asked before Visual Studio sees the push because Visual Studio's own answer cannot be trusted for this
+case. Left to itself, its editor asks while applying the edit, one file at a time; if the user cancels, that file's change
+is dropped but files already changed stay changed, and its LSP client still answers `applied: true` (it does not check
+whether a buffer edit was cancelled). The `.feature` steps would be renamed and the step definition not, with the server
+committing the rename.
+
 ## 4. Glossary
 
 | Term | Meaning here |
@@ -118,7 +180,7 @@ sequenceDiagram
 | `RenameTargetsHandler`, `RenameTargetsParams/Response`, `SelectRenameTargetParams` | same | Candidate enumeration and the pending-session selection. |
 | `RenameBindingResolver`, `RenameBindingIdentity`, `NewNameReconciler`, `CSharpAttributeLiteralResolver` | same | Cursor → candidate bindings; reconcile new name with the existing shape; locate the C# literal (shared syntax-tree cache). |
 | `WorkspaceEditBuilder`, `RenameChangeAnnotations`, `ChangeAnnotationIdentifierKeySerialization` | same, `…LSP.Core/Rename` | Negotiated edit shape and annotation ids (`reqnroll.rename.feature`, `reqnroll.rename.binding`). |
-| `RenamePostApplyCoordinator` | same | Visual Studio push and closed-file cache invalidation. |
+| `RenamePostApplyCoordinator` | same | Visual Studio push, and re-deriving the match sets of closed feature files from their post-rename text. |
 | `StepRenameValidator`, `RenameSessionManager`, `FeatureStepTextBuilder`, `StepExpressionParameters` | `…LSP.Core/Rename` | Validation rules, sessions, feature text building. |
 | `RenameStepCommand`, `RenameStepService`, `RenameStepState` | `src/VisualStudio/…Extension/RenameStep` | Visual Studio command. |
 | `renameStep.ts` | `src/VSCode/src/commands` | VS Code command with targets, picker and selection. |
@@ -138,6 +200,21 @@ sequenceDiagram
 | 6 | Matching feature steps must not contain outline placeholders | "Could not rename step with placeholders in scenario outline: {step text}" | rename |
 | 7 | Owning project needs a valid registry with membership populated | "The project is not initialized yet" / "No Reqnroll project with feature files found" | prepareRename |
 | 8 | For linked bindings, every including project's feature files must be reachable | un-reachable files are logged and the user warned with `window/showMessage` | rename (post-edit) |
+| 9 | The binding's source must be inside the solution: it has a source location, that location exists on this machine, and the file is owned by a registered project or lies under a workspace folder | "'{method}' is declared in a referenced assembly that has no source information…" / "…whose source ('{path}') is not on this machine…" / "…declared in '{path}', which is outside the solution…" | prepareRename (`.cs`; `.feature` only when no candidate passes) + rename |
+
+*Rule 9.* A binding discovered from a referenced assembly whose source is not part of the solution is unalterable.
+Without the check, a readable file outside the solution was edited, and a missing or unresolved location produced only the
+`.feature` edits, leaving every renamed step unbound. `RenameBindingResolver.GetUneditableReason` applies it before any edit
+is built and the rejection uses the `-32803` edit-rejected contract, so all three clients show the reason. Unlike the other
+`prepareRename` rules it throws rather than returning null, so the user learns why instead of getting no rename box.
+For an ambiguous `.feature` step, `RenameBindingResolver.FindBindingsAtFeatureStep` leaves out the candidates that fail
+the rule whenever at least one passes, so the `reqnroll/renameTargets` picker never offers them and plain F2's
+first-candidate fallback never lands on them. Every path that lists or indexes those candidates goes through that one
+method (the picker, `reqnroll/selectRenameTarget`'s index-to-binding lookup, the index-only fallback and `prepareRename`'s
+placeholder), so a picked index always means the same binding. When no candidate passes, the list is kept whole and the
+rename is refused with the reason: `renameTargets` never fails with it (Rider reports a failed `renameTargets` as "server
+not running"), so in that case the VS command and Rider show the reason only after the new name is entered. A workspace
+folder counts as well as project ownership because Rider registers only the projects in its runnable-projects model.
 
 *Rule 3.* Cucumber expressions treat only `{ } ( ) \ /` as special, so `?`, `*`, `+`, `[...]`, `^`, `$`, `|` are plain literals
 there (a currency amount like `${float}`), while in a regex the full operator set changes matching. `StepRenameValidator`
@@ -170,15 +247,21 @@ versions are always null (`OptionalVersionedTextDocumentIdentifier` without a ve
   Shift+F6; the `.cs` side is context-menu only.
 
 **Post-apply.** `RenamePostApplyCoordinator` pushes the edit for Visual Studio only; only when its `ApplyWorkspaceEditResponse`
-comes back `Applied = true` does cache invalidation proceed (a reported failure such as a locked file short-circuits before
-any cache is touched). It also invalidates the match cache of touched `.feature` files that are **not open**: open files get
-this from the `didChange` their edit triggers, but a closed file never does.
+comes back `Applied = true` does cache work proceed. A reported failure, such as a locked file, or a push that fails
+outright short-circuits before any cache is touched, and the server sends `reqnroll/renameNotApplied` with a message that
+Visual Studio shows in the same dialog as a refused rename: the rename response has already gone, so it cannot carry the
+failure. It first refreshes the registry for the edited `.cs` file, then bumps the content generation of each
+touched `.feature` file that is **not open**, invalidates its match sets and re-derives them from the post-rename text,
+which was computed when the rename was staged. Open files get this from the `didChange` their edit triggers, but a closed
+file never does. A rewrite of closed files ends with one code lens refresh, since the registry refresh before it ran
+before those usages were back in the cache. The rules are in
+[../architecture/derived-state-versioning.md](../architecture/derived-state-versioning.md).
 
 **Error handling.**
 
 | Scenario | Behaviour |
 |---|---|
-| C# file read-only or checked out | The edit fails for that file; `rename` returns a `ResponseError` naming it; no partial rename applied. |
+| A file the edit changes is read-only or locked | The client cannot apply the edit. VS Code applies the edit as a whole and shows "Rename failed — the edit could not be applied". Rider checks every target is writable before writing and shows an error. In Visual Studio, `SourceControlEditCheckInterceptor` asks source control about the read-only files before the push reaches the editor (the user may be offered to check them out or make them writable); if editing is refused or cancelled, nothing changes, the server is answered `applied: false`, and it sends `reqnroll/renameNotApplied`, which Visual Studio shows in a dialog. Either way the server learns `applied: false` (from `reqnroll/renameApplied`, or from the push's answer) and drops the staged cache updates. |
 | Membership pending (no `projectFiles` baseline) | Rename proceeds for resolvable files, then `window/showMessage` says the project's steps may not have been updated. |
 | Linked project has not sent membership | Same as pending; logged and reported; user advised to reload the project. |
 | Registry becomes `Invalid` between prepare and rename | `ResponseError("The binding registry has been invalidated. Please try again after the project finishes loading.")` |
@@ -191,20 +274,32 @@ this from the `didChange` their edit triggers, but a closed file never does.
    registry. A dynamic parse is simple and always current.
 2. **Visual Studio double-applies if the response carries the edit.** Its pipeline applies a returned edit as well as the pushed
    one; hence the empty response plus `applyEdit` push for the behaviour flag, and no push at all for other clients.
-3. **Invalidate closed-file caches explicitly, and only after success.** Invalidating a closed file before the open-file race
-   dropped the rebuild entirely (inlay hints vanished for the whole file after a rename).
+3. **Re-derive closed files explicitly, and only after success.** Invalidating a closed file before the open-file race
+   dropped the rebuild entirely (inlay hints vanished for the whole file after a rename). Invalidating without re-deriving
+   leaves the file out of Find Usages and the usage counts until the next full scan.
+3a. **Derive the post-rename text from the staged edit, not from the disk at commit.** At commit the file may hold the text
+   from before the rename or already the text after it, depending on how the client applies the edit, so reading it risks
+   applying the edit twice.
 4. **Return null from `prepareRename` for multi-attribute positions.** The standard gesture cannot express a mid-rename picker,
    so the custom request/selection pair is used instead.
 5. **Operators depend on the binding's syntax.** One shared forbidden list would block legitimate Cucumber literals or allow
    regex operators.
 6. **Annotated edits need negotiation.** Sending annotations to a client that does not advertise support is a protocol error;
    always read the capability per rename.
+7. **Ask source control before Visual Studio applies the push, not during.** Visual Studio's LSP client applies the documents
+   of a `workspace/applyEdit` one by one, ignores a buffer edit that was cancelled, and does not roll back the documents it
+   already changed, so its `applied: true` does not prove the edit happened. Prompting from inside the edit also let other
+   editor work fail with "Master edit already in progress". Asking first, for all read-only files together, makes a refusal
+   change nothing.
 
 ## 8. Known limitations
 
 - Whether Visual Studio applies the pushed multi-file edit as one undo transaction or several has not been verified live
   (open question O3 in the [register](../LSP-IDE-Support-Open-Questions.md#1-open-questions)).
 - Visual Studio never sees the confirmation preview, because it never advertises change-annotation support.
+- In Visual Studio, an edit cancelled for any reason other than a refused source control check (for example by another
+  extension handling the buffer's changing event) is still answered `applied: true`, so the server commits a rename that
+  only partly happened. Only files read-only on disk are checked before the push.
 - `NeedsConfirmation` is set for any multi-`.feature`-file rename, not just cross-project ones, with no way to opt out.
 - Document versions are always null; no client has rejected versionless edits so far.
 

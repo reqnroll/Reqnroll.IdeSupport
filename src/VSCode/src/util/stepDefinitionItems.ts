@@ -9,7 +9,7 @@ export interface StepDefinitionItem {
   className?: string;
   methodName?: string;
   bindingExpression?: string;
-  /** `Given`/`When`/`Then`; absent when unknown or from a server predating issue #757. */
+  /** `Given`/`When`/`Then`; absent when unknown or from an older server that does not send it. */
   stepDefinitionType?: string;
   /** Absent when the binding's source file does not exist on this machine — see `isResolved`. */
   sourceFile?: string;
@@ -24,6 +24,11 @@ export interface StepDefinitionItem {
   isResolved?: boolean;
   /** The path the compiled assembly records, when it differs from `sourceFile`. */
   recordedSourceFile?: string;
+  /**
+   * The binding method's exact identity, when the server determined it. A binding from an
+   * assembly built without a PDB has this but neither `sourceFile` nor `recordedSourceFile`.
+   */
+  methodIdentity?: { assemblyIdentity: string; documentationCommentId: string };
 }
 
 /** `ClassName.MethodName`, or whichever part is known. */
@@ -32,7 +37,7 @@ export function formatMethodName(item: StepDefinitionItem): string {
 }
 
 /**
- * The binding attribute as it would appear on the method (issue #757) — `[Given("the sum is {int}")]`,
+ * The binding attribute as it would appear on the method — `[Given("the sum is {int}")]`,
  * or `[Given]` for a method-name-style binding with no expression. With no known keyword the
  * expression is shown quoted on its own; with neither, `undefined`. Matches the Visual Studio and
  * Rider step-definition lists.
@@ -49,13 +54,15 @@ export function formatBindingAttribute(item: StepDefinitionItem): string | undef
 
 /**
  * Explains, rather than silently doing nothing, why a binding whose source isn't on this machine
- * can't be opened (issue #540). The server nulls `sourceFile` precisely so callers reach this.
+ * can't be opened. The server nulls `sourceFile` precisely so callers reach this.
  */
 export function warnSourceNotOnThisMachine(item: StepDefinitionItem): void {
   const recorded = item.recordedSourceFile;
   void showWarn(
     recorded
       ? `Reqnroll: this step definition's source isn't on this machine. The compiled assembly records it at "${recorded}". Rebuild the project locally to navigate to it.`
-      : "Reqnroll: this step definition's source isn't on this machine. Rebuild the project locally to navigate to it.",
+      : item.methodIdentity
+        ? "Reqnroll: this step definition is declared in a referenced assembly that records no source, so it can't be opened here."
+        : "Reqnroll: this step definition's source isn't on this machine. Rebuild the project locally to navigate to it.",
   );
 }

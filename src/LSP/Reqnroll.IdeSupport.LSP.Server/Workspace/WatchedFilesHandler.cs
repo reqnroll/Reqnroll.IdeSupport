@@ -3,7 +3,8 @@ using OmniSharp.Extensions.LanguageServer.Protocol;
 using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 using OmniSharp.Extensions.LanguageServer.Protocol.Workspace;
-using Reqnroll.IdeSupport.Common.Configuration;
+using Reqnroll.IdeSupport.Common.Configuration.EditorConfig;
+using Reqnroll.IdeSupport.Common.Configuration.Loading;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.ProjectSystem.Configuration;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
@@ -19,12 +20,12 @@ namespace Reqnroll.IdeSupport.LSP.Server.Workspace;
 /// <summary>
 /// Handles <c>workspace/didChangeWatchedFiles</c> notifications.
 /// <list type="bullet">
-///   <item><term>reqnroll.json changes</term>
+///   <item><term>Configuration file changes (<c>reqnroll.json</c>, <c>specflow.json</c>, <c>App.config</c>, <c>specsync.json</c>, <c>deveroom.json</c>)</term>
 ///     <description>Reload the owning project's configuration and trigger binding re-discovery.</description>
 ///   </item>
 ///   <item><term>.editorconfig changes</term>
-///     <description>Invalidate the EditorConfig cache and reload configuration for all projects
-///     in the affected workspace scope.</description>
+///     <description>Invalidate the EditorConfig parse cache. Nothing else is refreshed: formatting is the
+///     only consumer, and it reads the options on each request.</description>
 ///   </item>
 ///   <item><term>Output assembly changes (<c>bin/**/*.dll</c>)</term>
 ///     <description>Trigger binding re-discovery for the project whose output path matches.</description>
@@ -61,35 +62,30 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
         _recorder               = recorder ?? NullOperationDurationRecorder.Instance;
     }
 
-    /// <summary>Builds the LSP registration options requesting file-watch notifications for <c>reqnroll.json</c>, <c>.editorconfig</c>, and rebuilt output assemblies.</summary>
+    /// <summary>Builds the LSP registration options requesting file-watch notifications for every configuration file the provider loads, <c>.editorconfig</c>, and rebuilt output assemblies.</summary>
     public DidChangeWatchedFilesRegistrationOptions GetRegistrationOptions(
         DidChangeWatchedFilesCapability capability,
         ClientCapabilities clientCapabilities)
         => new()
         {
-            Watchers = new[]
-            {
-#pragma warning disable CS8601 // GlobPattern implicit conversion from string returns GlobPattern? but value is provably non-null
-                new OmniSharp.Extensions.LanguageServer.Protocol.Models.FileSystemWatcher
-                {
-                    GlobPattern = "**/reqnroll.json",
-                    Kind        = WatchKind.Create | WatchKind.Change | WatchKind.Delete
-                },
-                new OmniSharp.Extensions.LanguageServer.Protocol.Models.FileSystemWatcher
-                {
-                    GlobPattern = "**/.editorconfig",
-                    Kind        = WatchKind.Create | WatchKind.Change | WatchKind.Delete
-                },
+            Watchers = ConfigurationFiles.WatchedFileNames
+                .Select(fileName => Watcher("**/" + fileName, WatchKind.Create | WatchKind.Change | WatchKind.Delete))
+                .Append(Watcher("**/.editorconfig", WatchKind.Create | WatchKind.Change | WatchKind.Delete))
                 // Broad watcher for rebuilt output assemblies.  Narrowed to the specific
                 // OutputAssemblyPath per project once a reqnroll/projectLoaded notification
                 // has been received and the path is known.
-                new OmniSharp.Extensions.LanguageServer.Protocol.Models.FileSystemWatcher
-                {
-                    GlobPattern = "**/bin/**/*.dll",
-                    Kind        = WatchKind.Create | WatchKind.Change
-                }
+                .Append(Watcher("**/bin/**/*.dll", WatchKind.Create | WatchKind.Change))
+                .ToArray()
+        };
+
+    private static OmniSharp.Extensions.LanguageServer.Protocol.Models.FileSystemWatcher Watcher(
+        string globPattern, WatchKind kind)
+        => new()
+        {
+#pragma warning disable CS8601 // GlobPattern implicit conversion from string returns GlobPattern? but value is provably non-null
+            GlobPattern = globPattern,
 #pragma warning restore CS8601
-            }
+            Kind = kind
         };
 
     /// <summary>Handles <c>workspace/didChangeWatchedFiles</c> for watched <c>reqnroll.json</c>, <c>.editorconfig</c>, and rebuilt-assembly events, invalidating caches and re-running discovery/config reconciliation as appropriate.</summary>
@@ -112,8 +108,7 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
             }
             else if (IsEditorConfig(filePath))
             {
-                await HandleEditorConfigChangeAsync(uri, filePath, changeType, cancellationToken)
-                    .ConfigureAwait(false);
+                HandleEditorConfigChange(filePath, changeType);
             }
             else if (IsOutputAssembly(filePath))
             {
@@ -150,10 +145,15 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
 
         var provider = project.GetIdeSupportConfigurationProvider()
             as ProjectScopeIdeSupportConfigurationProvider;
-        provider?.Reload();
+        if (provider is not null && !provider.Reload())
+        {
+            _logger.LogVerbose(
+                $"reqnroll.json {changeType}: configuration of project '{project.ProjectName}' is unchanged.");
+            return;
+        }
 
         await _mediator.Publish(
-            new ReqnrollConfigChangedNotification(project.ProjectFolder), ct)
+            new ProjectConfigurationChangedNotification(project), ct)
             .ConfigureAwait(false);
 
         // Config change can affect discovery inputs — trigger a re-run.
@@ -162,36 +162,16 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
 
     // ── .editorconfig change ──────────────────────────────────────────────────
 
-    private async Task HandleEditorConfigChangeAsync(
-        DocumentUri uri,
-        string filePath,
-        FileChangeType changeType,
-        CancellationToken ct)
+    /// <summary>
+    /// Evicts the changed file from the EditorConfig parse cache. No configuration reload or feature-file
+    /// reparse follows: no project configuration, parse or match reads <c>.editorconfig</c>. Its only
+    /// consumers read the options when they need them, and the provider also validates its cache against
+    /// the file's last-write time, so this eviction only makes the next read prompt.
+    /// </summary>
+    private void HandleEditorConfigChange(string filePath, FileChangeType changeType)
     {
-        // Always evict the parse cache so the next EditorConfig lookup re-reads from disk.
         _editorConfigProvider.InvalidateCache(filePath);
-
-        var scope = _scopeManager.GetScopeForUri(uri);
-        if (scope is null)
-        {
-            _logger.LogVerbose(
-                $".editorconfig {changeType}: {filePath} — no matching workspace scope; cache invalidated.");
-            return;
-        }
-
-        _logger.LogInfo(
-            $".editorconfig {changeType}: reloading config for {scope.Projects.Count} project(s) in '{scope.RootFolder}'");
-
-        foreach (var project in scope.Projects)
-        {
-            var provider = project.GetIdeSupportConfigurationProvider()
-                as ProjectScopeIdeSupportConfigurationProvider;
-            provider?.Reload();
-
-            await _mediator.Publish(
-                new ReqnrollConfigChangedNotification(project.ProjectFolder), ct)
-                .ConfigureAwait(false);
-        }
+        _logger.LogVerbose($".editorconfig {changeType}: {filePath} — parse cache invalidated.");
     }
 
     // ── Output assembly change ────────────────────────────────────────────────
@@ -227,8 +207,7 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static bool IsReqnrollConfig(string filePath)
-        => Path.GetFileName(filePath).Equals(
-            "reqnroll.json", StringComparison.OrdinalIgnoreCase);
+        => ConfigurationFiles.IsConfigurationFile(filePath);
 
     private static bool IsEditorConfig(string filePath)
         => Path.GetFileName(filePath).Equals(

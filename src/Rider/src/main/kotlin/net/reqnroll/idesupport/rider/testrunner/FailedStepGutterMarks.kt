@@ -18,6 +18,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.io.FileUtil
 import net.reqnroll.idesupport.rider.logging.ReqnrollDebugLogger
 import net.reqnroll.idesupport.rider.lsp.ReqnrollRequestSender
+import net.reqnroll.idesupport.rider.lsp.valueOrNull
 import net.reqnroll.idesupport.rider.lsp.lspUriToLocalPath
 import org.eclipse.lsp4j.DocumentSymbol
 import java.util.concurrent.ConcurrentHashMap
@@ -27,7 +28,7 @@ import javax.swing.Icon
 internal data class FailedStepMark(val line: Int, val tooltip: String)
 
 /**
- * Failed-step gutter marks in `.feature` editors (issue #451): after a Run lens run, a red
+ * Failed-step gutter marks in `.feature` editors: after a Run lens run, a red
  * test-failed icon next to the step that failed, with a hover tooltip carrying the traced step and
  * error text - the low-noise gutter-icon-plus-tooltip presentation the legacy Reqnroll.Rider plugin
  * used (Test-Runner-Integration-Design, "Rider" under "Run and Debug per IDE"), not a squiggle or a line background.
@@ -58,7 +59,7 @@ internal object FailedStepGutterMarks {
     fun update(project: Project, uri: String, results: Map<Int, RunResult>) {
         try {
             val needsSymbols = results.values.any { r -> r.rows.any { it.outcome == RunOutcome.FAILED } }
-            val symbols = if (needsSymbols) ReqnrollRequestSender.documentSymbol(project, uri) else null
+            val symbols = if (needsSymbols) ReqnrollRequestSender.documentSymbol(project, uri).valueOrNull() else null
             val marksByScenario = results.mapValues { (line, result) ->
                 if (symbols == null) emptyList() else computeMarks(symbols, line, result)
             }
@@ -66,7 +67,7 @@ internal object FailedStepGutterMarks {
                 if (!project.isDisposed) applyOnEdt(project, uri, marksByScenario)
             }
         } catch (ex: Exception) {
-            ReqnrollDebugLogger.warn("FailedStepGutterMarks: could not update marks for $uri", ex)
+            ReqnrollDebugLogger.warn("FailedStepGutterMarks: could not update marks for $uri", ex, project = project)
         }
     }
 

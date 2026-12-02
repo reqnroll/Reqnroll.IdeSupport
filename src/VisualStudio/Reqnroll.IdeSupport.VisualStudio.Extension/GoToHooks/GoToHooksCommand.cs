@@ -19,7 +19,7 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.GoToHooks;
 /// <remarks>
 /// When invoked, queries the LSP server for hook bindings applicable at the caret position.
 /// A single result navigates directly. Several results are shown in the Find All References
-/// window (issue #315) instead of the <see cref="NavigationPickerHelper"/>'s modal picker —
+/// window instead of the <see cref="NavigationPickerHelper"/>'s modal picker —
 /// consistent with the other Go To Hooks entry points (code lens click, scenario-title context
 /// menu) and with Go To Definition's ambiguous-step handling
 /// (<c>GoToStepDefinitionPresenter</c>), both of which already use the FAR window for this case.
@@ -76,7 +76,7 @@ internal sealed class GoToHooksCommand : Command
 
             // A genuine navigation, as opposed to the classic CodeLens's Details-popup prefetch
             // (which never runs through this command) — emit here, not from the server's
-            // reqnroll/findHooks handler, which cannot tell the two apart (issue #698).
+            // reqnroll/findHooks handler, which cannot tell the two apart.
             _connectionService.TelemetryTransmitter?.TransmitEvent(
                 GoToHookTelemetry.CreateEvent(GoToHookSources.ContextMenu));
 
@@ -108,20 +108,23 @@ internal sealed class GoToHooksCommand : Command
 
             _logger.LogInformation("GoToHooksCommand: {HookCount} hook(s) found.", result.Hooks.Count);
 
-            if (result.Hooks.Count == 1)
+            // One hook, or several of which some have no local source: the Find All References window
+            // below lists files, so a hook opened by its method identity goes through the picker instead.
+            if (result.Hooks.Count == 1 || result.Hooks.Any(h => !h.IsResolved))
             {
-                var targets = BuildTargets(result.Hooks);
+                var targets = HookLocationsMapper.BuildTargets(result.Hooks);
                 await NavigationPickerHelper.PickAndNavigateAsync(
                         targets,
                         _fileLogger,
                         promptTitle: "Find Hooks",
-                        cancellationToken)
+                        cancellationToken,
+                        originatingFilePath: textView.Uri.LocalPath)
                     .ConfigureAwait(false);
                 return;
             }
 
             // Several applicable hooks: show them in the Find All References window rather than
-            // NavigationPickerHelper's NavigationPickerDialog modal popup (issue #315).
+            // NavigationPickerHelper's NavigationPickerDialog modal popup.
             var renderer = _state.Renderer;
             if (renderer is null)
             {
@@ -140,7 +143,7 @@ internal sealed class GoToHooksCommand : Command
         }
         catch (Exception ex) when (LspRequestFailure.TryGetReason(ex, out var reason))
         {
-            // Issue #1020: say the request failed, rather than present it as an empty answer.
+            // Say the request failed, rather than present it as an empty answer.
             _logger.LogWarning("GoToHooksCommand: request failed: {Reason}", reason);
             await VsUtils.ShowStatusBarMessageAsync($"Reqnroll: Go to Hooks failed - {reason}.");
         }
@@ -150,13 +153,57 @@ internal sealed class GoToHooksCommand : Command
         }
     }
 
-    // ── Helpers ───────────────────────────────────────────────────────────────
+}
 
-    private static IReadOnlyList<NavigationTarget> BuildTargets(IReadOnlyList<HookLocation> hooks)
+/// <summary>
+/// Builds the client-originated "Command.GoToHook" event. Kept on a plain
+/// static class for the same unit-testability reason as <see cref="HookLocationsMapper"/>.
+/// </summary>
+/// <remarks>
+/// The command's only placement is the editor context menu, so every invocation reports
+/// <see cref="GoToHookSources.ContextMenu"/>. The classic CodeLens click path does not run through
+/// the command and cannot be told apart from the Details-popup prefetch, so it emits
+/// nothing; a keyboard binding the user assigns to the command is indistinguishable from the menu.
+/// </remarks>
+internal static class GoToHookTelemetry
+{
+    public static GenericEvent CreateEvent(string source) =>
+        new(TelemetryEvents.CommandGoToHook,
+            [new KeyValuePair<string, object>(GoToHookSources.PropertyName, source)]);
+}
+
+/// <summary>
+/// Maps applicable hooks onto <see cref="StepUsageLocation"/>, the Find All References window's
+/// row type from Find Step Definition Usages — the same pipeline <c>HookMatchCountCodeLens</c>
+/// already reuses for matching scenarios. <c>StepText</c> is supplied explicitly so
+/// the Code column shows the hook's type and method name instead of falling back to reading the
+/// source line from disk.
+/// </summary>
+/// <remarks>
+/// Kept on a plain static class (not on <see cref="GoToHooksCommand"/> itself) so it can be
+/// unit-tested without pulling in a reference to the VS/COM <c>Command</c> base type — same
+/// rationale as <c>RenameStepLabelParser</c>.
+/// </remarks>
+internal static class HookLocationsMapper
+{
+    /// <summary>
+    /// The picker targets for <paramref name="hooks"/>: a file target for each hook with a local
+    /// source, an identity target for each hook without one that the server could identify, and
+    /// nothing for a hook that has neither.
+    /// </summary>
+    public static IReadOnlyList<NavigationTarget> BuildTargets(IReadOnlyList<HookLocation> hooks)
     {
         var targets = new List<NavigationTarget>(hooks.Count);
         foreach (var h in hooks)
         {
+            if (!h.IsResolved)
+            {
+                if (h.MethodIdentity is not null)
+                    targets.Add(new NavigationTarget(
+                        $"[{h.HookType}] {h.MethodName} (referenced assembly)", "", 0, 0, h.MethodIdentity));
+                continue;
+            }
+
             if (!Uri.TryCreate(h.Uri, UriKind.Absolute, out var uri) || !uri.IsFile)
                 continue;
 
@@ -168,39 +215,7 @@ internal sealed class GoToHooksCommand : Command
         }
         return targets;
     }
-}
 
-/// <summary>
-/// Builds the client-originated "GoToHook command executed" event (issue #861). Kept on a plain
-/// static class for the same unit-testability reason as <see cref="HookLocationsMapper"/>.
-/// </summary>
-/// <remarks>
-/// The command's only placement is the editor context menu, so every invocation reports
-/// <see cref="GoToHookSources.ContextMenu"/>. The classic CodeLens click path does not run through
-/// the command and (issue #698) cannot be told apart from the Details-popup prefetch, so it emits
-/// nothing; a keyboard binding the user assigns to the command is indistinguishable from the menu.
-/// </remarks>
-internal static class GoToHookTelemetry
-{
-    public static GenericEvent CreateEvent(string source) =>
-        new(TelemetryEvents.GoToHookCommandExecuted,
-            [new KeyValuePair<string, object>(GoToHookSources.PropertyName, source)]);
-}
-
-/// <summary>
-/// Maps applicable hooks onto <see cref="StepUsageLocation"/>, the Find All References window's
-/// row type from Find Step Definition Usages — the same pipeline <c>HookMatchCountCodeLens</c>
-/// already reuses for matching scenarios (issue #315). <c>StepText</c> is supplied explicitly so
-/// the Code column shows the hook's type and method name instead of falling back to reading the
-/// source line from disk.
-/// </summary>
-/// <remarks>
-/// Kept on a plain static class (not on <see cref="GoToHooksCommand"/> itself) so it can be
-/// unit-tested without pulling in a reference to the VS/COM <c>Command</c> base type — same
-/// rationale as <c>RenameStepLabelParser</c>.
-/// </remarks>
-internal static class HookLocationsMapper
-{
     public static IReadOnlyList<StepUsageLocation> BuildLocations(IReadOnlyList<HookLocation> hooks)
     {
         var locations = new List<StepUsageLocation>(hooks.Count);

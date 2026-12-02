@@ -17,13 +17,13 @@ using Reqnroll.IdeSupport.LSP.Core.Workspace;
 namespace Reqnroll.IdeSupport.LSP.Server.Tests.Features.Definition;
 
 /// <summary>
-/// <c>reqnroll/findStepDefinitions</c> (issue #757): the bindings of the step at the caret, with the
+/// <c>reqnroll/findStepDefinitions</c>: the bindings of the step at the caret, with the
 /// class/method/expression detail Visual Studio's results list shows. Step resolution itself is
 /// shared with <see cref="DefinitionHandler"/> and covered by <see cref="DefinitionHandlerTests"/>.
 /// </summary>
 public class FindStepDefinitionsHandlerTests
 {
-    private readonly BindingMatchService       _matchService  = new();
+    private readonly BindingMatchService       _matchService  = new(new DocumentGenerations(), Substitute.For<IIdeSupportLogger>());
     private readonly IDocumentBufferService    _bufferService = Substitute.For<IDocumentBufferService>();
     private readonly ILspWorkspaceScopeManager _scopeManager  = Substitute.For<ILspWorkspaceScopeManager>();
     private readonly IIdeSupportLogger         _logger        = Substitute.For<IIdeSupportLogger>();
@@ -116,7 +116,7 @@ public class FindStepDefinitionsHandlerTests
     public async Task A_binding_whose_source_is_not_on_this_machine_is_reported_as_unresolved_Async()
     {
         // Unlike textDocument/definition, which drops it: the client needs the row to say why it
-        // cannot be navigated (issue #540).
+        // cannot be navigated.
         StoreStep(Binding("Steps.AStep", SourceLocation.Unresolved("/workspaces/host/Steps.cs", 10, 5), "a step"));
 
         var item = (await CreateSut().HandleAsync(RequestAt(2, 10), CancellationToken.None)).Items.Should().ContainSingle().Subject;
@@ -124,6 +124,66 @@ public class FindStepDefinitionsHandlerTests
         item.IsResolved.Should().BeFalse();
         item.SourceFile.Should().BeNull();
         item.RecordedSourceFile.Should().Be("/workspaces/host/Steps.cs");
+    }
+
+    private static readonly Reqnroll.IdeSupport.LSP.Connector.Models.MethodIdentity ExternalIdentity =
+        new("External.Bindings, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null", "M:External.Steps.AStep");
+
+    private static MatchResultItem IdentifiedBinding(SourceLocation? location) =>
+        MatchResultItem.CreateMatch(
+            new ProjectStepDefinitionBinding(
+                ScenarioBlock.Given, new Regex("^a step$"), null,
+                new ProjectBindingImplementation("Steps.AStep()", null, location!, ExternalIdentity),
+                specifiedExpression: "a step"),
+            ParameterMatch.NotMatch);
+
+    [Fact]
+    public async Task A_binding_with_no_recorded_source_but_a_method_identity_is_reported_Async()
+    {
+        // A binding from a package built without a PDB: no source location at all. It used to be
+        // dropped, so the step read as having no step definition.
+        StoreStep(IdentifiedBinding(location: null));
+
+        var item = (await CreateSut().HandleAsync(RequestAt(2, 10), CancellationToken.None)).Items.Should().ContainSingle().Subject;
+
+        item.IsResolved.Should().BeFalse();
+        item.SourceFile.Should().BeNull();
+        item.RecordedSourceFile.Should().BeNull();
+        item.MethodIdentity.Should().BeEquivalentTo(new
+        {
+            AssemblyIdentity = ExternalIdentity.AssemblyIdentity,
+            DocumentationCommentId = ExternalIdentity.DocumentationCommentId,
+        });
+    }
+
+    [Fact]
+    public async Task An_unresolved_binding_carries_its_method_identity_Async()
+    {
+        StoreStep(IdentifiedBinding(SourceLocation.Unresolved("/workspaces/host/Steps.cs", 10, 5)));
+
+        var item = (await CreateSut().HandleAsync(RequestAt(2, 10), CancellationToken.None)).Items.Should().ContainSingle().Subject;
+
+        item.IsResolved.Should().BeFalse();
+        item.RecordedSourceFile.Should().Be("/workspaces/host/Steps.cs");
+        item.MethodIdentity!.DocumentationCommentId.Should().Be(ExternalIdentity.DocumentationCommentId);
+    }
+
+    [Fact]
+    public async Task A_binding_with_no_source_and_no_identity_is_still_left_out_Async()
+    {
+        StoreStep(Binding("Steps.AStep()", null!, "a step"));
+
+        (await CreateSut().HandleAsync(RequestAt(2, 10), CancellationToken.None)).Items.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task The_method_identity_is_omitted_from_the_wire_when_unknown_Async()
+    {
+        StoreStep(Binding("Steps.AStep", new SourceLocation("/workspace/Steps.cs", 10, 5), "a step"));
+
+        var item = (await CreateSut().HandleAsync(RequestAt(2, 10), CancellationToken.None)).Items.Single();
+
+        Newtonsoft.Json.JsonConvert.SerializeObject(item).Should().NotContain("methodIdentity");
     }
 
     [Fact]
@@ -147,7 +207,7 @@ public class FindStepDefinitionsHandlerTests
         await CreateSut(telemetry).HandleAsync(RequestAt(2, 10), CancellationToken.None);
 
         telemetry.Received(1).SendEvent(
-            "FindStepDefinitions command executed",
+            "Lookup.FindStepDefinitions",
             Arg.Is<Dictionary<string, object?>>(p =>
                 (int)p["LocationCount"]! == 1
                 && (string)p["Status"]! == "Ambiguous"));
@@ -161,6 +221,6 @@ public class FindStepDefinitionsHandlerTests
 
         await CreateSut(telemetry).HandleAsync(RequestAt(2, 10), CancellationToken.None);
 
-        telemetry.DidNotReceive().SendEvent("GoToStepDefinition command executed", Arg.Any<Dictionary<string, object?>>());
+        telemetry.DidNotReceive().SendEvent("Command.GoToStepDefinition", Arg.Any<Dictionary<string, object?>>());
     }
 }

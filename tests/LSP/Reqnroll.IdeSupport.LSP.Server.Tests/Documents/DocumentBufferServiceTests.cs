@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using Reqnroll.IdeSupport.LSP.Core.Matching;
+using Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
 
 namespace Reqnroll.IdeSupport.LSP.Server.Tests.Documents;
@@ -65,7 +68,7 @@ public class DocumentBufferServiceTests
         var uri = MakeUri();
         sut.Update(uri, 3, "Feature: X\n");
         var tags = Array.Empty<Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin.IdeSupportTag>();
-        sut.UpdateTags(uri, tags);
+        sut.UpdateTags(uri, new DerivationStamp(0, 0, 0), tags);
 
         sut.TryGet(uri, out var buffer).Should().BeTrue();
         buffer!.Tags.Should().BeSameAs(tags);
@@ -80,20 +83,20 @@ public class DocumentBufferServiceTests
         var uri = MakeUri();
         sut.Update(uri, 3, "Feature: X\n");
 
-        sut.UpdateTags(uri, Array.Empty<Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin.IdeSupportTag>())
+        sut.UpdateTags(uri, new DerivationStamp(0, 0, 0), Array.Empty<Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin.IdeSupportTag>())
            .Should().BeTrue();
     }
 
     [Fact]
     public void UpdateTags_without_prior_Update_does_not_create_buffer()
     {
-        // Issue #938: only didOpen/didChange (Update) may create a buffer; a tag update for a
+        // Only didOpen/didChange (Update) may create a buffer; a tag update for a
         // document that is not open must not leave a ghost "open" entry behind.
         var sut = CreateSut();
         var uri = MakeUri();
         var tags = Array.Empty<Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin.IdeSupportTag>();
 
-        sut.UpdateTags(uri, tags).Should().BeFalse();
+        sut.UpdateTags(uri, new DerivationStamp(0, 0, 0), tags).Should().BeFalse();
 
         sut.TryGet(uri, out _).Should().BeFalse();
         sut.All.Should().BeEmpty();
@@ -107,7 +110,7 @@ public class DocumentBufferServiceTests
         sut.Update(uri, 3, "Feature: X\n");
         sut.Remove(uri);
 
-        sut.UpdateTags(uri, Array.Empty<Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin.IdeSupportTag>())
+        sut.UpdateTags(uri, new DerivationStamp(0, 0, 0), Array.Empty<Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin.IdeSupportTag>())
            .Should().BeFalse();
 
         sut.TryGet(uri, out _).Should().BeFalse();
@@ -182,5 +185,54 @@ public class DocumentBufferServiceTests
         sut.Update(upper, 1, "text");
         sut.Remove(lower);
         sut.TryGet(upper, out _).Should().BeFalse();
+    }
+
+    // ── DocumentBuffer identity ───────────────────────────────────────────────
+
+    [Fact]
+    public void TryUpdate_with_a_value_equal_but_different_buffer_as_comparand_does_not_swap()
+    {
+        // UpdateTags swaps the tagged copy in only when the entry is still the instance it read.
+        // A different instance with identical members must not pass that check.
+        var uri = MakeUri();
+        var stored = new DocumentBuffer(uri, 1, "Feature: X\n", generation: 3);
+        var lookalike = new DocumentBuffer(uri, 1, "Feature: X\n", generation: 3);
+        var buffers = new ConcurrentDictionary<string, DocumentBuffer> { ["key"] = stored };
+
+        var swapped = buffers.TryUpdate("key", stored.WithTags(Array.Empty<IdeSupportTag>(), default), lookalike);
+
+        swapped.Should().BeFalse();
+        buffers["key"].Should().BeSameAs(stored);
+    }
+
+    [Fact]
+    public void TryUpdate_with_the_stored_buffer_as_comparand_swaps()
+    {
+        var stored = new DocumentBuffer(MakeUri(), 1, "Feature: X\n");
+        var tagged = stored.WithTags(Array.Empty<IdeSupportTag>(), default);
+        var buffers = new ConcurrentDictionary<string, DocumentBuffer> { ["key"] = stored };
+
+        buffers.TryUpdate("key", tagged, stored).Should().BeTrue();
+        buffers["key"].Should().BeSameAs(tagged);
+    }
+
+    [Fact]
+    public void WithTags_keeps_text_state_and_replaces_tags_and_stamp()
+    {
+        var uri = MakeUri();
+        var original = new DocumentBuffer(uri, 4, "Feature: X\n", generation: 7);
+        var tags = Array.Empty<IdeSupportTag>();
+        var stamp = new DerivationStamp(7, 2, 5);
+
+        var copy = original.WithTags(tags, stamp);
+
+        copy.Should().NotBeSameAs(original);
+        copy.Uri.Should().Be(uri);
+        copy.Version.Should().Be(4);
+        copy.Text.Should().BeSameAs(original.Text);
+        copy.Generation.Should().Be(7);
+        copy.Tags.Should().BeSameAs(tags);
+        copy.TagsStamp.Should().Be(stamp);
+        original.Tags.Should().BeNull();
     }
 }
