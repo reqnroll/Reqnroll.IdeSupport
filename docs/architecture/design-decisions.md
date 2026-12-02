@@ -140,8 +140,10 @@ The rules:
 
 - **Small keys and stamps:** `readonly record struct` of primitives or strings, such as `BindingId`, `DerivationStamp`,
   `MatchSetKey` and `ProjectOwner`. When a string member is a path or URI, the key's equality must agree with every
-  lookup and sweep over the same collection: normalize the value when the key is built, or give the collection an
-  explicit comparer.
+  lookup and sweep over the same collection: normalize the value when the key is built, give the collection an
+  explicit comparer, or write the key's own `Equals(T)` and `GetHashCode` with the sweep's comparer. `MatchSetKey`,
+  `ProjectOwner` and `ProjectKey` take the last route: they compare their strings with `OrdinalIgnoreCase`, which
+  keeps the supplied casing for display and also covers the sets, tuples and records that embed the key.
 - **Immutable values:** `sealed record`, but only when every member is immutable and compares by value. `ScopeSpec` is
   the model. A member that is a collection, a delegate, `object`, a snapshot, a `SyntaxTree` or a `FileInfo` compares by
   reference, so the record is not value-equal in the way it looks.
