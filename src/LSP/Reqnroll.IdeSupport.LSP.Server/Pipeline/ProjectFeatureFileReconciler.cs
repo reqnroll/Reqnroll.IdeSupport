@@ -177,22 +177,22 @@ public sealed class ProjectFeatureFileReconciler : IProjectFeatureFileReconciler
         if (closedFiles.Count > MaxClosedFeatureFilesPerScan)
         {
             _logger.LogWarning(
-                $"ScanAllFeatureFiles: project '{project.ProjectName}' has {closedFiles.Count} " +
+                $"FeatureFileReconcile — project '{project.ProjectName}' has {closedFiles.Count} " +
                 $"closed feature file(s), exceeding the {MaxClosedFeatureFilesPerScan}-file scan " +
-                "bound (issue #580) — scanning the first " +
+                "bound — scanning the first " +
                 $"{MaxClosedFeatureFilesPerScan}; the remainder keep their existing cached usage " +
                 "counts until the next full rebuild.");
             closedFiles = closedFiles.Take(MaxClosedFeatureFilesPerScan).ToList();
         }
 
         _logger.LogInfo(
-            $"Full registry replacement — scanning {closedFiles.Count} closed feature file(s) " +
+            $"FeatureFileReconcile — scanning {closedFiles.Count} closed feature file(s) " +
             $"for project '{project.ProjectName}'.");
 
         // Linked to the caller's own token so genuine external cancellation still propagates;
         // CancelAfter is this method's own backstop against a slow scan, not a replacement for
         // that (without it this loop would have no way to bound its own wall-clock cost).
-        // A cancellation here breaks the loop rather than throwing: the caller (Handle) still
+        // A cancellation here breaks the loop rather than throwing: the caller still
         // needs to reparse open files and request a code-lens refresh afterward regardless of
         // whether the closed-file scan finished, timed out, or was externally cancelled.
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -206,8 +206,8 @@ public sealed class ProjectFeatureFileReconciler : IProjectFeatureFileReconciler
             {
                 var reason = cancellationToken.IsCancellationRequested ? "was cancelled" : "timed out";
                 _logger.LogWarning(
-                    $"ScanAllFeatureFiles: project '{project.ProjectName}' scan {reason} after " +
-                    $"{attempted} of {closedFiles.Count} file(s) (issue #580).");
+                    $"FeatureFileReconcile — project '{project.ProjectName}' scan {reason} after " +
+                    $"{attempted} of {closedFiles.Count} file(s).");
                 break;
             }
 
@@ -224,13 +224,13 @@ public sealed class ProjectFeatureFileReconciler : IProjectFeatureFileReconciler
             {
                 var reason = cancellationToken.IsCancellationRequested ? "was cancelled" : "timed out";
                 _logger.LogWarning(
-                    $"ScanAllFeatureFiles: project '{project.ProjectName}' scan {reason} mid-read " +
-                    $"after {attempted} of {closedFiles.Count} file(s) (issue #580).");
+                    $"FeatureFileReconcile — project '{project.ProjectName}' scan {reason} mid-read " +
+                    $"after {attempted} of {closedFiles.Count} file(s).");
                 break;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogWarning($"ScanAllFeatureFiles: could not scan '{filePath}': {ex.Message}");
+                _logger.LogWarning($"FeatureFileReconcile — could not scan '{filePath}': {ex.Message}");
             }
         }
 
