@@ -8,7 +8,7 @@ public class WelcomeDialogViewModel : WizardViewModel
 {
     /// <summary>Markdown text for the welcome page.</summary>
     public const string WELCOME_TEXT = """
-        # Welcome to Reqnroll
+        # Welcome to Reqnroll for Visual Studio
 
         Reqnroll for Visual Studio includes a number of features that make it easier work with Reqnroll projects.
 
@@ -41,7 +41,7 @@ public class WelcomeDialogViewModel : WizardViewModel
 #endif
 
     /// <summary>Creates the view model with the welcome, troubleshooting and community pages.</summary>
-    public WelcomeDialogViewModel() : base("Close", "Welcome to Reqnroll",
+    public WelcomeDialogViewModel() : base("Close", "Welcome to Reqnroll for Visual Studio",
         new MarkDownWizardPageViewModel("Welcome") { Text = WELCOME_TEXT },
         new MarkDownWizardPageViewModel("Troubleshooting") { Text = TROUBLESHOOTING_TEXT },
         new MarkDownWizardPageViewModel("Community") { Text = UpgradeDialogViewModel.COMMUNITY_INFO_TEXT })

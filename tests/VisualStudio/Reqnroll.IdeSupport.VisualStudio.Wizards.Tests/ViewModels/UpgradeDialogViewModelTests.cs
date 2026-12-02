@@ -27,7 +27,7 @@ public class UpgradeDialogViewModelTests
         var sut = new UpgradeDialogViewModel("2.4.1", "# New Stuff\n- item");
 
         var changesPage = sut.Pages[0].Should().BeOfType<MarkDownWizardPageViewModel>().Subject;
-        changesPage.Text.Should().Contain("Reqnroll Updated to v2.4.1");
+        changesPage.Text.Should().Contain("# Reqnroll for Visual Studio Updated to v2.4.1");
         changesPage.Text.Should().Contain("# New Stuff");
         changesPage.Text.Should().Contain("- item");
     }
@@ -59,7 +59,7 @@ public class UpgradeDialogViewModelTests
     {
         var sut = new UpgradeDialogViewModel("2.0.0", "# Changes");
 
-        sut.DialogTitle.Should().Be("Welcome to Reqnroll");
+        sut.DialogTitle.Should().Be("Reqnroll for Visual Studio Updated");
         sut.FinishButtonLabel.Should().Be("Close");
     }
 }
