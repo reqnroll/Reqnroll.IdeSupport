@@ -10,9 +10,10 @@ namespace Reqnroll.IdeSupport.LSP.Server.Specs.StepDefinitions;
 /// they target (the ported out-of-process connector) lives only in the net10 LSP server, so the
 /// specs run here rather than in the net481 VS specs project.
 /// <para>
-/// Every scenario runs the <em>real</em> connector against a single prebuilt fixture (latest
-/// Reqnroll, net10) and asserts on the resulting <c>ProjectBindingRegistry</c>.  The project-shape
-/// steps name the fixture's features and do not change what is discovered.
+/// Every scenario runs the <em>real</em> connector against a prebuilt fixture (latest Reqnroll,
+/// built for net481, net8.0 and net10.0) and asserts on the resulting <c>ProjectBindingRegistry</c>.
+/// Discovery uses the net10.0 build unless a scenario names another target framework; the other
+/// project-shape steps name the fixture's features and do not change what is discovered.
 /// </para>
 /// </summary>
 [Binding]
@@ -34,15 +35,19 @@ public sealed class DiscoverySteps
     [Given("the project is built")]
     public void GivenAProjectServedByTheFixture() { }
 
+    [Given(@"there is a simple Reqnroll project targeting (.*)")]
+    public void GivenAProjectTargeting(string targetFramework)
+        => _ctx.TargetFramework = targetFramework;
+
     // ── When ────────────────────────────────────────────────────────────────────
 
     [When("the binding discovery performed")]
     public void WhenTheBindingDiscoveryPerformed()
     {
-        Skip.IfNot(FixtureDiscovery.IsAvailable,
-            "Connector binaries and/or the bindings fixture are not deployed next to the test host.");
+        Skip.IfNot(FixtureDiscovery.IsAvailableFor(_ctx.TargetFramework),
+            $"The connector and/or the bindings fixture's {_ctx.TargetFramework} build are not deployed next to the test host.");
 
-        _ctx.Registry = FixtureDiscovery.Discover();
+        _ctx.Registry = FixtureDiscovery.Discover(_ctx.TargetFramework);
         _ctx.Registry.Should().NotBeSameAs(
             Reqnroll.IdeSupport.LSP.Core.Bindings.ProjectBindingRegistry.Invalid,
             "discovery should produce a populated registry");
@@ -63,6 +68,12 @@ public sealed class DiscoverySteps
         => _ctx.Registry!.StepDefinitions.Should().Contain(sd =>
             sd.StepDefinitionType.ToString() == stepType.ToString() &&
             sd.Regex != null && sd.Regex.ToString().Contains(regexFragment));
+
+    [Then(@"there is a step definition matching ""(.*)""")]
+    public void ThenThereIsAStepDefinitionMatching(string stepText)
+        => _ctx.Registry!.StepDefinitions.Should().Contain(
+            sd => sd.Regex != null && sd.Regex.IsMatch(stepText),
+            $"a discovered step definition should match '{stepText}'");
 
     [Then("there is a step definition with Unicode regex")]
     public void ThenThereIsAUnicodeStep()

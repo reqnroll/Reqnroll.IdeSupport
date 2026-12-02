@@ -20,7 +20,7 @@ namespace Reqnroll.IdeSupport.LSP.Server.Specs.StepDefinitions;
 [Binding]
 public sealed class ConnectorDiscoverySteps
 {
-    /// <summary>The fixture assembly targets net10.0, and the connector is chosen by TFM.</summary>
+    /// <summary>The external-bindings fixture targets net10.0, and the connector is chosen by TFM.</summary>
     private const string FixtureTargetFrameworkMoniker = ".NETCoreApp,Version=v10.0";
 
     private readonly LspScenarioContext _ctx;
@@ -28,10 +28,22 @@ public sealed class ConnectorDiscoverySteps
     public ConnectorDiscoverySteps(LspScenarioContext ctx) => _ctx = ctx;
 
     [When("the project is announced with the prebuilt bindings fixture")]
-    public async Task WhenTheProjectIsAnnouncedWithTheFixture()
+    public Task WhenTheProjectIsAnnouncedWithTheFixture()
+        => AnnounceBindingsFixtureAsync(FixtureDiscovery.DefaultTargetFramework);
+
+    /// <summary>
+    /// Announces the scenario's project with the output of one of the fixture's target frameworks,
+    /// the way an IDE announces a multi-targeted project: one target framework at a time, for the
+    /// same project file. Announcing it again with another framework re-targets that project.
+    /// </summary>
+    [When(@"the project is announced with the prebuilt bindings fixture's (.*) output")]
+    public Task WhenTheProjectIsAnnouncedWithTheFixtureOutput(string targetFramework)
+        => AnnounceBindingsFixtureAsync(targetFramework);
+
+    private async Task AnnounceBindingsFixtureAsync(string targetFramework)
     {
-        Skip.IfNot(FixtureDiscovery.IsAvailable,
-            "The connector binaries and/or the ReqnrollBindingsFixture assembly were not deployed " +
+        Skip.IfNot(FixtureDiscovery.IsAvailableFor(targetFramework),
+            $"The connector binaries and/or the ReqnrollBindingsFixture {targetFramework} build were not deployed " +
             "next to the test host; build the solution so the specs' DeployDiscoveryAssets target runs.");
 
         await _ctx.EnsureStartedAsync().ConfigureAwait(false);
@@ -40,14 +52,14 @@ public sealed class ConnectorDiscoverySteps
         // other steps belong to it; only the output assembly points at the fixture.
         var project = _ctx.RegisterProject(
             LspScenarioContext.DefaultProjectFileName,
-            targetFrameworkMoniker: FixtureTargetFrameworkMoniker);
+            targetFrameworkMoniker: FixtureDiscovery.TargetFrameworkMonikerFor(targetFramework));
 
         _ctx.Harness.Client.SendProjectLoaded(new
         {
             workspaceFolder = _ctx.WorkspaceFolder,
             projectFile = project.ProjectFile,
             projectFolder = project.ProjectFolder,
-            outputAssemblyPath = FixtureDiscovery.FixtureAssemblyPath,
+            outputAssemblyPath = FixtureDiscovery.FixtureAssemblyPathFor(targetFramework),
             targetFrameworkMoniker = project.TargetFrameworkMoniker,
             // The fixture is a Reqnroll project and has to say so: only its own assembly is
             // deployed next to the test host, so the output-folder fallback in
