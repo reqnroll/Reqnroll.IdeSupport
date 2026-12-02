@@ -162,7 +162,7 @@ class ReqnrollLspServerDescriptor(project: Project) :
         val serverPath = try {
             ReqnrollServerPathResolver.resolve()
         } catch (ex: Exception) {
-            ReqnrollDebugLogger.error("createCommandLine: failed to resolve LSP server path", ex)
+            ReqnrollDebugLogger.error("createCommandLine: failed to resolve LSP server path", ex, project = project)
             throw ex
         }
 
@@ -178,7 +178,7 @@ class ReqnrollLspServerDescriptor(project: Project) :
 
         ReqnrollDebugLogger.info(
             "createCommandLine: launching $serverPath --ide rider --log-level $logLevel " +
-                "${ClientSession.SERVER_ARGUMENT_NAME} ${ClientSession.id} ${sessionArguments.joinToString(" ")}")
+                "${ClientSession.SERVER_ARGUMENT_NAME} ${ClientSession.id} ${sessionArguments.joinToString(" ")}", project = project)
         return GeneralCommandLine(serverPath.toString())
             .withParameters("--ide", "rider", "--log-level", logLevel, ClientSession.SERVER_ARGUMENT_NAME, ClientSession.id)
             .withParameters(sessionArguments)

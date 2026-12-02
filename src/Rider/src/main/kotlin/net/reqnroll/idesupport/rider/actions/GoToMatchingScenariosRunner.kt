@@ -23,13 +23,13 @@ import net.reqnroll.idesupport.rider.lsp.protocol.MatchingScenarioLocation
 object GoToMatchingScenariosRunner {
     /** Runs the request on a background task and navigates (or shows a chooser) once it completes. */
     fun runAndShow(project: Project, uri: String, line: Int, character: Int) {
-        ReqnrollDebugLogger.info("GoToMatchingScenariosRunner: invoked for $uri at $line:$character")
+        ReqnrollDebugLogger.info("GoToMatchingScenariosRunner: invoked for $uri at $line:$character", project = project)
         ProgressManager.getInstance().run(object : Task.Backgroundable(
             project, "Reqnroll: Finding Matching Scenarios", true) {
             override fun run(indicator: ProgressIndicator) {
                 val result = ReqnrollRequestSender.findMatchingScenarios(project, uri, line, character)
                 ReqnrollDebugLogger.info(
-                    "GoToMatchingScenariosRunner: ${result.valueOrNull()?.scenarios?.size?.let { "$it scenario(s) returned" } ?: "no answer: $result"}")
+                    "GoToMatchingScenariosRunner: ${result.valueOrNull()?.scenarios?.size?.let { "$it scenario(s) returned" } ?: "no answer: $result"}", project = project)
                 ApplicationManager.getApplication().invokeLater {
                     if (project.isDisposed) return@invokeLater
                     showResult(project, result)

@@ -428,7 +428,7 @@ object ReqnrollRequestSender {
                 LspRequestResult.Success(answer.value)
             } else {
                 pending.get()?.cancel(true) // LSP4J sends $/cancelRequest
-                log(quiet, "$name: request timed out after ${timeoutMs}ms", null)
+                log(project, quiet, "$name: request timed out after ${timeoutMs}ms", null)
                 LspRequestResult.TimedOut(timeoutMs)
             }
         } catch (ex: ProcessCanceledException) {
@@ -442,11 +442,11 @@ object ReqnrollRequestSender {
             when {
                 // A user-correctable rejection: info, so the Reqnroll tool window does not pop up for it.
                 result is LspRequestResult.ServerError && result.code == EditRejection.ERROR_CODE ->
-                    ReqnrollDebugLogger.info("$name: rejected by server: ${result.message}")
+                    ReqnrollDebugLogger.info("$name: rejected by server: ${result.message}", project = project)
                 // An error *response* is the server doing its job, so no stack trace.
                 result is LspRequestResult.ServerError ->
-                    log(quiet, "$name: server answered with error ${result.code}: ${result.message}", null)
-                else -> log(quiet, "$name: request failed", ex)
+                    log(project, quiet, "$name: server answered with error ${result.code}: ${result.message}", null)
+                else -> log(project, quiet, "$name: request failed", ex)
             }
             result
         }
@@ -455,8 +455,8 @@ object ReqnrollRequestSender {
     /** Wraps an answer so a `null` answer stays apart from `withTimeoutOrNull`'s `null` for a timeout. */
     private class Answer<T>(val value: T?)
 
-    private fun log(quiet: Boolean, message: String, ex: Throwable?) {
-        if (quiet) ReqnrollDebugLogger.verbose(message, ex) else ReqnrollDebugLogger.warn(message, ex)
+    private fun log(project: Project, quiet: Boolean, message: String, ex: Throwable?) {
+        if (quiet) ReqnrollDebugLogger.verbose(message, ex) else ReqnrollDebugLogger.warn(message, ex, project)
     }
 
     private fun firstRunningServer(project: Project) =

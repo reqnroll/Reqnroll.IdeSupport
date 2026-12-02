@@ -67,7 +67,7 @@ internal object FailedStepGutterMarks {
                 if (!project.isDisposed) applyOnEdt(project, uri, marksByScenario)
             }
         } catch (ex: Exception) {
-            ReqnrollDebugLogger.warn("FailedStepGutterMarks: could not update marks for $uri", ex)
+            ReqnrollDebugLogger.warn("FailedStepGutterMarks: could not update marks for $uri", ex, project = project)
         }
     }
 

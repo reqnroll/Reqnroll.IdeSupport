@@ -52,7 +52,7 @@ class ReqnrollGoToDefinitionAction : AnAction() {
         val registered = ActionManager.getInstance().getAction(GO_TO_DECLARATION_ID) ?: return
         val target = frontendActionOf(registered)
         ReqnrollDebugLogger.info(
-            "ReqnrollGoToDefinitionAction: running ${target.javaClass.name} (registered as ${registered.javaClass.name})")
+            "ReqnrollGoToDefinitionAction: running ${target.javaClass.name} (registered as ${registered.javaClass.name})", project = e.project)
         GoToStepDefinitionTelemetry.arm()
         ActionUtil.invokeAction(target, e.dataContext, e.place, e.inputEvent, null)
     }

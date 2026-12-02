@@ -68,6 +68,7 @@ object ReqnrollProjectBaseline {
                 runnableProjects,
                 isCancelled = { project.isDisposed },
                 describe = { it.projectFilePath },
+                project = project,
             ) { sendProjectFilesBaseline(project, it) }
         }
     }
@@ -83,6 +84,7 @@ object ReqnrollProjectBaseline {
         items: List<T>,
         isCancelled: () -> Boolean,
         describe: (T) -> String,
+        project: Project? = null,
         send: (T) -> Unit,
     ) {
         for (item in items) {
@@ -93,7 +95,7 @@ object ReqnrollProjectBaseline {
                 // Platform cancellation must propagate, never be logged as a failure.
                 throw e
             } catch (e: Exception) {
-                ReqnrollDebugLogger.warn("projectFiles baseline failed for ${describe(item)}", e)
+                ReqnrollDebugLogger.warn("projectFiles baseline failed for ${describe(item)}", e, project = project)
             }
         }
     }

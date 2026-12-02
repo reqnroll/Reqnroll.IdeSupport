@@ -1,7 +1,9 @@
 package net.reqnroll.idesupport.rider.logging
 
+import com.intellij.openapi.project.Project
 import net.reqnroll.idesupport.rider.telemetry.ClientExceptionTelemetry
 import java.io.File
+import java.lang.reflect.Proxy
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -226,6 +228,113 @@ class ReqnrollDebugLoggerTest {
         ReqnrollDebugLogger.error("too late")
 
         assertEquals(emptyList(), sink.entries)
+    }
+
+    // Per-project console filtering: every open solution has its own console, and each shows only
+    // its own project's entries plus plugin-wide ones (those logged with no project).
+
+    /** A stand-in [Project]; the logger only compares projects by identity, so no method is ever called. */
+    private fun fakeProject(name: String): Project =
+        Proxy.newProxyInstance(Project::class.java.classLoader, arrayOf(Project::class.java)) { proxy, method, args ->
+            when (method.name) {
+                "equals" -> proxy === args?.get(0)
+                "hashCode" -> System.identityHashCode(proxy)
+                "toString" -> "FakeProject($name)"
+                else -> throw UnsupportedOperationException(method.name)
+            }
+        } as Project
+
+    @Test
+    fun `a project's sink receives its own and plugin-wide live entries but not another project's`() {
+        val alpha = fakeProject("alpha")
+        val beta = fakeProject("beta")
+        val alphaSink = RecordingSink()
+        val betaSink = RecordingSink()
+        ReqnrollDebugLogger.addConsoleSink(alphaSink, alpha)
+        ReqnrollDebugLogger.addConsoleSink(betaSink, beta)
+        try {
+            ReqnrollDebugLogger.info("alpha started", project = alpha)
+            ReqnrollDebugLogger.warn("beta careful", project = beta)
+            ReqnrollDebugLogger.error("alpha broken", project = alpha)
+            ReqnrollDebugLogger.info("plugin-wide")
+        } finally {
+            ReqnrollDebugLogger.removeConsoleSink(alphaSink)
+            ReqnrollDebugLogger.removeConsoleSink(betaSink)
+        }
+
+        assertEquals(listOf("alpha started", "alpha broken", "plugin-wide"), alphaSink.entries.map { it.second })
+        assertEquals(listOf("beta careful", "plugin-wide"), betaSink.entries.map { it.second })
+    }
+
+    @Test
+    fun `a project's sink replays only its own and plugin-wide history`() {
+        ReqnrollDebugLogger.clearConsoleHistoryForTests()
+        val alpha = fakeProject("alpha")
+        val beta = fakeProject("beta")
+        ReqnrollDebugLogger.info("plugin started")
+        ReqnrollDebugLogger.info("alpha server started", project = alpha)
+        ReqnrollDebugLogger.warn("beta server crashed", project = beta)
+        ReqnrollDebugLogger.info("alpha connected", project = alpha)
+
+        val alphaSink = RecordingSink()
+        val betaSink = RecordingSink()
+        ReqnrollDebugLogger.addConsoleSink(alphaSink, alpha)
+        ReqnrollDebugLogger.addConsoleSink(betaSink, beta)
+        ReqnrollDebugLogger.removeConsoleSink(alphaSink)
+        ReqnrollDebugLogger.removeConsoleSink(betaSink)
+
+        assertEquals(
+            listOf("plugin started", "alpha server started", "alpha connected"),
+            alphaSink.replayed.map { it.message },
+        )
+        assertEquals(listOf("plugin started", "beta server crashed"), betaSink.replayed.map { it.message })
+    }
+
+    @Test
+    fun `a sink registered without a project receives every project's entries`() {
+        ReqnrollDebugLogger.clearConsoleHistoryForTests()
+        val alpha = fakeProject("alpha")
+        ReqnrollDebugLogger.info("alpha old", project = alpha)
+
+        val sink = RecordingSink()
+        ReqnrollDebugLogger.addConsoleSink(sink)
+        try {
+            ReqnrollDebugLogger.info("alpha new", project = alpha)
+        } finally {
+            ReqnrollDebugLogger.removeConsoleSink(sink)
+        }
+
+        assertEquals(listOf("alpha old"), sink.replayed.map { it.message })
+        assertEquals(listOf("alpha new"), sink.entries.map { it.second })
+    }
+
+    @Test
+    fun `entries record whether they belong to a project`() {
+        val alpha = fakeProject("alpha")
+        ReqnrollDebugLogger.clearConsoleHistoryForTests()
+        ReqnrollDebugLogger.warn("mine", project = alpha)
+        ReqnrollDebugLogger.warn("plugin-wide")
+
+        val sink = RecordingSink()
+        ReqnrollDebugLogger.addConsoleSink(sink, alpha)
+        ReqnrollDebugLogger.removeConsoleSink(sink)
+
+        assertEquals(listOf("mine" to true, "plugin-wide" to false), sink.replayed.map { it.message to it.hasProject })
+    }
+
+    @Test
+    fun `isVisibleTo shows plugin-wide entries everywhere and project entries only to that project`() {
+        val alpha = fakeProject("alpha")
+        val beta = fakeProject("beta")
+        val now = Instant.now()
+        val pluginWide = ReqnrollConsoleEntry(now, "Info", "x", null)
+        val alphaEntry = ReqnrollConsoleEntry(now, "Info", "x", null, alpha)
+
+        assertTrue(pluginWide.isVisibleTo(alpha))
+        assertTrue(pluginWide.isVisibleTo(null))
+        assertTrue(alphaEntry.isVisibleTo(alpha))
+        assertTrue(alphaEntry.isVisibleTo(null))
+        assertFalse(alphaEntry.isVisibleTo(beta))
     }
 
     @Test

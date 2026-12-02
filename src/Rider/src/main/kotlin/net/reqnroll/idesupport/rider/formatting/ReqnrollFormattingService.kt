@@ -5,6 +5,7 @@ import com.intellij.formatting.service.AsyncFormattingRequest
 import com.intellij.formatting.service.FormattingService
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiFile
 import net.reqnroll.idesupport.rider.actions.ReqnrollNotify
 import net.reqnroll.idesupport.rider.isFeatureExtension
@@ -61,7 +62,7 @@ class ReqnrollFormattingService : AsyncDocumentFormattingService() {
                         !settings.useTabCharacter(fileType),
                     )
                     when (outcome) {
-                        is FormatOutcome.Edits -> request.onTextReady(applyEdits(original, outcome))
+                        is FormatOutcome.Edits -> request.onTextReady(applyEdits(project, original, outcome))
                         is FormatOutcome.Rejected -> {
                             if (ExplicitReformatTracker.instance.consume(file.path)) {
                                 ApplicationManager.getApplication().invokeLater {
@@ -70,7 +71,7 @@ class ReqnrollFormattingService : AsyncDocumentFormattingService() {
                                 }
                             } else {
                                 ReqnrollDebugLogger.info(
-                                    "Reformat Code: rejected by server on an implicit trigger, not shown: ${outcome.message}")
+                                    "Reformat Code: rejected by server on an implicit trigger, not shown: ${outcome.message}", project = project)
                             }
                             request.onTextReady(original)
                         }
@@ -79,17 +80,17 @@ class ReqnrollFormattingService : AsyncDocumentFormattingService() {
                 } catch (ex: ProcessCanceledException) {
                     throw ex
                 } catch (ex: Exception) {
-                    ReqnrollDebugLogger.warn("Reformat Code: failed", ex)
+                    ReqnrollDebugLogger.warn("Reformat Code: failed", ex, project = project)
                     request.onTextReady(original)
                 }
             }
         }
     }
 
-    private fun applyEdits(original: String, outcome: FormatOutcome.Edits): String {
+    private fun applyEdits(project: Project, original: String, outcome: FormatOutcome.Edits): String {
         // Pure string splice: this runs on a coroutine worker, where the platform Document helper asserts the EDT.
         return TextEditApplier.apply(original, outcome.edits) ?: run {
-            ReqnrollDebugLogger.warn("Reformat Code: the server's edits could not be applied; leaving the text unchanged")
+            ReqnrollDebugLogger.warn("Reformat Code: the server's edits could not be applied; leaving the text unchanged", project = project)
             original
         }
     }

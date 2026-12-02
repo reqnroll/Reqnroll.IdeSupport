@@ -7,6 +7,7 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.wm.IdeFocusManager
 import com.intellij.openapi.wm.ToolWindow
 import net.reqnroll.idesupport.rider.logging.ReqnrollConsoleEntry
 import net.reqnroll.idesupport.rider.logging.ReqnrollConsoleSink
@@ -25,15 +26,21 @@ import javax.swing.JComponent
  * reach a [ReqnrollConsoleSink] — see that method's doc comment for the "lifecycle + command
  * outcome, not per-request chatter" bar (matching the VS side) driving which call sites
  * use which level.
+ *
+ * Each open solution has its own panel, registered for its own project, so it shows only that
+ * project's entries plus plugin-wide ones (see [ReqnrollDebugLogger.addConsoleSink]).
  */
-class ReqnrollConsolePanel(project: Project, private val toolWindow: ToolWindow) : Disposable, ReqnrollConsoleSink {
+class ReqnrollConsolePanel(
+    private val project: Project,
+    private val toolWindow: ToolWindow,
+) : Disposable, ReqnrollConsoleSink {
     private val console: ConsoleView = TextConsoleBuilderFactory.getInstance().createBuilder(project).console
 
     val component: JComponent get() = console.component
 
     init {
         Disposer.register(this, console)
-        ReqnrollDebugLogger.addConsoleSink(this)
+        ReqnrollDebugLogger.addConsoleSink(this, project)
     }
 
     override fun dispose() {
@@ -42,12 +49,14 @@ class ReqnrollConsolePanel(project: Project, private val toolWindow: ToolWindow)
 
     /** [ReqnrollDebugLogger] callback — may arrive on any thread, so printing is always dispatched to the EDT. */
     override fun accept(entry: ReqnrollConsoleEntry, isReplay: Boolean) {
-        val (timestamp, level, message, throwable) = entry
+        val timestamp = entry.timestamp
+        val level = entry.level
+        val throwable = entry.throwable
         ApplicationManager.getApplication().invokeLater {
             if (Disposer.isDisposed(toolWindow.disposable)) return@invokeLater
 
             val contentType = contentTypeForLevel(level)
-            console.print("${ReqnrollDebugLogger.formatLine(timestamp, level, message)}\n", contentType)
+            console.print("${ReqnrollDebugLogger.formatLine(timestamp, level, entry.message)}\n", contentType)
             if (throwable != null) {
                 console.print(
                     throwable.stackTraceToString().trimEnd().prependIndent("    ") + "\n",
@@ -55,16 +64,36 @@ class ReqnrollConsolePanel(project: Project, private val toolWindow: ToolWindow)
                 )
             }
 
-            // Warning-or-worse auto-activates the tool window, matching VsOutputPaneLogger's
-            // ShouldActivate on the VS side and VS Code's autoShowOnWarnOrError — a plain
-            // Info entry (e.g. "LSP client connected") is written but doesn't steal focus.
-            // Replayed history never activates: the window is already being opened or restored,
-            // and an old warning shouldn't pull focus.
-            if (!isReplay && level != "Info") {
+            if (shouldActivate(level, isReplay, entry.hasProject) { isFocusedWindow() }) {
                 toolWindow.activate(null)
             }
         }
     }
+
+    /** True when the IDE frame that last had focus is this panel's project's window. Must run on the EDT. */
+    private fun isFocusedWindow(): Boolean =
+        IdeFocusManager.getGlobalInstance().lastFocusedFrame?.project === project
+}
+
+/**
+ * Whether a console entry brings the tool window to the front. Warning-or-worse does, matching
+ * VsOutputPaneLogger's ShouldActivate on the VS side and VS Code's autoShowOnWarnOrError; a plain
+ * Info entry (e.g. "LSP client connected") is written but doesn't steal focus. Replayed history
+ * never does: the window is already being opened or restored, and an old warning shouldn't pull focus.
+ *
+ * The panel only receives its own project's entries and plugin-wide ones. Its own project's
+ * warnings bring it forward. A plugin-wide warning reaches every open solution's panel, so only
+ * the one in the focused window comes forward ([isFocusedWindow] is asked only in that case).
+ * A top-level function so it is unit-testable without a live `Project`/`ToolWindow`.
+ */
+internal fun shouldActivate(
+    level: String,
+    isReplay: Boolean,
+    hasProject: Boolean,
+    isFocusedWindow: () -> Boolean,
+): Boolean {
+    if (isReplay || (level != "Warning" && level != "Error")) return false
+    return hasProject || isFocusedWindow()
 }
 
 /**

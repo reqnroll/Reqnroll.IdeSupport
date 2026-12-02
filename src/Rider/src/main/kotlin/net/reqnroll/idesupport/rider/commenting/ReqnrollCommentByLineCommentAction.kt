@@ -61,7 +61,7 @@ class ReqnrollCommentByLineCommentAction : CommentByLineCommentAction() {
         val (startLine, endLine) = selectionLines(editor)
 
         ReqnrollDebugLogger.info(
-            "ReqnrollCommentByLineCommentAction: invoked for $uri, lines [$startLine..$endLine]")
+            "ReqnrollCommentByLineCommentAction: invoked for $uri, lines [$startLine..$endLine]", project = project)
 
         // ReqnrollRequestSender.toggleComment blocks the calling thread — actionPerformed() runs on
         // the EDT, so the request itself must run on a background thread, matching every other
@@ -72,7 +72,7 @@ class ReqnrollCommentByLineCommentAction : CommentByLineCommentAction() {
         ApplicationManager.getApplication().executeOnPooledThread {
             val outcome = ReqnrollRequestSender.toggleComment(project, uri, startLine, endLine)
             ReqnrollDebugLogger.info(
-                "ReqnrollCommentByLineCommentAction: toggleComment outcome=$outcome")
+                "ReqnrollCommentByLineCommentAction: toggleComment outcome=$outcome", project = project)
             if (outcome is ToggleCommentOutcome.Rejected) {
                 ApplicationManager.getApplication().invokeLater {
                     if (!project.isDisposed) {

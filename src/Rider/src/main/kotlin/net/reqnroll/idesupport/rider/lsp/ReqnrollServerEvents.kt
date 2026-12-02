@@ -53,7 +53,7 @@ class ReqnrollServerEvents(private val project: Project) : LspServerListener {
                 try {
                     onReady(describeExit(ReqnrollServerProcessTracker.EXIT_DETAILS_TIMEOUT_MS))
                 } catch (e: Exception) {
-                    ReqnrollDebugLogger.error("ReqnrollServerEvents: reporting the server exit failed", e)
+                    ReqnrollDebugLogger.error("ReqnrollServerEvents: reporting the server exit failed", e, project = project)
                 }
             }
         },
@@ -100,7 +100,7 @@ class ReqnrollServerEvents(private val project: Project) : LspServerListener {
         } catch (e: ProcessCanceledException) {
             throw e
         } catch (e: Exception) {
-            ReqnrollDebugLogger.error("ReqnrollServerEvents: reporting the server start failed", e)
+            ReqnrollDebugLogger.error("ReqnrollServerEvents: reporting the server start failed", e, project = project)
         }
         // Returns at once, for the same reason.
         runningSubscribers.notifyRunning()
@@ -120,7 +120,7 @@ class ReqnrollServerEvents(private val project: Project) : LspServerListener {
      */
     private fun scheduleRestart() {
         if (!restartPolicy.tryAcquire()) {
-            ReqnrollDebugLogger.warn("ReqnrollServerEvents: server crashed again too soon; not restarting automatically")
+            ReqnrollDebugLogger.warn("ReqnrollServerEvents: server crashed again too soon; not restarting automatically", project = project)
             return
         }
         AppExecutorUtil.getAppScheduledExecutorService().schedule({
@@ -129,7 +129,7 @@ class ReqnrollServerEvents(private val project: Project) : LspServerListener {
                     LspServerManager.getInstance(project).stopAndRestartIfNeeded(ReqnrollLspServerSupportProvider::class.java)
                 }
             } catch (e: Exception) {
-                ReqnrollDebugLogger.error("ReqnrollServerEvents: automatic server restart failed", e)
+                ReqnrollDebugLogger.error("ReqnrollServerEvents: automatic server restart failed", e, project = project)
             }
         }, RESTART_DELAY_MS, TimeUnit.MILLISECONDS)
     }

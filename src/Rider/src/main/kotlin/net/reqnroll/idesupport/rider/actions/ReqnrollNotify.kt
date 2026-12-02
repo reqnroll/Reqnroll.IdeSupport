@@ -13,12 +13,12 @@ import net.reqnroll.idesupport.rider.logging.ReqnrollDebugLogger
  */
 object ReqnrollNotify {
     fun info(project: Project, message: String, title: String) {
-        ReqnrollDebugLogger.info("$title: $message")
+        ReqnrollDebugLogger.info("$title: $message", project = project)
         Messages.showInfoMessage(project, message, title)
     }
 
     fun warn(project: Project, message: String, title: String) {
-        ReqnrollDebugLogger.warn("$title: $message")
+        ReqnrollDebugLogger.warn("$title: $message", project = project)
         Messages.showWarningDialog(project, message, title)
     }
 
@@ -28,12 +28,12 @@ object ReqnrollNotify {
      * rejections are presented in Rider; must be called on the EDT.
      */
     fun editRejected(project: Project, message: String, title: String) {
-        ReqnrollDebugLogger.info("$title: rejected by server: $message")
+        ReqnrollDebugLogger.info("$title: rejected by server: $message", project = project)
         Messages.showWarningDialog(project, message, title)
     }
 
     fun error(project: Project, message: String, title: String) {
-        ReqnrollDebugLogger.error("$title: $message")
+        ReqnrollDebugLogger.error("$title: $message", project = project)
         Messages.showErrorDialog(project, message, title)
     }
 }

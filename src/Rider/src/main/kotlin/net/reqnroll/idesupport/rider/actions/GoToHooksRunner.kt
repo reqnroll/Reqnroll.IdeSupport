@@ -36,7 +36,7 @@ object GoToHooksRunner {
         ownLevelOnly: Boolean = false, alwaysShowPicker: Boolean = false,
         source: String = RiderTelemetryTransmitter.GO_TO_HOOK_SOURCE_COMMAND,
     ) {
-        ReqnrollDebugLogger.info("GoToHooksRunner: invoked for $uri at $line:$character")
+        ReqnrollDebugLogger.info("GoToHooksRunner: invoked for $uri at $line:$character", project = project)
 
         // A genuine navigation -- GoToHooksAction and the hook-count lens click are its only callers, and Rider's own
         // hook-count CodeVision lens resolves its counts without ever calling reqnroll/findHooks,
@@ -49,7 +49,7 @@ object GoToHooksRunner {
             override fun run(indicator: ProgressIndicator) {
                 val result = ReqnrollRequestSender.findHooks(project, uri, line, character, ownLevelOnly)
                 ReqnrollDebugLogger.info(
-                    "GoToHooksRunner: ${result.valueOrNull()?.hooks?.size?.let { "$it hook(s) returned" } ?: "no answer: $result"}")
+                    "GoToHooksRunner: ${result.valueOrNull()?.hooks?.size?.let { "$it hook(s) returned" } ?: "no answer: $result"}", project = project)
                 ApplicationManager.getApplication().invokeLater {
                     if (project.isDisposed) return@invokeLater
                     showResult(project, result, alwaysShowPicker)
