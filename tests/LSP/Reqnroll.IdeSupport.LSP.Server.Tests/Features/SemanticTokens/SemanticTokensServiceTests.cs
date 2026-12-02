@@ -93,7 +93,7 @@ public class SemanticTokenServiceTests
         var tag = new IdeSupportTag(IdeSupportTagTypes.DefinitionLineKeyword, range);
 
         var buf = new DocumentBuffer(FeatureUri, 2, snapshot.GetText());
-        buf = buf with { Tags = new[] { tag } };
+        buf = buf.WithTags(new[] { tag }, buf.TagsStamp);
         SetupBuffer(buf);
 
         var sut = CreateSut();
@@ -110,7 +110,7 @@ public class SemanticTokenServiceTests
         var tag = new IdeSupportTag(IdeSupportTagTypes.StepKeyword, range);
 
         var buf = new DocumentBuffer(FeatureUri, 3, snapshot.GetText());
-        buf = buf with { Tags = new[] { tag } };
+        buf = buf.WithTags(new[] { tag }, buf.TagsStamp);
         SetupBuffer(buf);
 
         var sut = CreateSut();
@@ -129,7 +129,7 @@ public class SemanticTokenServiceTests
     }
 
     private static DocumentBuffer BufferWith(DerivationStamp stamp, string text = "Feature: Test\n") =>
-        new DocumentBuffer(FeatureUri, 1, text, OneKeywordTag(text), Generation: stamp.ContentGeneration, TagsStamp: stamp);
+        new DocumentBuffer(FeatureUri, 1, text, OneKeywordTag(text), generation: stamp.ContentGeneration, tagsStamp: stamp);
 
     [Fact]
     public async Task Tokens_are_served_from_the_cache_for_the_same_stamp_whatever_client_version_asks()
@@ -196,7 +196,7 @@ public class SemanticTokenServiceTests
         cached!.Data.Should().NotBeEmpty();
 
         // An edit clears the buffer's tags until the parse lands.
-        SetupBuffer(new DocumentBuffer(FeatureUri, 2, "Feature: Test\n", Tags: null, Generation: 5));
+        SetupBuffer(new DocumentBuffer(FeatureUri, 2, "Feature: Test\n", tags: null, generation: 5));
         var duringParse = await sut.GetSemanticTokensAsync(FeatureUri, 1);
 
         duringParse!.Data.Should().BeEmpty("the cached tokens describe text the document no longer has");
@@ -233,7 +233,7 @@ public class SemanticTokenServiceTests
         var header2 = new IdeSupportTag(IdeSupportTagTypes.DataTableHeader,
             new GherkinRange(snapshot, header2Start, "col2".Length));
 
-        var buf = new DocumentBuffer(FeatureUri, 5, text) with { Tags = new[] { tableTag, header1, header2 } };
+        var buf = new DocumentBuffer(FeatureUri, 5, text, new[] { tableTag, header1, header2 });
         SetupBuffer(buf);
 
         var sut = CreateSut();
@@ -263,7 +263,7 @@ public class SemanticTokenServiceTests
         var tag1 = new IdeSupportTag(IdeSupportTagTypes.DefinitionLineKeyword, new GherkinRange(snapshot, firstOffset, 7));
         var tag2 = new IdeSupportTag(IdeSupportTagTypes.DefinitionLineKeyword, new GherkinRange(snapshot, lastOffset, 7));
 
-        var buf = new DocumentBuffer(FeatureUri, 1, snapshot.GetText()) with { Tags = new[] { tag1, tag2 } };
+        var buf = new DocumentBuffer(FeatureUri, 1, snapshot.GetText(), new[] { tag1, tag2 });
         SetupBuffer(buf);
 
         var sut = CreateSut();
@@ -288,7 +288,7 @@ public class SemanticTokenServiceTests
         var offset = text.IndexOf("Given x", StringComparison.Ordinal);
         var tag = new IdeSupportTag(IdeSupportTagTypes.DefinitionLineKeyword, new GherkinRange(snapshot, offset, 7));
 
-        var buf = new DocumentBuffer(FeatureUri, 1, snapshot.GetText()) with { Tags = new[] { tag } };
+        var buf = new DocumentBuffer(FeatureUri, 1, snapshot.GetText(), new[] { tag });
         SetupBuffer(buf);
 
         var sut = CreateSut();

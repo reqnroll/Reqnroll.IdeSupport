@@ -4,24 +4,70 @@ using Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin;
 
 namespace Reqnroll.IdeSupport.LSP.Server.Documents;
 
-/// <summary>The in-memory snapshot of an open document's URI, version, text, and any cached Gherkin tags.</summary>
-/// <param name="Generation">
-/// The document's content generation (see <c>IDocumentGenerations</c>) when this text became the
-/// buffer. Unlike <paramref name="Version"/>, which the client assigns and restarts on reopen, it
-/// orders this text against every other text the server has seen for the document, open or closed.
-/// </param>
-/// <param name="TagsStamp">
-/// The versions of the inputs <paramref name="Tags"/> were derived from (text, project configuration,
-/// binding registry). Meaningful only while <paramref name="Tags"/> is not null; two tag sets with the
-/// same stamp were derived from the same inputs.
-/// </param>
-public record DocumentBuffer(
-    DocumentUri Uri,
-    int? Version,
-    string Text,
-    IReadOnlyCollection<IdeSupportTag>? Tags = null,
-    long Generation = 0,
-    DerivationStamp TagsStamp = default);
+/// <summary>
+/// The in-memory snapshot of an open document's URI, version, text, and any cached Gherkin tags.
+/// Immutable; equality is reference identity, so swapping one snapshot for another checks that the
+/// entry is still the same instance rather than comparing document text.
+/// </summary>
+public sealed class DocumentBuffer
+{
+    /// <summary>Creates a buffer snapshot.</summary>
+    /// <param name="uri">The document's URI.</param>
+    /// <param name="version">The client-assigned document version, if any.</param>
+    /// <param name="text">The full document text.</param>
+    /// <param name="tags">The cached Gherkin tags, or <see langword="null"/> when not yet computed.</param>
+    /// <param name="generation">See <see cref="Generation"/>.</param>
+    /// <param name="tagsStamp">See <see cref="TagsStamp"/>.</param>
+    public DocumentBuffer(
+        DocumentUri uri,
+        int? version,
+        string text,
+        IReadOnlyCollection<IdeSupportTag>? tags = null,
+        long generation = 0,
+        DerivationStamp tagsStamp = default)
+    {
+        Uri = uri;
+        Version = version;
+        Text = text;
+        Tags = tags;
+        Generation = generation;
+        TagsStamp = tagsStamp;
+    }
+
+    /// <summary>The document's URI.</summary>
+    public DocumentUri Uri { get; }
+
+    /// <summary>The client-assigned document version, if any.</summary>
+    public int? Version { get; }
+
+    /// <summary>The full document text.</summary>
+    public string Text { get; }
+
+    /// <summary>The cached Gherkin tags, or <see langword="null"/> when not yet computed for this text.</summary>
+    public IReadOnlyCollection<IdeSupportTag>? Tags { get; }
+
+    /// <summary>
+    /// The document's content generation (see <c>IDocumentGenerations</c>) when this text became the
+    /// buffer. Unlike <see cref="Version"/>, which the client assigns and restarts on reopen, it
+    /// orders this text against every other text the server has seen for the document, open or closed.
+    /// </summary>
+    public long Generation { get; }
+
+    /// <summary>
+    /// The versions of the inputs <see cref="Tags"/> were derived from (text, project configuration,
+    /// binding registry). Meaningful only while <see cref="Tags"/> is not null; two tag sets with the
+    /// same stamp were derived from the same inputs.
+    /// </summary>
+    public DerivationStamp TagsStamp { get; }
+
+    /// <summary>Returns a new buffer with the same URI, version, text and generation, carrying the given tags and stamp.</summary>
+    public DocumentBuffer WithTags(IReadOnlyCollection<IdeSupportTag>? tags, DerivationStamp tagsStamp)
+        => new(Uri, Version, Text, tags, Generation, tagsStamp);
+
+    /// <inheritdoc/>
+    public override string ToString()
+        => $"DocumentBuffer {{ Uri = {Uri}, Version = {Version}, Generation = {Generation}, TextLength = {Text.Length}, Tags = {Tags?.Count.ToString() ?? "null"} }}";
+}
 
 /// <summary>Tracks the live text and tag state of documents opened in the editor.</summary>
 public interface IDocumentBufferService
@@ -62,7 +108,7 @@ public class DocumentBufferService : IDocumentBufferService
     {
         // An update that carries an older generation than the buffer holds is dropped: two changes
         // to one document can reach here out of order, and the older text must not replace the newer.
-        var buffer = new DocumentBuffer(uri, version, text, Generation: generation);
+        var buffer = new DocumentBuffer(uri, version, text, generation: generation);
         _buffers.AddOrUpdate(
             uri.ToString(),
             buffer,
@@ -74,7 +120,8 @@ public class DocumentBufferService : IDocumentBufferService
     {
         // Update-only: a parse can finish after didClose has removed the buffer, and
         // re-creating it here would leave a ghost "open" document. TryUpdate only swaps in the
-        // tagged copy if the entry is still the one just read; retry if a concurrent
+        // tagged copy if the entry is still the one just read (DocumentBuffer compares by
+        // reference, so this is an identity check); retry if a concurrent
         // Update/UpdateTags replaced it, and give up once Remove has taken it away.
         // Likewise, tags computed from an older generation must not be attached to a newer
         // buffer: Update replaced the text (and cleared the tags) while the parse ran.
@@ -83,7 +130,7 @@ public class DocumentBufferService : IDocumentBufferService
         {
             if (existing.Generation != stamp.ContentGeneration)
                 return false;
-            if (_buffers.TryUpdate(key, existing with { Tags = tags, TagsStamp = stamp }, existing))
+            if (_buffers.TryUpdate(key, existing.WithTags(tags, stamp), existing))
                 return true;
         }
         return false;
