@@ -47,7 +47,7 @@ public sealed class GetTestOutcomeHandler
     /// <summary>Handles a <c>reqnroll/testOutcomes/getOutcome</c> request.</summary>
     public Task<GetTestOutcomeResponse> HandleAsync(GetTestOutcomeParams request, CancellationToken cancellationToken)
     {
-        using var _perf = _recorder.Measure(CustomLspMethodNames.ReqnrollGetTestOutcome);
+        using var _perf = _recorder.Measure(CustomLspMethodNames.ReqnrollTestOutcomesGetOutcome);
 
         try
         {

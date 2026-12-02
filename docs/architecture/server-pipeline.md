@@ -270,7 +270,7 @@ Rules:
    rely on the first one's handlers having finished. Await a call instead (rule 3).
 
 The `reqnroll/*` wire messages follow a separate convention. See
-[../LSP-Protocol-Extensions.md](../LSP-Protocol-Extensions.md).
+[../LSP-Protocol-Extensions.md §5](../LSP-Protocol-Extensions.md#5-naming-convention-for-reqnroll-methods).
 
 ## 7. Pitfalls and design decisions
 

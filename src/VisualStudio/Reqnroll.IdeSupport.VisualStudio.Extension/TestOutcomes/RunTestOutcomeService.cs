@@ -42,7 +42,7 @@ internal sealed class RunTestOutcomeService
         try
         {
             var result = await _pipe
-                .SendRequestToServerAsync(CustomLspMethodNames.ReqnrollRegisterTestRun, "{}", cancellationToken)
+                .SendRequestToServerAsync(CustomLspMethodNames.ReqnrollTestOutcomesRegisterRun, "{}", cancellationToken)
                 .ConfigureAwait(false);
 
             return MapRegistration(result as JObject);
@@ -70,7 +70,7 @@ internal sealed class RunTestOutcomeService
                 .Build();
 
             var result = await _pipe
-                .SendRequestToServerAsync(CustomLspMethodNames.ReqnrollGetTestOutcome, paramsJson, cancellationToken)
+                .SendRequestToServerAsync(CustomLspMethodNames.ReqnrollTestOutcomesGetOutcome, paramsJson, cancellationToken)
                 .ConfigureAwait(false);
 
             return MapOutcome(result as JObject);

@@ -6,7 +6,6 @@ public static class InternalLspMethodNames
     // ── Internal Pipeline Operations (not on the wire; perf-recorder labels only) ──
     /// <summary>Internal perf-recorder label for binding-registry reconciliation after a connector update.</summary>
     public const string InternalBindingRegistryReconcile = "internal/bindingRegistryReconcile";
-    /// <summary>Internal perf-recorder label for reconciliation triggered by a <c>reqnroll.json</c> change.</summary>
     /// <summary>Internal perf-recorder label for a debounced feature-file rescan.</summary>
     public const string InternalFeatureRescan = "internal/featureRescan";
     /// <summary>
@@ -16,4 +15,10 @@ public static class InternalLspMethodNames
     /// its own label its cost would not appear anywhere.
     /// </summary>
     public const string InternalRenamePostResponseApply = "internal/renamePostResponseApply";
+    /// <summary>
+    /// Perf-recorder label for <see cref="Features.TestOutcomes.TestOutcomeTcpListener"/>'s NDJSON ingestion
+    /// of one test run, timed from the connection hello to <c>runComplete</c>. Not a wire method. The value
+    /// keeps its <c>reqnroll/</c> form because the operation-latency telemetry queries filter on it.
+    /// </summary>
+    public const string TestOutcomesIngestRun = "reqnroll/testOutcomes/ingestRun";
 }

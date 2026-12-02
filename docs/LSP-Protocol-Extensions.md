@@ -77,6 +77,10 @@ these DTOs don't implement OmniSharp's `IRequest` marker interfaces).
 are `ITableDataSource.SourceTypeIdentifier` values for VS's Find Results window — internal VS
 plumbing, never serialized over LSP.
 
+`"reqnroll/testOutcomes/ingestRun"` is a perf-recorder label (`InternalLspMethodNames.TestOutcomesIngestRun`)
+for ingesting one test run. It is never sent over LSP. It keeps the `reqnroll/` form because the operation-latency
+telemetry queries filter on it.
+
 ## 2. Standard LSP messages carrying custom content
 
 Apart from one Visual Studio field (below), no standard request/response DTO has extra top-level
@@ -211,17 +215,50 @@ F2-hijacking concern, but it means "extends `TextDocumentPositionParams` with
 
 When adding a `reqnroll/*` method:
 
-1. Add the constant to [`CustomLspMethodNames.cs`](../src/Core/Reqnroll.IdeSupport.Common/Lsp/CustomLspMethodNames.cs)
+1. Name it by the convention in §5.
+2. Add the constant to [`CustomLspMethodNames.cs`](../src/Core/Reqnroll.IdeSupport.Common/Lsp/CustomLspMethodNames.cs)
    under the "Custom Reqnroll Extensions" section, with an XML-doc `<c>...</c>` reference to the
    literal (existing entries follow this pattern).
-2. Register it in [`LanguageServerOptionsExtensions.cs`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Hosting/LanguageServerOptionsExtensions.cs)
+3. Register it in [`LanguageServerOptionsExtensions.cs`](../src/LSP/Reqnroll.IdeSupport.LSP.Server/Hosting/LanguageServerOptionsExtensions.cs)
    via `OnRequest`/`OnNotification`. Name the handler after the message it carries, not the
    pipeline role it plays — matches the existing handler names in `Features/*`.
-3. Add the matching entry to VS Code's `ReqnrollMethods` in
+4. Add the matching entry to VS Code's `ReqnrollMethods` in
    [`lspMethods.ts`](../src/VSCode/src/lsp/lspMethods.ts) — its own doc comment says to keep the
    two lists in sync.
-4. Add the matching `@JsonRequest`/`@JsonNotification` method to Rider's
+5. Add the matching `@JsonRequest`/`@JsonNotification` method to Rider's
    [`ReqnrollLanguageServer.kt`](../src/Rider/src/main/kotlin/net/reqnroll/idesupport/rider/lsp/protocol/ReqnrollLanguageServer.kt).
-5. If VS needs it, add the string literal at the relevant VS extension call site (VS has no
+6. If VS needs it, add the string literal at the relevant VS extension call site (VS has no
    generated/typed protocol interface — see §1's client-coverage note).
-6. Update this doc's tables.
+7. Update this doc's tables.
+
+## 5. Naming convention for `reqnroll/*` methods
+
+The name says what the message is, from the point of view of its receiver. The convention for the server's internal
+notifications (cause, effect, command) is a separate one, in
+[architecture/server-pipeline.md §6.6](architecture/server-pipeline.md).
+
+| Kind | Form | Examples |
+|---|---|---|
+| Request (either direction) | A verb plus what the response holds: `find*`, `resolve*`, `get*` | `findStepUsages`, `resolveTestTargets`, `testOutcomes/getOutcome` |
+| Client → server notification | A past-tense fact about IDE state. The server decides what to do about it | `projectLoaded`, `projectFiles`, `documentActivated`, `renameApplied` |
+| Server → client notification that the client carries out | An imperative | `refreshCodeLens`, `copyToClipboard` |
+| Server → client notification that pushes state | A noun for the payload, or a past-tense fact | `semanticTokens`, `logMessage`, `testOutcomes/changed`, `renameNotApplied` |
+
+- **Sub-namespaces.** A group of three or more methods that serve one feature gets its own segment, like
+  `reqnroll/testOutcomes/*`. Single methods stay directly under `reqnroll/`. Inside a sub-namespace the method name
+  does not repeat the group (`testOutcomes/changed`, not `testOutcomes/testOutcomesChanged`).
+- **No `reqnroll` inside the name.** The prefix already says it.
+- **Constants.** In `CustomLspMethodNames`, a constant is `Reqnroll` followed by the PascalCase segments of the wire
+  name (`reqnroll/testOutcomes/registerRun` → `ReqnrollTestOutcomesRegisterRun`).
+- **Wire names do not change lightly.** Renaming a method breaks the Visual Studio, VS Code and Rider clients at
+  once, so new methods follow the convention but existing ones are not renamed to fit it.
+
+Existing methods that do not fit, kept for compatibility:
+
+- `reqnroll/selectRenameTarget` (client → server) is phrased as a command. By the convention it would be a fact such
+  as `renameTargetSelected`.
+- `reqnroll/reqnrollProjectDetected` repeats `reqnroll`. Its constant is `ReqnrollProjectDetected` rather than the
+  rule's `ReqnrollReqnrollProjectDetected`.
+- `reqnroll/documentSymbolHierarchical` is named for the response's shape, not its content.
+- `reqnroll/testOutcomes/registerRun` is a command-style request. It returns the run registration, so
+  `registerRun` is accepted as "a verb plus what it returns".

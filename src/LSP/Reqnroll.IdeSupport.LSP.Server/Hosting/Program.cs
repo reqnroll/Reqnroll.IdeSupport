@@ -568,8 +568,8 @@ public class Program
                 response.Capabilities.ExtensionData["reqnrollTestOutcomesProvider"] = JObject.FromObject(
                     new ReqnrollTestOutcomesOptions
                     {
-                        RegisterRunMethod = CustomLspMethodNames.ReqnrollRegisterTestRun,
-                        GetOutcomeMethod = CustomLspMethodNames.ReqnrollGetTestOutcome,
+                        RegisterRunMethod = CustomLspMethodNames.ReqnrollTestOutcomesRegisterRun,
+                        GetOutcomeMethod = CustomLspMethodNames.ReqnrollTestOutcomesGetOutcome,
                         ChangedNotification = CustomLspMethodNames.ReqnrollTestOutcomesChanged,
                     });
             }

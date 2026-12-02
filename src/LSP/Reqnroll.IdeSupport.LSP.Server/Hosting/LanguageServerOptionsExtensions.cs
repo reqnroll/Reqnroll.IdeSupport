@@ -214,11 +214,11 @@ public static class LanguageServerOptionsExtensions
         // registration and outcome lookup are custom requests any IDE's
         // glue component can call the same way.
         options.OnRequest<RegisterTestRunParams, RegisterTestRunResponse>(
-            CustomLspMethodNames.ReqnrollRegisterTestRun,
+            CustomLspMethodNames.ReqnrollTestOutcomesRegisterRun,
             (request, ct) => resolver.Get<RegisterTestRunHandler>().HandleAsync(request, ct));
 
         options.OnRequest<GetTestOutcomeParams, GetTestOutcomeResponse>(
-            CustomLspMethodNames.ReqnrollGetTestOutcome,
+            CustomLspMethodNames.ReqnrollTestOutcomesGetOutcome,
             (request, ct) => resolver.Get<GetTestOutcomeHandler>().HandleAsync(request, ct));
 
         // A single manual registration handles textDocument/codeLens for every lens kind:
