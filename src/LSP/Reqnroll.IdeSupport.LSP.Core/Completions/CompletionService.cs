@@ -112,7 +112,7 @@ public sealed class CompletionService : ICompletionService
         Func<ProjectStepDefinitionBinding, int> usageCounter,
         ICompletionMatcher                      matcher)
     {
-        if (registry == ProjectBindingRegistry.Invalid)
+        if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid))
             return CompletionResult.Empty;
 
         var sampler = new StepDefinitionSampler();

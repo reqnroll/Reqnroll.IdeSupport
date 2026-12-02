@@ -138,7 +138,7 @@ public sealed class BindingRegistryProviderRouter : IProjectBindingRegistryLooku
         {
             if (!_entries.TryGetValue(project, out var entry)) continue;
             var registry = entry.Provider.Current;
-            if (registry == ProjectBindingRegistry.Invalid) continue;
+            if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid)) continue;
             foreach (var sd in registry.StepDefinitions)
             {
                 if (sd.Implementation?.SourceLocation == null) continue;
@@ -170,7 +170,7 @@ public sealed class BindingRegistryProviderRouter : IProjectBindingRegistryLooku
         foreach (var (_, owner, registry) in GetAllRegistries())
         {
             if (expanded.Contains(owner)) continue;
-            if (registry == ProjectBindingRegistry.Invalid) continue;
+            if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid)) continue;
 
             var reportsAny = false;
             foreach (var sd in registry.StepDefinitions)
@@ -195,7 +195,7 @@ public sealed class BindingRegistryProviderRouter : IProjectBindingRegistryLooku
     private static HashSet<BindingId> CollectFileBindingIds(ProjectBindingRegistry registry, string filePath)
     {
         var ids = new HashSet<BindingId>();
-        if (registry == ProjectBindingRegistry.Invalid)
+        if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid))
             return ids;
 
         foreach (var binding in registry.StepDefinitions)

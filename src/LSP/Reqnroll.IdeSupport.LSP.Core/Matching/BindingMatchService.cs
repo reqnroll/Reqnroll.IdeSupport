@@ -237,9 +237,8 @@ public sealed class BindingMatchService : IBindingMatchService
         _sync.EnterWriteLock();
         try
         {
-            foreach (var key in _cache.Keys.Where(k =>
-                string.Equals(k.Owner.ProjectFile, owner.ProjectFile, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(k.Owner.Tfm,         owner.Tfm,         StringComparison.OrdinalIgnoreCase)).ToList())
+            // ProjectOwner equality is case-insensitive, the same rule the cache keys use.
+            foreach (var key in _cache.Keys.Where(k => k.Owner == owner).ToList())
             {
                 if (_cache.TryRemove(key, out var removed))
                     RemoveFromReverseIndex(key, removed);
@@ -601,8 +600,7 @@ public sealed class BindingMatchService : IBindingMatchService
     {
         foreach (var f in filter)
         {
-            if (string.Equals(f.ProjectFile, owner.ProjectFile, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(f.Tfm,         owner.Tfm,         StringComparison.OrdinalIgnoreCase))
+            if (f == owner)
                 return true;
         }
         return false;

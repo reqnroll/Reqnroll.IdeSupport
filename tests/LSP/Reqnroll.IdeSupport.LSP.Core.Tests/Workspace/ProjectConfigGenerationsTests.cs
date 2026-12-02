@@ -36,6 +36,17 @@ public class ProjectConfigGenerationsTests
     }
 
     [Fact]
+    public void A_project_path_or_tfm_with_different_casing_shares_one_generation()
+    {
+        var sut = new ProjectConfigGenerations();
+
+        sut.Bump(ProjectA);
+        sut.Bump(new ProjectOwner(@"C:\PROJ\a.CSPROJ", "NET10.0"));
+
+        sut.Current(ProjectA).Should().Be(2);
+    }
+
+    [Fact]
     public async Task Concurrent_bumps_never_lose_an_increment()
     {
         var sut = new ProjectConfigGenerations();

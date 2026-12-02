@@ -85,6 +85,6 @@ internal static class BindingSourceConsumers
             return null;
 
         var registry = provider.Current;
-        return registry == ProjectBindingRegistry.Invalid ? null : registry;
+        return ReferenceEquals(registry, ProjectBindingRegistry.Invalid) ? null : registry;
     }
 }

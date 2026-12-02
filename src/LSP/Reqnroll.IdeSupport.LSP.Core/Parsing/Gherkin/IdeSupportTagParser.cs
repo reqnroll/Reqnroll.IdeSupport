@@ -177,7 +177,7 @@ public class IdeSupportTagParser : IIdeSupportTagParser
 
             if (scenarioDefinition is ScenarioOutline) AddPlaceholderTags(fileSnapshot, stepTag, step);
 
-            if (bindingRegistry == ProjectBindingRegistry.Invalid)
+            if (ReferenceEquals(bindingRegistry, ProjectBindingRegistry.Invalid))
                 continue;
 
             var match = bindingRegistry.MatchStep(step, scenarioDefinitionTag);
@@ -195,7 +195,7 @@ public class IdeSupportTagParser : IIdeSupportTagParser
                         IdeSupportTagTypes.ScenarioOutlinePlaceholder);
             }
 
-        if (scenarioDefinition is Scenario scenario && bindingRegistry != ProjectBindingRegistry.Invalid)
+        if (scenarioDefinition is Scenario scenario && !ReferenceEquals(bindingRegistry, ProjectBindingRegistry.Invalid))
         {
             var match = bindingRegistry.MatchScenarioToHooks(scenario, scenarioDefinitionTag);
             if (match.HasHooks)

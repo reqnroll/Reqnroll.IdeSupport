@@ -406,7 +406,7 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
                 $"Using {addedStepDefinitions} step definition(s) and {addedHooks} hook(s) found in the " +
                 "project's source files instead. Bindings declared in referenced assemblies are not " +
                 "available until discovery from the compiled assembly succeeds.";
-        else if (current != ProjectBindingRegistry.Invalid && (current.StepDefinitions.Length > 0 || current.Hooks.Length > 0))
+        else if (!ReferenceEquals(current, ProjectBindingRegistry.Invalid) && (current.StepDefinitions.Length > 0 || current.Hooks.Length > 0))
             outcome =
                 $"Keeping the {current.StepDefinitions.Length} step definition(s) and {current.Hooks.Length} " +
                 "hook(s) found earlier.";
