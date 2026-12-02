@@ -32,8 +32,10 @@ public class MarkDownTextBlock : RichTextBox
         markDownText = markDownText.Replace("\r\n", "\n");
 
         var paragraphs = Regex.Split(markDownText, @"\s*\n\s*(\n\s*)+").Where(p => !string.IsNullOrWhiteSpace(p));
+        // A list item ("* " or "- ") runs on over the following lines until a line that starts another
+        // list item or a heading.
         var specialParagraphRe =
-            new Regex(@"^\s*(?:(?<headline>#+)\s*(?<text>.*)|(?<list>[\*\-]\s)\s*(?<text>.*(\n\s*[^\*].*)*))");
+            new Regex(@"^\s*(?:(?<headline>#+)\s*(?<text>.*)|(?<list>[\*\-]\s)\s*(?<text>.*(\n(?!\s*(?:\*|-\s|#+\s))\s*.*)*))");
 
         FlowDocument document = new FlowDocument();
         SetFlowDocumentStyles(document, fontSize);
@@ -45,7 +47,8 @@ public class MarkDownTextBlock : RichTextBox
             while (specialParagraphMatch.Success)
             {
                 var text = specialParagraphMatch.Groups["text"].Value;
-                text = Regex.Replace(text, @"#(?<number>\d+)", m => $"[#{m.Groups["number"].Value}]({IssueUrlTemplate}{m.Groups["number"].Value})");
+                // A bare "#123" becomes a link to the issue; one that is already a link's text ("[#123](…)") is left as it is.
+                text = Regex.Replace(text, @"(?<![\[\w])#(?<number>\d+)(?![\]\d])", m => $"[#{m.Groups["number"].Value}]({IssueUrlTemplate}{m.Groups["number"].Value})");
                 if (specialParagraphMatch.Groups["headline"].Success)
                 {
                     var headingLevel = specialParagraphMatch.Groups["headline"].Length;
