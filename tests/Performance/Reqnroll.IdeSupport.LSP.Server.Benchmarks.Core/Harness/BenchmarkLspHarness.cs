@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -158,7 +159,7 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
                 return Task.CompletedTask;
             });
             // Unlike the two above, workspace/codeLens/refresh is not capability-gated — the server
-            // sends it unconditionally (see BindingRegistryChangedHandler.RequestCodeLensRefreshAsync),
+            // sends it unconditionally (see CodeLensRefreshRequester),
             // so no ClientCapabilities.Workspace.CodeLens advertisement is needed for this to fire.
             options.OnRequest(LspStandardMethodNames.WorkspaceCodeLensRefresh, (CancellationToken _) =>
             {
@@ -221,7 +222,7 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
     /// running against an empty registry.
     /// </summary>
     public void SendCorpusProjectLoaded(string corpusRoot, string corpusAssemblyPath) =>
-        Client.SendNotification("reqnroll/projectLoaded", new
+        Client.SendNotification(CustomLspMethodNames.ReqnrollProjectLoaded, new
         {
             workspaceFolder = corpusRoot,
             projectFile = Path.Combine(corpusRoot, "Reqnroll.IdeSupport.LSP.Server.Benchmarks.Corpus.csproj"),
@@ -233,6 +234,22 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
             // the corpus bin folder doesn't have. Report the reference the corpus csproj declares,
             // as VS does.
             packageReferences = new[] { new { packageId = "Reqnroll", version = "3.2.0", installPath = "" } },
+        });
+
+    /// <summary>
+    /// Sends <c>reqnroll/projectFiles</c> for the corpus project that <see cref="SendCorpusProjectLoaded"/>
+    /// announced. <paramref name="baseline"/> selects a full snapshot (every entry is a member) or a delta
+    /// (each entry's <c>Added</c> flag says whether it joins or leaves the project). Kinds and roles are
+    /// sent as integers, as the Visual Studio client sends them.
+    /// </summary>
+    public void SendCorpusProjectFiles(
+        string corpusRoot, bool baseline, IEnumerable<(string Path, bool IsBinding, bool Added)> files) =>
+        Client.SendNotification(CustomLspMethodNames.ReqnrollProjectFiles, new
+        {
+            projectFile = Path.Combine(corpusRoot, "Reqnroll.IdeSupport.LSP.Server.Benchmarks.Corpus.csproj"),
+            targetFrameworkMoniker = ".NETCoreApp,Version=v10.0",
+            kind = baseline ? 0 : 1,
+            files = files.Select(f => new { path = f.Path, role = f.IsBinding ? 1 : 0, added = f.Added }).ToArray(),
         });
 
     // ── Timed request ───────────────────────────────────────────────────────────
@@ -526,8 +543,8 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
         WaitForRefreshAsync(() => _lastInlayHintRefreshTimestamp, sinceTimestamp, timeoutMs);
 
     // Not capability-gated (see the OnRequest registration above), but otherwise debounced (500ms)
-    // the same way — triggered by BindingRegistryChangedHandler's incremental-Roslyn-patch path,
-    // not by a plain .feature edit, so callers must edit a .cs binding file to exercise this one.
+    // the same way. Feature-file reconciles end with it (registry, membership and configuration
+    // changes), as do match-cache changes; a plain .feature edit's own refresh is debounced with them.
     public Task<double?> WaitForCodeLensRefreshAsync(long sinceTimestamp, int timeoutMs = 3000) =>
             WaitForRefreshAsync(() => _lastCodeLensRefreshTimestamp, sinceTimestamp, timeoutMs);
 

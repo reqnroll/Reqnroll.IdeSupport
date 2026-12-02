@@ -84,8 +84,10 @@ public static class Program
                                      baseline format) to <path>.
               --no-batch             Skip the batch scenarios (cold-start scan) for a quick run.
               --corpus-assembly <p>  Path to a BUILT corpus bindings assembly. Enables the
-                                     binding-discovery batch scenarios; without it they are
-                                     reported as skipped (never faked).
+                                     scenarios that need a loaded corpus project (binding
+                                     discovery, rename, find-unused, reqnroll.json reconfig,
+                                     project membership); without it they are reported as
+                                     skipped (never faked).
               --assert               Enforce the absolute targets and exit non-zero on any miss.
                                      Use ONLY on a designated reference machine — shared/CI
                                      hardware is too noisy for absolute pass/fail.
