@@ -675,7 +675,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         _scopeManager.GetIndexedFeatureFiles(_project).Returns(Array.Empty<string>());
 
         await CreateSut().Handle(
-            new ProjectBindingFilesRemovedNotification(_project, new[] { deletedPath }),
+            new ProjectMembershipDeltaAppliedNotification(_project, new[] { deletedPath }),
             CancellationToken.None);
 
         await _csharpDiscovery.Received(1).UpdateFromSourceForProjectAsync(
@@ -688,11 +688,10 @@ public class BindingRegistryChangedHandlerTests : IDisposable
     [Fact]
     public async Task Handle_with_empty_removed_paths_is_a_safe_no_op()
     {
-        // Removal lives entirely behind ProjectBindingFilesRemovedNotification's
-        // own handler, so an empty Paths collection (rather than the type simply not being
-        // published at all) must still be a safe no-op, not a throw.
+        // Every applied delta is published, most of them without removed binding files, so an
+        // empty RemovedBindingPaths must purge nothing.
         var act = async () => await CreateSut().Handle(
-            new ProjectBindingFilesRemovedNotification(_project, Array.Empty<string>()),
+            new ProjectMembershipDeltaAppliedNotification(_project, Array.Empty<string>()),
             CancellationToken.None);
 
         await act.Should().NotThrowAsync();
@@ -713,11 +712,60 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             .Returns<Task>(_ => throw new InvalidOperationException("boom"));
 
         await CreateSut().Handle(
-            new ProjectBindingFilesRemovedNotification(_project, new[] { badPath, goodPath }),
+            new ProjectMembershipDeltaAppliedNotification(_project, new[] { badPath, goodPath }),
             CancellationToken.None);
 
         await _csharpDiscovery.Received(1).UpdateFromSourceForProjectAsync(
             _project, goodPath, string.Empty, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Delta_purges_removed_binding_files_before_reparsing_open_feature_files()
+    {
+        // The purge and the reparse run in one handler, so the reparse always sees the purged
+        // registry; nothing depends on the order two separate notifications are handled in.
+        var deletedPath = Path.Combine(_projectFolder, "DeletedSteps.cs");
+        var openUri     = DocumentUri.FromFileSystemPath(Path.Combine(_projectFolder, "Open.feature"));
+        _bufferService.All.Returns(new[] { new DocumentBuffer(openUri, 1, "Feature: Open\n") });
+        _scopeManager.HasBaselineForProject(_project).Returns(true);
+        _scopeManager.GetProjectsForUri(openUri).Returns(new[] { _project });
+        _scopeManager.GetIndexedFeatureFiles(_project).Returns(Array.Empty<string>());
+
+        var purged = false;
+        var purgedBeforeReparse = false;
+        _csharpDiscovery
+            .UpdateFromSourceForProjectAsync(_project, deletedPath, string.Empty, Arg.Any<CancellationToken>())
+            .Returns(_ => { purged = true; return Task.CompletedTask; });
+        _reparser
+            .ReparseIfOpenAsync(openUri, Arg.Any<CancellationToken>())
+            .Returns(_ => { purgedBeforeReparse = purged; return Task.CompletedTask; });
+
+        await CreateSut().Handle(
+            new ProjectMembershipDeltaAppliedNotification(_project, new[] { deletedPath }),
+            CancellationToken.None);
+        await _parseCoordinator.WaitForReadyAsync(openUri, CancellationToken.None);
+
+        await _reparser.Received(1).ReparseIfOpenAsync(openUri, Arg.Any<CancellationToken>());
+        purgedBeforeReparse.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Delta_without_removed_binding_files_still_reparses_open_feature_files()
+    {
+        // A delta can re-attribute an already-open buffer (e.g. a Solution Explorer rename), so it
+        // reconciles the project's feature files even when it removed no binding file.
+        var openUri = DocumentUri.FromFileSystemPath(Path.Combine(_projectFolder, "Renamed.feature"));
+        _bufferService.All.Returns(new[] { new DocumentBuffer(openUri, 1, "Feature: Renamed\n") });
+        _scopeManager.HasBaselineForProject(_project).Returns(true);
+        _scopeManager.GetProjectsForUri(openUri).Returns(new[] { _project });
+        _scopeManager.GetIndexedFeatureFiles(_project).Returns(Array.Empty<string>());
+
+        await CreateSut().Handle(
+            new ProjectMembershipDeltaAppliedNotification(_project, Array.Empty<string>()),
+            CancellationToken.None);
+        await _parseCoordinator.WaitForReadyAsync(openUri, CancellationToken.None);
+
+        await _reparser.Received(1).ReparseIfOpenAsync(openUri, Arg.Any<CancellationToken>());
     }
 
     // ── Code-lens refresh signal after full replacement ──────────────────────

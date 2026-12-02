@@ -11,10 +11,9 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This is one of three registry-change events, each named for its producer's intent instead of
-/// being a flag value a reader has to trace back to its source to interpret. See
-/// <see cref="BindingRegistryPatchedNotification"/> for the incremental counterpart and
-/// <see cref="ProjectBindingFilesRemovedNotification"/> for the binding-file-removal command.
+/// One of two registry-change events, each named for its producer's intent instead of being a flag
+/// value a reader has to trace back to its source to interpret. See
+/// <see cref="BindingRegistryPatchedNotification"/> for the incremental counterpart.
 /// </para>
 /// <para>
 /// Consumers should re-parse <em>all</em> workspace feature files that belong to

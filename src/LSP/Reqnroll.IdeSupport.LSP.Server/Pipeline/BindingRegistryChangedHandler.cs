@@ -20,7 +20,7 @@ using Reqnroll.IdeSupport.LSP.Core.Workspace;
 namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 
 /// <summary>
-/// Handles the three binding-registry-change events by re-parsing feature files
+/// Handles the binding-registry-change events and membership deltas by re-parsing feature files
 /// that belong to the affected project, then publishing a <see cref="MatchCacheChangedNotification"/>
 /// for each open file so that semantic tokens are refreshed against the new binding registry.
 /// </summary>
@@ -36,19 +36,20 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// </para>
 /// <para>
 /// <see cref="Handle(BindingRegistryPatchedNotification, CancellationToken)"/> (incremental
-/// Roslyn per-file patch on a <c>.cs</c> edit, or a membership delta): only the currently open
-/// feature files owned by the project are re-parsed immediately; closed files are rescanned after
+/// Roslyn per-file patch on a <c>.cs</c> edit, or a project configuration change): only the currently
+/// open feature files owned by the project are re-parsed immediately; closed files are rescanned after
 /// a debounce.
 /// </para>
 /// <para>
-/// <see cref="Handle(ProjectBindingFilesRemovedNotification, CancellationToken)"/>: purges stale
-/// entries for binding files that left the project, independent of either reparse path.
+/// <see cref="Handle(ProjectMembershipDeltaAppliedNotification, CancellationToken)"/>: purges the
+/// bindings of binding files the delta removed, then reconciles the project's feature files the same way
+/// as a patch. Both steps run in this one handler, so the purge always finishes before the reparse.
 /// </para>
 /// </remarks>
 public class BindingRegistryChangedHandler :
     INotificationHandler<BindingRegistryReplacedNotification>,
     INotificationHandler<BindingRegistryPatchedNotification>,
-    INotificationHandler<ProjectBindingFilesRemovedNotification>
+    INotificationHandler<ProjectMembershipDeltaAppliedNotification>
 {
     private readonly IDocumentBufferService         _documentBufferService;
     private readonly ICSharpFileTextCache           _csharpFileTextCache;
@@ -156,8 +157,46 @@ public class BindingRegistryChangedHandler :
     /// edits collapses into one rescan after they settle) and reparses every currently open
     /// feature file owned by the project immediately.
     /// </summary>
-    public async Task Handle(
+    public Task Handle(
         BindingRegistryPatchedNotification notification,
+        CancellationToken cancellationToken)
+        => ReconcileIncrementallyAsync(notification.Project, cancellationToken);
+
+    /// <summary>
+    /// Handles an applied membership delta: purges the bindings of the binding files it removed, then
+    /// reconciles the project's feature files as for a patch, because the delta may have re-attributed an
+    /// already-open buffer to this project.
+    /// </summary>
+    public async Task Handle(
+        ProjectMembershipDeltaAppliedNotification notification,
+        CancellationToken cancellationToken)
+    {
+        if (notification.RemovedBindingPaths.Count > 0)
+        {
+            var startTimestamp = Stopwatch.GetTimestamp();
+            try
+            {
+                await RemoveBindingFilesAsync(notification.Project, notification.RemovedBindingPaths, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                _recorder.Record(
+                    InternalLspMethodNames.InternalBindingRegistryReconcile,
+                    Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds,
+                    detail: $"removedFiles={notification.RemovedBindingPaths.Count}");
+            }
+        }
+
+        await ReconcileIncrementallyAsync(notification.Project, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Reparses every open feature file owned by <paramref name="project"/> now, and schedules a
+    /// debounced rescan of its closed ones.
+    /// </summary>
+    private async Task ReconcileIncrementallyAsync(
+        LspReqnrollProject project,
         CancellationToken cancellationToken)
     {
         var startTimestamp = Stopwatch.GetTimestamp();
@@ -165,14 +204,13 @@ public class BindingRegistryChangedHandler :
         try
         {
             // An incremental Roslyn patch that changed a binding's matched expression (added,
-            // removed, or edited), or a membership delta. Closed feature files' cached usage
-            // counts are now potentially stale, but re-running the whole-project rescan on every
+            // removed, or edited), a configuration change, or a membership delta. Closed feature
+            // files' cached usage counts are now potentially stale, but re-running the whole-project rescan on every
             // keystroke would be wasteful, so it's debounced: a burst of triggers collapses into
             // one rescan after they settle.
             // (That debounced scan runs after this method returns, so its own file count is not
             // part of this measurement — ScanAllFeatureFilesAsync's own Measure/Record call
             // still logs it, just under a PERF line timestamped later.)
-            var project = notification.Project;
             _rescanDebouncer.ScheduleRescan(project, async ct =>
             {
                 await ScanAllFeatureFilesAsync(project, ct).ConfigureAwait(false);
@@ -192,31 +230,8 @@ public class BindingRegistryChangedHandler :
     }
 
     /// <summary>
-    /// Handles binding files leaving a project's membership by purging their stale
-    /// entries from the project's registry.
-    /// </summary>
-    public async Task Handle(
-        ProjectBindingFilesRemovedNotification notification,
-        CancellationToken cancellationToken)
-    {
-        var startTimestamp = Stopwatch.GetTimestamp();
-        try
-        {
-            await RemoveBindingFilesAsync(notification.Project, notification.Paths, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        finally
-        {
-            _recorder.Record(
-                InternalLspMethodNames.InternalBindingRegistryReconcile,
-                Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds,
-                detail: $"removedFiles={notification.Paths.Count}");
-        }
-    }
-
-    /// <summary>
-    /// Purges the given binding-role <c>.cs</c> files from <paramref name="project"/>'s registry
-    ///. Called for files removed via a <c>reqnroll/projectFiles</c> delta -- e.g. the
+    /// Purges the given binding-role <c>.cs</c> files from <paramref name="project"/>'s registry.
+    /// Called for files removed via a <c>reqnroll/projectFiles</c> delta -- e.g. the
     /// user deletes a step-definition file in the IDE. Visual Studio never sends
     /// <c>workspace/didChangeWatchedFiles</c> for this, so <see cref="WatchedFilesHandler"/>'s
     /// deletion path (the one other place removal is wired up) never fires for it; this

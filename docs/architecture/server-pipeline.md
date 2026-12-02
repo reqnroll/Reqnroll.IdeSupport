@@ -170,8 +170,8 @@ follow it yet; section 8 lists each deviation.
 | `MatchCacheChangedNotification` | effect | `FeatureDocumentReparser`, after an open document was re-parsed. It is reached from `TextDocumentSyncHandler`, `DocumentActivatedHandler`, `BindingRegistryChangedHandler` and `ReqnrollConfigChangedHandler` | `DiagnosticsPublishHandler`; `SemanticTokensPushHandler` (Visual Studio only); `SemanticTokensRefreshHandler`; `InlayHintRefreshHandler`; `CodeLensRefreshHandler` |
 | `ClosedFileMatchCacheChangedNotification` | effect | `FeatureDocumentReparser.RescanClosedDocumentAsync`, after `didClose` rewrites a closed file's match sets from disk | `CodeLensRefreshHandler` (debounced together with `MatchCacheChangedNotification`) |
 | `BindingRegistryReplacedNotification` ⚠ | effect | `BindingRegistryProviderRouter` after a Connector run; also `MembershipIndex` (membership baseline) and `LspWorkspaceScopeManager` (deferred baseline rescan), where the registry did not change | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler`; `ReqnrollProjectPresenceHandler` |
-| `BindingRegistryPatchedNotification` ⚠ | effect | `BindingRegistryProviderRouter` after a Roslyn per-file patch; also `MembershipIndex` (membership delta) and `ReqnrollConfigChangedHandler` (project configuration change), where the registry did not change | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
-| `ProjectBindingFilesRemovedNotification` ⚠ | command | `MembershipIndex`, for a membership delta that removes binding-role files | `BindingRegistryChangedHandler` (does the purge); `CSharpDiagnosticsRegistryChangedHandler` |
+| `BindingRegistryPatchedNotification` ⚠ | effect | `BindingRegistryProviderRouter` after a Roslyn per-file patch; also `ReqnrollConfigChangedHandler` (project configuration change), where the registry did not change | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
+| `ProjectMembershipDeltaAppliedNotification` | cause | `MembershipIndex`, once per applied `reqnroll/projectFiles` delta, carrying the binding-role files it removed | `BindingRegistryChangedHandler` (purges the removed files' bindings, then reconciles the project's feature files); `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
 | `ReqnrollConfigChangedNotification` ⚠ | cause | `WatchedFilesHandler` for `reqnroll.json` and its sibling configuration files; `LspWorkspaceScopeManager` when a `reqnroll/projectLoaded` re-send shows changed configuration | `ReqnrollConfigChangedHandler` |
 
 `reqnroll/projectLoaded` and `reqnroll/projectFiles` are not MediatR notifications. Both are routed directly to
@@ -285,12 +285,10 @@ The `reqnroll/*` wire messages follow a separate convention. See
 ## 8. Known limitations
 
 - Some internal notifications don't follow the convention in section 6.6 yet:
-  - `BindingRegistryPatchedNotification` is also published for a membership delta and a configuration change, where
-    the registry didn't change (rule 1).
+  - `BindingRegistryPatchedNotification` is also published for a configuration change, where the registry didn't
+    change (rule 1).
   - `BindingRegistryReplacedNotification` is also published when a membership baseline arrives, where the registry
     didn't change (rule 1).
-  - `ProjectBindingFilesRemovedNotification` is a command (rule 3). `MembershipIndex` also relies on its handlers
-    finishing before the `BindingRegistryPatchedNotification` it publishes next (rule 6).
   - `ReqnrollConfigChangedHandler` re-publishes `BindingRegistryPatchedNotification` (rule 4). The notification's
     `Project` is still nullable, for a folder-based branch that nothing publishes any more.
 - The call graph is less linear than direct calls; debugging a `didChange` crosses several handlers.
