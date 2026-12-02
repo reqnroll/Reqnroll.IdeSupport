@@ -27,6 +27,36 @@ public sealed record AttributeStringInfo(
     TextSpan Span,
     SyntaxKind LiteralKind,
     string RawText);
+
+/// <summary>Whether a binding attribute argument was given, and whether its value is known.</summary>
+public enum AttributeArgumentState
+{
+    /// <summary>The argument was not given.</summary>
+    Absent,
+    /// <summary>The argument was given and its value could be read from the source text.</summary>
+    Resolved,
+    /// <summary>The argument was given, but its value cannot be known without compiling.</summary>
+    Unresolved
+}
+
+/// <summary>
+/// One binding attribute argument as source-level discovery reads it. <see cref="Value"/> is only
+/// meaningful when <see cref="State"/> is <see cref="AttributeArgumentState.Resolved"/>.
+/// </summary>
+public readonly record struct AttributeArgument<T>(AttributeArgumentState State, T Value)
+{
+    /// <summary>An argument that was not given.</summary>
+    public static AttributeArgument<T> Absent => new(AttributeArgumentState.Absent, default!);
+
+    /// <summary>An argument whose value cannot be known without compiling.</summary>
+    public static AttributeArgument<T> Unresolved => new(AttributeArgumentState.Unresolved, default!);
+
+    /// <summary>An argument with a known value.</summary>
+    public static AttributeArgument<T> Resolved(T value) => new(AttributeArgumentState.Resolved, value);
+
+    /// <summary>True when the argument was given but its value is not known.</summary>
+    public bool IsUnresolved => State == AttributeArgumentState.Unresolved;
+}
 #nullable disable
 
 /// <summary>
@@ -148,9 +178,10 @@ public class StepDefinitionFileParser : IStepDefinitionFileParser
             // The [Scope] attribute can be applied to the containing type and/or the method;
             // the two combine. We resolve it once per method and share it across the method's
             // step/hook attributes.
-            var typeScope = ReadScopeAttributes(GetContainingTypeAttributeLists(method));
-            var methodScope = ReadScopeAttributes(method.AttributeLists);
+            var typeScope = ReadScopeAttributes(GetContainingTypeAttributeLists(method), out var typeScopeUnresolved);
+            var methodScope = ReadScopeAttributes(method.AttributeLists, out var methodScopeUnresolved);
             var combinedScope = CombineScopeAlternatives(typeScope, methodScope);
+            var scopeUnresolved = typeScopeUnresolved || methodScopeUnresolved;
 
             var sourceLocation = GetSourceLocation(stepDefinitionFile.FullName, method);
             var parameterTypes = method.ParameterList.Parameters
@@ -178,10 +209,10 @@ public class StepDefinitionFileParser : IStepDefinitionFileParser
                 var attributeName = GetAttributeName(attribute);
 
                 if (StepDefinitionAttributes.TryGetValue(attributeName, out var blocks))
-                    AddStepDefinitions(stepDefinitions, attribute, blocks, combinedScope, implementation,
-                        method.Identifier.Text, parameterNames, structuralError);
+                    AddStepDefinitions(stepDefinitions, attribute, blocks, combinedScope, scopeUnresolved,
+                        implementation, method.Identifier.Text, parameterNames, structuralError);
                 else if (HookAttributes.TryGetValue(attributeName, out var hookType))
-                    hooks.Add(CreateHook(attribute, hookType, combinedScope, implementation,
+                    hooks.Add(CreateHook(attribute, hookType, combinedScope, scopeUnresolved, implementation,
                         structuralError ?? GetHookStaticError(hookType, method)));
             }
         }
@@ -190,11 +221,18 @@ public class StepDefinitionFileParser : IStepDefinitionFileParser
     }
 
     private static void AddStepDefinitions(List<ProjectStepDefinitionBinding> target, AttributeSyntax attribute,
-        ScenarioBlock[] blocks, IReadOnlyList<ScopeSpec> scope, ProjectBindingImplementation implementation,
-        string methodName, IReadOnlyList<string> parameterNames, string structuralError)
+        ScenarioBlock[] blocks, IReadOnlyList<ScopeSpec> scope, bool scopeUnresolved,
+        ProjectBindingImplementation implementation, string methodName, IReadOnlyList<string> parameterNames,
+        string structuralError)
     {
-        var expression = GetStepDefinitionExpression(attribute);
+        var expressionArgument = GetStepDefinitionExpression(attribute);
+        var expression = expressionArgument.Value;
         var bindingScope = BuildScope(scope);
+        // A scope built without its unresolved values is only part of the real scope, so an error
+        // it reports may not be the real one; the binding is invalid until the value is known anyway.
+        var scopeError = scopeUnresolved ? null : bindingScope?.Error;
+        var unresolved = (expressionArgument.IsUnresolved ? BindingArguments.Expression : 0)
+                         | (scopeUnresolved ? BindingArguments.Scope : 0);
 
         // Capture the exact attribute line so FindBindingAtLocation can resolve clicks
         // on the attribute itself using AST information rather than a heuristic window.
@@ -207,20 +245,26 @@ public class StepDefinitionFileParser : IStepDefinitionFileParser
             // (e.g. "Given") depends on which block this particular attribute registers for, so
             // the regex is computed per-block rather than once for the whole attribute.
             // A method-name-style binding (no explicit expression) is always constructible from
-            // the method name/parameters, so it never has a regexError.
+            // the method name/parameters, so it never has a regexError. An expression that was
+            // given but cannot be evaluated gets no regex at all: deriving one from the method name
+            // would link steps the binding does not actually bind.
             string regexError = null;
-            var regex = expression != null
-                ? BuildRegex(expression, out regexError)
-                : BuildMethodNameRegex(block, methodName, parameterNames);
-            var error = CombineErrors(structuralError, regexError, bindingScope?.Error);
+            var regex = expressionArgument.State switch
+            {
+                AttributeArgumentState.Resolved => BuildRegex(expression, out regexError),
+                AttributeArgumentState.Absent => BuildMethodNameRegex(block, methodName, parameterNames),
+                _ => null
+            };
+            var error = CombineErrors(structuralError, regexError, scopeError);
             // An expression or scope error is specific to this attribute,
             // not the method as a whole (unlike a structural error, shared by every attribute on
             // the method) -- anchor the diagnostic there instead of at the method identifier.
-            var errorLocation = regexError != null || bindingScope?.Error != null
+            var errorLocation = regexError != null || scopeError != null
                 ? GetAttributeLocation(implementation.SourceLocation?.SourceFile, attribute)
                 : null;
             target.Add(new ProjectStepDefinitionBinding(block, regex, bindingScope, implementation, expression,
-                error: error, attributeSourceLine: attrLine, errorLocation: errorLocation));
+                error: error, attributeSourceLine: attrLine, errorLocation: errorLocation, unresolved: unresolved,
+                compiledValues: BindingArguments.None));
         }
     }
 
@@ -393,18 +437,25 @@ public class StepDefinitionFileParser : IStepDefinitionFileParser
     }
 
     private static ProjectHookBinding CreateHook(AttributeSyntax attribute, HookType hookType, IReadOnlyList<ScopeSpec> methodScope,
-        ProjectBindingImplementation implementation, string error)
+        bool scopeUnresolved, ProjectBindingImplementation implementation, string error)
     {
-        var hookTags = GetHookTags(attribute);
+        var hookTags = GetHookTags(attribute, out var tagsUnresolved);
         var order = GetHookOrder(attribute);
         var scope = BuildScope(CombineWithHookTags(methodScope, hookTags));
+        var unresolved = (scopeUnresolved ? BindingArguments.Scope : 0)
+                         | (tagsUnresolved ? BindingArguments.HookTags : 0)
+                         | (order.IsUnresolved ? BindingArguments.HookOrder : 0);
+        // As for step definitions: a scope missing some of its values may report an error the
+        // real scope does not have.
+        var scopeError = scopeUnresolved || tagsUnresolved ? null : scope?.Error;
         // A scope error is specific to this hook's own attribute (e.g.
         // [BeforeScenario]), not the method as a whole -- unlike error (structural), which is
         // shared by every attribute on the method and should stay anchored at the method.
-        var errorLocation = scope?.Error != null
+        var errorLocation = scopeError != null
             ? GetAttributeLocation(implementation.SourceLocation?.SourceFile, attribute)
             : null;
-        return new ProjectHookBinding(implementation, scope, hookType, order, CombineErrors(error, scope?.Error), errorLocation);
+        return new ProjectHookBinding(implementation, scope, hookType, order.Value, CombineErrors(error, scopeError),
+            errorLocation, unresolved, compiledValues: BindingArguments.None);
     }
 
     // The four hook types below run once for the whole test run/feature rather than once per
@@ -485,56 +536,126 @@ public class StepDefinitionFileParser : IStepDefinitionFileParser
     }
 
     /// <summary>
-    /// Extracts the step-text expression: the explicit <c>Expression = "..."</c> named argument
-    /// if present, otherwise the first positional string-literal argument. Returns <c>null</c>
-    /// when no literal expression can be determined statically.
+    /// Reads the step-text expression: the explicit <c>Expression = ...</c> named argument if
+    /// present, otherwise the first positional argument. Absent when neither is given, or when the
+    /// argument is the <c>null</c> literal (Reqnroll then derives the text from the method name too);
+    /// unresolved when the argument is not a string literal.
     /// </summary>
-    private static string GetStepDefinitionExpression(AttributeSyntax attribute)
+    private static AttributeArgument<string> GetStepDefinitionExpression(AttributeSyntax attribute)
     {
         if (attribute.ArgumentList == null)
-            return null;
+            return AttributeArgument<string>.Absent;
 
         var arguments = attribute.ArgumentList.Arguments;
 
         var named = arguments.FirstOrDefault(a => a.NameEquals?.Name.Identifier.Text == "Expression");
         if (named != null)
-            return GetStringConstant(named.Expression);
+            return ReadString(named.Expression);
 
         var positional = arguments.FirstOrDefault(a => a.NameEquals == null);
-        return GetStringConstant(positional?.Expression);
-    }
-
-    private static IReadOnlyList<string> GetHookTags(AttributeSyntax attribute)
-    {
-        if (attribute.ArgumentList == null)
-            return Array.Empty<string>();
-
-        return attribute.ArgumentList.Arguments
-            .Where(a => a.NameEquals == null)
-            .Select(a => GetStringConstant(a.Expression))
-            .Where(t => !string.IsNullOrWhiteSpace(t))
-            .ToArray();
-    }
-
-    private static int? GetHookOrder(AttributeSyntax attribute)
-    {
-        var orderArgument = attribute.ArgumentList?.Arguments
-            .FirstOrDefault(a => a.NameEquals?.Name.Identifier.Text == "Order");
-        if (orderArgument?.Expression is LiteralExpressionSyntax literal && literal.Token.Value is int order)
-            return order;
-        return null;
+        return ReadString(positional?.Expression);
     }
 
     /// <summary>
-    /// Returns the compile-time string value of a string-literal expression (regular or verbatim),
-    /// or <c>null</c> for anything that cannot be evaluated by syntax alone (nameof, concatenation, etc.).
+    /// Reads a hook attribute's tags: its positional arguments (the <c>params string[] tags</c>
+    /// constructor parameter, written as separate arguments or as one array written out in place)
+    /// or its <c>Tags = ...</c> named argument. Empty and <c>null</c> tags are ignored.
+    /// <paramref name="unresolved"/> is set when any tag, or the array itself, cannot be evaluated.
     /// </summary>
-    private static string GetStringConstant(ExpressionSyntax expression)
+    private static IReadOnlyList<string> GetHookTags(AttributeSyntax attribute, out bool unresolved)
     {
-        if (expression is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.StringLiteralExpression))
-            return literal.Token.ValueText;
-        return null;
+        unresolved = false;
+        if (attribute.ArgumentList == null)
+            return Array.Empty<string>();
+
+        var tags = new List<string>();
+        foreach (var argument in attribute.ArgumentList.Arguments)
+        {
+            var name = argument.NameEquals?.Name.Identifier.Text;
+            if (name != null && name != "Tags")
+                continue;
+
+            // Without a semantic model a positional argument that is not an array written out in
+            // place is read as one tag; if it is really an array variable it is not a string
+            // literal either, so it is reported unresolved, which is right in both cases.
+            var elements = GetArrayElements(argument.Expression)
+                           ?? (name == null ? new[] { argument.Expression } : null);
+            if (elements == null)
+            {
+                // Tags = someArray: not written out, so its tags are unknown.
+                if (!argument.Expression.IsKind(SyntaxKind.NullLiteralExpression))
+                    unresolved = true;
+                continue;
+            }
+
+            foreach (var element in elements)
+            {
+                var tag = ReadString(element);
+                if (tag.IsUnresolved)
+                    unresolved = true;
+                else if (!string.IsNullOrWhiteSpace(tag.Value))
+                    tags.Add(tag.Value);
+            }
+        }
+
+        return tags;
     }
+
+    /// <summary>
+    /// The elements of an array written out in place (<c>new[] { ... }</c>,
+    /// <c>new string[] { ... }</c> or <c>[ ... ]</c>), or <see langword="null"/> for anything else.
+    /// </summary>
+    private static IReadOnlyList<ExpressionSyntax> GetArrayElements(ExpressionSyntax expression) =>
+        expression switch
+        {
+            ImplicitArrayCreationExpressionSyntax implicitArray => implicitArray.Initializer.Expressions,
+            ArrayCreationExpressionSyntax { Initializer: { } initializer } => initializer.Expressions,
+            CollectionExpressionSyntax collection when collection.Elements.All(e => e is ExpressionElementSyntax) =>
+                collection.Elements.Cast<ExpressionElementSyntax>().Select(e => e.Expression).ToArray(),
+            _ => null
+        };
+
+    /// <summary>
+    /// Reads a hook's <c>Order</c> named argument: an <c>int</c> literal, optionally signed, is
+    /// resolved; anything else (a constant, <c>int.MaxValue</c>, arithmetic) is unresolved.
+    /// </summary>
+    private static AttributeArgument<int?> GetHookOrder(AttributeSyntax attribute)
+    {
+        var orderArgument = attribute.ArgumentList?.Arguments
+            .FirstOrDefault(a => a.NameEquals?.Name.Identifier.Text == "Order");
+        if (orderArgument == null)
+            return AttributeArgument<int?>.Absent;
+
+        var expression = orderArgument.Expression;
+        var negate = false;
+        if (expression is PrefixUnaryExpressionSyntax prefix
+            && (prefix.IsKind(SyntaxKind.UnaryMinusExpression) || prefix.IsKind(SyntaxKind.UnaryPlusExpression)))
+        {
+            negate = prefix.IsKind(SyntaxKind.UnaryMinusExpression);
+            expression = prefix.Operand;
+        }
+
+        if (expression is LiteralExpressionSyntax literal && literal.Token.Value is int order)
+            return AttributeArgument<int?>.Resolved(negate ? -order : order);
+        return AttributeArgument<int?>.Unresolved;
+    }
+
+    /// <summary>
+    /// Reads a string argument from the source text alone: a string literal (regular, verbatim or
+    /// raw) is resolved; a missing argument or the <c>null</c> literal is absent; anything else (a
+    /// <c>const</c> reference, <c>nameof(...)</c>, a concatenation, an interpolated string) is
+    /// unresolved -- it has a value, but not one that can be known without compiling.
+    /// </summary>
+    internal static AttributeArgument<string> ReadString(ExpressionSyntax expression) =>
+        expression switch
+        {
+            null => AttributeArgument<string>.Absent,
+            LiteralExpressionSyntax literal when literal.IsKind(SyntaxKind.StringLiteralExpression) =>
+                AttributeArgument<string>.Resolved(literal.Token.ValueText),
+            LiteralExpressionSyntax literal when literal.IsKind(SyntaxKind.NullLiteralExpression) =>
+                AttributeArgument<string>.Absent,
+            _ => AttributeArgument<string>.Unresolved
+        };
 
     /// <summary>The namespace-qualified name of <paramref name="method"/>: namespaces and enclosing types, dot-separated.</summary>
     internal static string FullMethodName(MethodDeclarationSyntax method)
@@ -581,33 +702,52 @@ public class StepDefinitionFileParser : IStepDefinitionFileParser
     /// properties inside one [Scope] are AND-combined, and the scopes are alternatives (OR) that
     /// <see cref="ScopeNormalizer"/> reduces once the type, method and hook-tag scopes are combined.
     /// </summary>
-    private static IReadOnlyList<ScopeSpec> ReadScopeAttributes(SyntaxList<AttributeListSyntax> attributeLists)
+    /// <remarks>
+    /// <paramref name="unresolved"/> is set when any <c>Tag</c>, <c>Feature</c> or <c>Scenario</c>
+    /// value cannot be evaluated. The returned scopes leave that value out and are therefore wider
+    /// than the real ones, so the caller marks the binding rather than relying on them.
+    /// </remarks>
+    private static IReadOnlyList<ScopeSpec> ReadScopeAttributes(SyntaxList<AttributeListSyntax> attributeLists,
+        out bool unresolved)
     {
-        var scopes = EnumerateAttributes(attributeLists)
-            .Where(attribute => GetAttributeName(attribute) == "Scope")
-            .Select(ReadScopeAttribute)
-            .ToArray();
+        unresolved = false;
+        var scopes = new List<ScopeSpec>();
+        foreach (var attribute in EnumerateAttributes(attributeLists))
+        {
+            if (GetAttributeName(attribute) != "Scope")
+                continue;
 
-        return scopes.Length == 0 ? null : scopes;
+            scopes.Add(ReadScopeAttribute(attribute, out var scopeUnresolved));
+            unresolved |= scopeUnresolved;
+        }
+
+        return scopes.Count == 0 ? null : scopes;
     }
 
-    private static ScopeSpec ReadScopeAttribute(AttributeSyntax attribute)
+    private static ScopeSpec ReadScopeAttribute(AttributeSyntax attribute, out bool unresolved)
     {
+        unresolved = false;
         string tag = null, feature = null, scenario = null;
         if (attribute.ArgumentList != null)
         {
             foreach (var argument in attribute.ArgumentList.Arguments)
             {
-                switch (argument.NameEquals?.Name.Identifier.Text)
+                var name = argument.NameEquals?.Name.Identifier.Text;
+                if (name is not ("Tag" or "Feature" or "Scenario"))
+                    continue;
+
+                var value = ReadString(argument.Expression);
+                unresolved |= value.IsUnresolved;
+                switch (name)
                 {
                     case "Tag":
-                        tag = GetStringConstant(argument.Expression);
+                        tag = value.Value;
                         break;
                     case "Feature":
-                        feature = GetStringConstant(argument.Expression);
+                        feature = value.Value;
                         break;
                     case "Scenario":
-                        scenario = GetStringConstant(argument.Expression);
+                        scenario = value.Value;
                         break;
                 }
             }

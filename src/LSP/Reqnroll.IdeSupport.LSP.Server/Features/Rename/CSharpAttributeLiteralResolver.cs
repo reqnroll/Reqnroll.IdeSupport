@@ -306,6 +306,20 @@ internal sealed class CSharpAttributeLiteralResolver
                 return SelectAmongMethodLiterals(
                     GetStepAttributeLiterals(onLine[0].Method, stepType).ToList(), binding, lineMatch);
             }
+
+            // The binding's own attribute is on that line, but its argument is not a literal (a
+            // constant, nameof, a concatenation): there is nothing to rewrite, and the nearest-method
+            // fallback below would pick another method's literal instead.
+            var ownAttributeIsNonLiteral = methods
+                .SelectMany(m => m.AttributeLists.SelectMany(al => al.Attributes))
+                .Any(a => IsStepAttributeFor(a, stepType) &&
+                          a.GetLocation().GetLineSpan().StartLinePosition.Line + 1 == binding.AttributeSourceLine.Value);
+            if (ownAttributeIsNonLiteral)
+            {
+                _logger.LogVerbose(
+                    "CSharpAttributeLiteralResolver: FindAttributeLiteral — the binding's attribute argument is not a string literal");
+                return AttributeLiteralResolution.NotFound;
+            }
         }
 
         var candidates = methods

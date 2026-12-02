@@ -391,9 +391,16 @@ public record ProjectBindingRegistry
             }
         }
 
+        // Arguments the parse could not evaluate take the value the replaced binding had: the
+        // connector's compiled value after a build, so an edit elsewhere in the file does not lose it.
+        var stepDefinitions = UnresolvedArgumentCarryOver.Apply(
+            parsed.StepDefinitions.ToList(), StepDefinitions.Where(sd => !NotSupersededStepDefinition(sd)), BindingIdentity);
+        var hooks = UnresolvedArgumentCarryOver.Apply(
+            parsed.Hooks.ToList(), Hooks.Where(h => !NotSupersededHook(h)), BindingIdentity);
+
         return new ProjectBindingRegistry(
-            StepDefinitions.Where(NotSupersededStepDefinition).Concat(parsed.StepDefinitions),
-            Hooks.Where(NotSupersededHook).Concat(parsed.Hooks));
+            StepDefinitions.Where(NotSupersededStepDefinition).Concat(stepDefinitions),
+            Hooks.Where(NotSupersededHook).Concat(hooks));
     }
 
     /// <summary>
@@ -442,6 +449,10 @@ public record ProjectBindingRegistry
     /// touching its expression, so the step-usage CodeLens and match cache would otherwise stay stale
     /// until the next full rebuild. <see cref="HasHookChanges"/> has always compared hook scopes.
     /// </para>
+    /// <para>
+    /// <see cref="ProjectBinding.Unresolved"/> is included because an unresolved scope value leaves the
+    /// formatted scope looking unchanged while the binding stops matching. Both signatures include it.
+    /// </para>
     /// </remarks>
     public static bool HasExpressionChanges(
         ProjectBindingRegistry before, ProjectBindingRegistry after, string sourceFile)
@@ -450,7 +461,7 @@ public record ProjectBindingRegistry
             $"{b.StepDefinitionType}|{b.Implementation.Method}|{string.Join(",", b.Implementation.ParameterTypes)}";
 
         static string Signature(ProjectStepDefinitionBinding b) =>
-            $"{b.Expression}|{b.Scope?.ToString() ?? string.Empty}|{b.Error}";
+            $"{b.Expression}|{b.Scope?.ToString() ?? string.Empty}|{b.Error}|{b.Unresolved}";
 
         bool OwnedByFile(ProjectStepDefinitionBinding b) =>
             IsSameSourceFile(b.Implementation.SourceLocation?.SourceFile, sourceFile);
@@ -505,7 +516,7 @@ public record ProjectBindingRegistry
             $"{b.HookType}|{b.Implementation.Method}|{string.Join(",", b.Implementation.ParameterTypes)}";
 
         static string Signature(ProjectHookBinding b) =>
-            $"{b.Scope?.ToString() ?? string.Empty}|{b.HookOrder}|{b.Error}";
+            $"{b.Scope?.ToString() ?? string.Empty}|{b.HookOrder}|{b.Error}|{b.Unresolved}";
 
         bool OwnedByFile(ProjectHookBinding b) =>
             IsSameSourceFile(b.Implementation.SourceLocation?.SourceFile, sourceFile);
