@@ -3,6 +3,7 @@ using Microsoft.Win32;
 using Reqnroll.IdeSupport.Common;
 using Reqnroll.IdeSupport.Common.Telemetry;
 using Reqnroll.IdeSupport.VisualStudio.Wizards.Abstractions;
+using Reqnroll.IdeSupport.VisualStudio.Wizards.Utilities;
 using Reqnroll.IdeSupport.VisualStudio.IdeServices;
 
 namespace Reqnroll.IdeSupport.VisualStudio.Wizards.VsIntegration;
@@ -225,30 +226,12 @@ public class WelcomeService : IWelcomeService
         }
     }
 
-    protected virtual string GetSelectedChangeLog(string oldExtensionVersion)
-    {
-        string changeLog = GetChangeLog();
-        if (string.IsNullOrEmpty(changeLog))
-            return string.Empty;
-
-        int start = 0;
-        var newVersionMatch = Regex.Match(changeLog,
-            @"^# v" + _versionProvider.GetExtensionVersion(),
-            RegexOptions.Multiline);
-        if (newVersionMatch.Success)
-            start = newVersionMatch.Index;
-
-        int end = changeLog.Length;
-        if (oldExtensionVersion != null)
-        {
-            var oldVersionMatch = Regex.Match(changeLog,
-                @"^# v" + oldExtensionVersion, RegexOptions.Multiline);
-            if (oldVersionMatch.Success)
-                end = oldVersionMatch.Index;
-        }
-
-        return changeLog.Substring(start, end - start);
-    }
+    /// <summary>
+    /// The bundled release notes of the versions released since <paramref name="oldExtensionVersion"/>; see
+    /// <see cref="ChangeLogSelector.Select"/>.
+    /// </summary>
+    protected virtual string GetSelectedChangeLog(string oldExtensionVersion) =>
+        ChangeLogSelector.Select(GetChangeLog(), _versionProvider.GetExtensionVersion(), oldExtensionVersion);
 
     protected virtual string GetChangeLog()
     {

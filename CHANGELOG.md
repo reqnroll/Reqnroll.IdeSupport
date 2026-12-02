@@ -48,6 +48,7 @@ an entry.
 - **Visual Studio:** The Run and hook CodeLens follow a `.feature` file when it is renamed or saved under a new name. (#1033 by @clrudolphi)
 - **Visual Studio:** Renaming, adding or deleting a folder updates the list of `.feature` and binding files straight away instead of after the next build. (#1235 by @clrudolphi)
 - **Visual Studio:** Date-like text in a step is no longer changed when it is passed between the editor and the language server. (#1236 by @clrudolphi)
+- **Visual Studio:** After an update, the "Welcome to Reqnroll" dialog shows only the changes since the version you had before, instead of the whole release history. (#1255 by @clrudolphi)
 - **VS Code:** A log file that cannot be written (disk full, file locked) no longer causes an error in the extension host. (#1011 by @clrudolphi)
 - **VS Code:** Test outcomes (`reqnroll.testOutcomes.enabled`) keep working after the language server restarts. (#1012 by @clrudolphi)
 - **Rider:** Each solution's Reqnroll tool window shows only that solution's messages, and the window no longer opens empty. (#1429, #1430 by @clrudolphi)

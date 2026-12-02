@@ -212,12 +212,12 @@ public class WelcomeServiceTests
     // ── ChangeLog selection ──────────────────────────────────────────
 
     [Fact]
-    public void Upgrade_passess_changelog_to_dialog()
+    public void Upgrade_passes_the_new_versions_notes_to_dialog()
     {
         _registryManager.GetInstallStatus().Returns(UpgradableStatus);
 
         var service = CreateService();
-        service.StubbedChangeLog = "# v1.0.0\nNew stuff\n# v0.9.0\nOld stuff";
+        service.StubbedChangeLog = "## [1.0] - 2026-11-30\nNew stuff\n## [0.9] - 2026-10-25\nOld stuff";
         service.OnIdeScopeActivityStarted(_ideScope);
 
         _dialogService.Received(1).ShowUpgradeDialog("1.0.0",

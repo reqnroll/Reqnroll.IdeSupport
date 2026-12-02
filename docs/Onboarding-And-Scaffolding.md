@@ -139,7 +139,11 @@ classDiagram
 **Visual Studio.** The layering is deliberate: `Wizards` (VS SDK glue) → `Wizards.Core` (logic, no VS
 dependency) → `Wizards.UI` (WPF). Telemetry events are named `OnFeatureFileAdded`, `OnConfigFileAdded`,
 `OnProjectTemplateWizardStarted` and `OnProjectTemplateWizardCompleted`. `WelcomeService` handles the
-first-install welcome and the version-gated upgrade/changelog flow.
+first-install welcome and the version-gated upgrade/changelog flow. The upgrade dialog shows the bundled
+`CHANGELOG.txt`, which the build writes from the Visual Studio and "All IDEs" entries of the repository's
+`CHANGELOG.md` (`tools/Changelog.ps1 Export`). `ChangeLogSelector` (Wizards.Core) picks the versions after the
+previously installed one up to the installed one, comparing only major and minor (`2026.3`), since the
+version headings carry no build number; `[Unreleased]` stands for the installed version in a local build.
 
 **VS Code.** One walkthrough, `reqnroll.getStarted`, containing a single page that introduces the extension and
 links to the end-user documentation. It opens once automatically on first activation per profile
