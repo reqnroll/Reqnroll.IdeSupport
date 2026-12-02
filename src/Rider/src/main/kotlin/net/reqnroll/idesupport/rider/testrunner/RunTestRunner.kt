@@ -47,7 +47,7 @@ object RunTestRunner {
         scenarios: List<ScenarioRunTarget> = emptyList(),
     ) {
         ReqnrollDebugLogger.info(
-            "RunTestRunner: invoked for $uri:$startLine (${targets.size} target(s))")
+            "RunTestRunner: invoked for $uri:$startLine (${targets.size} target(s))", project = project)
 
         ProgressManager.getInstance().run(object : Task.Backgroundable(project, "Reqnroll: Running Test", true) {
             override fun run(indicator: ProgressIndicator) {
@@ -62,7 +62,7 @@ object RunTestRunner {
 
                 // `dotnet test` builds from the files on disk, so unsaved editor edits must reach disk
                 // first (as Rider's own run configurations do) or the run exercises stale content.
-                saveAllDocuments()
+                saveAllDocuments(project)
 
                 // Register before running: VSTest mode bakes the endpoint into the command line, and the
                 // MTP reporter finds it through the server's session breadcrumb. Without a registration
@@ -70,7 +70,7 @@ object RunTestRunner {
                 val registration = ReqnrollRequestSender.registerTestRun(project).valueOrNull()?.takeIf { it.success }
                 val strategy = DotnetTestModeStrategy.create(DotnetTestModeDetector.detect(projectFile), registration)
 
-                val fallbackResult = when (val outcome = runDotnetTest(projectFile, filter, strategy) { indicator.isCanceled }) {
+                val fallbackResult = when (val outcome = runDotnetTest(project, projectFile, filter, strategy) { indicator.isCanceled }) {
                     is DotnetTestOutcome.Completed -> outcome.result
                     is DotnetTestOutcome.Failure -> {
                         notifyError(project, outcome.message)
@@ -78,13 +78,13 @@ object RunTestRunner {
                     }
                     is DotnetTestOutcome.Cancelled -> {
                         // The user pressed Cancel: not an error, so no notification.
-                        ReqnrollDebugLogger.info("RunTestRunner: dotnet test cancelled by the user")
+                        ReqnrollDebugLogger.info("RunTestRunner: dotnet test cancelled by the user", project = project)
                         return
                     }
                     is DotnetTestOutcome.Inconclusive -> {
                         // Logged, not shown: it repeats on every Run click for the project, and a modal
                         // each time would be worse than no result.
-                        ReqnrollDebugLogger.warn("RunTestRunner: ${outcome.message}")
+                        ReqnrollDebugLogger.warn("RunTestRunner: ${outcome.message}", project = project)
                         return
                     }
                 }
@@ -220,6 +220,7 @@ object RunTestRunner {
      * lets [strategy] read the result. The launch, the timeout and cancellation are the same in every mode.
      */
     private fun runDotnetTest(
+        project: Project,
         projectFile: String,
         filter: String,
         strategy: DotnetTestModeStrategy,
@@ -243,7 +244,7 @@ object RunTestRunner {
                 .start()
         } catch (ex: java.io.IOException) {
             ReqnrollDebugLogger.warn(
-                "RunTestRunner: dotnet not found while starting dotnet test for $projectFile", ex)
+                "RunTestRunner: dotnet not found while starting dotnet test for $projectFile", ex, project = project)
             return DotnetTestOutcome.Failure(
                 "Could not launch 'dotnet' for $projectFile — the dotnet CLI was not found on PATH, " +
                     "DOTNET_ROOT, or common install locations. Ensure the .NET SDK is installed and " +
@@ -264,20 +265,20 @@ object RunTestRunner {
             )
         }
     } catch (ex: Exception) {
-        ReqnrollDebugLogger.warn("RunTestRunner: dotnet test failed to run for $projectFile", ex)
+        ReqnrollDebugLogger.warn("RunTestRunner: dotnet test failed to run for $projectFile", ex, project = project)
         DotnetTestOutcome.Failure("dotnet test failed to run for $projectFile.")
     } finally {
         strategy.cleanUp()
     }
 
     /** Flushes every unsaved editor document to disk on the EDT; a failure is logged and the run proceeds against what is on disk. */
-    private fun saveAllDocuments() {
+    private fun saveAllDocuments(project: Project) {
         try {
             ApplicationManager.getApplication().invokeAndWait {
                 FileDocumentManager.getInstance().saveAllDocuments()
             }
         } catch (ex: Exception) {
-            ReqnrollDebugLogger.warn("RunTestRunner: saving open documents before dotnet test failed", ex)
+            ReqnrollDebugLogger.warn("RunTestRunner: saving open documents before dotnet test failed", ex, project = project)
         }
     }
 

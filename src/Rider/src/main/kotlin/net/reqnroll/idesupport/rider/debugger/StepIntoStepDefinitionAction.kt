@@ -75,11 +75,11 @@ class StepIntoStepDefinitionAction(platformStepInto: AnAction) : AnActionWrapper
                 when (target) {
                     is Target.RunTo -> {
                         ReqnrollDebugLogger.info(
-                            "StepIntoStepDefinitionAction: running to ${target.position.file.path}:${target.position.line + 1}")
+                            "StepIntoStepDefinitionAction: running to ${target.position.file.path}:${target.position.line + 1}", project = project)
                         session.runToPosition(target.position, false)
                     }
                     is Target.Fallback -> {
-                        ReqnrollDebugLogger.info("StepIntoStepDefinitionAction: ${target.reason}; using Step Into")
+                        ReqnrollDebugLogger.info("StepIntoStepDefinitionAction: ${target.reason}; using Step Into", project = project)
                         session.reportMessage("${target.reason}; using Step Into.", MessageType.INFO)
                         session.stepInto()
                     }

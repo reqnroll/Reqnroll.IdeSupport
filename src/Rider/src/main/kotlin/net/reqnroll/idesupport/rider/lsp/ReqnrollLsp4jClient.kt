@@ -66,11 +66,11 @@ class ReqnrollLsp4jClient(
      * `logMessage`, which [Lsp4jClient] already declares (final) for the standard `window/logMessage`.
      */
     @JsonNotification("reqnroll/logMessage")
-    fun reqnrollLogMessage(params: MessageParams) = ServerLogMessages.write(params)
+    fun reqnrollLogMessage(params: MessageParams) = ServerLogMessages.write(params, project)
 
     /** `reqnroll/copyToClipboard`: text for the IDE clipboard, which LSP itself has no API for. */
     @JsonNotification("reqnroll/copyToClipboard")
-    fun copyToClipboard(params: CopyToClipboardParams?) = ServerClipboard.copy(params)
+    fun copyToClipboard(params: CopyToClipboardParams?) = ServerClipboard.copy(params, project)
 
     /**
      * `reqnroll/reqnrollProjectDetected` (no params): the solution contains a project that uses

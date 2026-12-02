@@ -43,8 +43,8 @@ class ReqnrollLspCommandsSupport : LspCommandsSupport() {
             super.executeCommand(server, contextFile, command)
             return
         }
-        ReqnrollDebugLogger.info("ReqnrollLspCommandsSupport: lens command ${command.command} -> $action")
         val project = server.project
+        ReqnrollDebugLogger.info("ReqnrollLspCommandsSupport: lens command ${command.command} -> $action", project = project)
         val uri = action.uri
         if (uri == null) {
             run(project, action)
@@ -71,12 +71,12 @@ class ReqnrollLspCommandsSupport : LspCommandsSupport() {
             StaleLensCommandResolver.Resolution.Current -> action
             is StaleLensCommandResolver.Resolution.Rebased -> {
                 val rebased = parseLensCommand(resolution.command)
-                ReqnrollDebugLogger.info("ReqnrollLspCommandsSupport: stale lens command $action rebased to $rebased")
+                ReqnrollDebugLogger.info("ReqnrollLspCommandsSupport: stale lens command $action rebased to $rebased", project = project)
                 NativeLspCodeLens.requestRefresh(project)
                 rebased
             }
             StaleLensCommandResolver.Resolution.Gone -> {
-                ReqnrollDebugLogger.info("ReqnrollLspCommandsSupport: stale lens command $action has no current lens")
+                ReqnrollDebugLogger.info("ReqnrollLspCommandsSupport: stale lens command $action has no current lens", project = project)
                 NativeLspCodeLens.requestRefresh(project)
                 null
             }

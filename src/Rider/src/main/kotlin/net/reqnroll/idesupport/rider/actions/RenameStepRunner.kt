@@ -32,7 +32,7 @@ import org.eclipse.lsp4j.Position
  */
 object RenameStepRunner {
     fun run(project: Project, uri: String, line: Int, character: Int) {
-        ReqnrollDebugLogger.info("RenameStepRunner: invoked for $uri at $line:$character")
+        ReqnrollDebugLogger.info("RenameStepRunner: invoked for $uri at $line:$character", project = project)
         ProgressManager.getInstance().run(object : Task.Backgroundable(
             project, "Reqnroll: Renaming Step", true) {
             override fun run(indicator: ProgressIndicator) {
@@ -150,6 +150,7 @@ object RenameStepRunner {
                 ReqnrollDebugLogger.warn(
                     "RenameStepRunner: $uri changed while the rename request was in flight; " +
                         "discarding the edit to avoid applying it at stale offsets.",
+                        project = project,
                 )
                 // The server has staged the binding-registry/match-cache updates this edit implies
                 // and is waiting to hear whether we applied it. Reporting the discard drops them;
@@ -171,6 +172,7 @@ object RenameStepRunner {
                 ReqnrollDebugLogger.warn(
                     "RenameStepRunner: the rename edit for $uri was not applied in full; " +
                         "reporting renameApplied=false so the server drops the staged update.",
+                        project = project,
                 )
             }
             reportRenameApplied(project, uri, applied = applied)

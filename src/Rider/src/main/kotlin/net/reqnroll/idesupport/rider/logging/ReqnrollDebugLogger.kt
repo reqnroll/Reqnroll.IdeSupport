@@ -1,19 +1,43 @@
 package net.reqnroll.idesupport.rider.logging
 
 import net.reqnroll.idesupport.rider.telemetry.ClientExceptionTelemetry
+import com.intellij.openapi.project.Project
 import java.io.File
+import java.lang.ref.WeakReference
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** One `Info`-or-above [ReqnrollDebugLogger] entry, as handed to a [ReqnrollConsoleSink]. */
-data class ReqnrollConsoleEntry(
+/**
+ * One `Info`-or-above [ReqnrollDebugLogger] entry, as handed to a [ReqnrollConsoleSink].
+ *
+ * An entry may belong to a project: the solution whose work produced it. Several solutions can be
+ * open at once, each with its own "Reqnroll" tool window, and the logger is shared by all of them,
+ * so the project decides which consoles show the entry (see [isVisibleTo]). The project is held
+ * weakly, because the logger keeps recent entries for replay and must not keep a closed project in
+ * memory. An entry whose project has since been collected is shown to no project-scoped console.
+ */
+class ReqnrollConsoleEntry(
     val timestamp: Instant,
     val level: String,
     val message: String,
     val throwable: Throwable?,
-)
+    project: Project? = null,
+) {
+    private val projectRef: WeakReference<Project>? = project?.let(::WeakReference)
+
+    /** True when the entry was logged for a project; false for plugin-wide entries. */
+    val hasProject: Boolean get() = projectRef != null
+
+    /**
+     * True when a console scoped to [consoleProject] should show this entry: every console shows
+     * plugin-wide entries, a console with no project (one that wants everything) shows every entry,
+     * and a project's console otherwise shows only that project's entries.
+     */
+    fun isVisibleTo(consoleProject: Project?): Boolean =
+        consoleProject == null || projectRef == null || projectRef.get() === consoleProject
+}
 
 /**
  * Receives every [ReqnrollDebugLogger] entry at `Info` level or above — implemented by the
@@ -25,6 +49,7 @@ data class ReqnrollConsoleEntry(
  *
  * `isReplay` is true for entries logged before the sink registered, which
  * [ReqnrollDebugLogger.addConsoleSink] delivers first from its bounded history; false for live entries.
+ * A sink registered for a project receives only the entries [ReqnrollConsoleEntry.isVisibleTo] that project.
  */
 fun interface ReqnrollConsoleSink {
     fun accept(entry: ReqnrollConsoleEntry, isReplay: Boolean)
@@ -60,7 +85,10 @@ object ReqnrollDebugLogger {
     private val timestampFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
     private val fileDateFormatter = DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC)
     private val logFile: File by lazy { resolveLogFile() }
-    private val consoleSinks = CopyOnWriteArrayList<ReqnrollConsoleSink>()
+    private val consoleSinks = CopyOnWriteArrayList<SinkRegistration>()
+
+    /** A registered sink and the project whose console it is, or null for a sink that takes every entry. */
+    private class SinkRegistration(val sink: ReqnrollConsoleSink, val project: Project?)
 
     /**
      * How many of the most recent `Info`-or-above entries are kept for replay. The platform creates
@@ -97,14 +125,23 @@ object ReqnrollDebugLogger {
     internal fun shouldLog(level: String, threshold: String): Boolean =
         levelRank(level) >= levelRank(threshold)
 
-    fun info(message: String) = log("Info", message, null)
-    fun warn(message: String, throwable: Throwable? = null) {
-        log("Warning", message, throwable)
+    /*
+     * The `info`, `warn` and `error` entries reach the "Reqnroll" console. Pass the [Project] the
+     * entry belongs to whenever one is at hand, so the entry shows only in that project's console
+     * and only that console comes to the front for a warning or error. Leave it null for entries
+     * that belong to no single project, such as plugin-wide startup or telemetry; those show in
+     * every console.
+     */
+
+    fun info(message: String, project: Project? = null) = log("Info", message, null, project)
+
+    fun warn(message: String, throwable: Throwable? = null, project: Project? = null) {
+        log("Warning", message, throwable, project)
         reportException(throwable)
     }
 
-    fun error(message: String, throwable: Throwable? = null) {
-        log("Error", message, throwable)
+    fun error(message: String, throwable: Throwable? = null, project: Project? = null) {
+        log("Error", message, throwable, project)
         reportException(throwable)
     }
 
@@ -133,23 +170,26 @@ object ReqnrollDebugLogger {
      * `VsOutputPaneLogger`'s hardcoded default `TraceLevel.Info` on the VS side:
      * `Info`/`Warning`/`Error` always reach the console, `Verbose` never does.
      */
-    fun verbose(message: String, throwable: Throwable? = null) = log("Verbose", message, throwable)
+    fun verbose(message: String, throwable: Throwable? = null) = log("Verbose", message, throwable, null)
 
     /**
      * Registers a sink: it first receives the retained history (up to [CONSOLE_HISTORY_CAPACITY]
      * of the most recent `Info`-or-above entries, oldest first, with `isReplay = true`), then every
      * future entry. Synchronized with [log] so no entry is missed or delivered twice in between.
+     *
+     * A sink registered for [project] receives, live and in replay, only that project's entries and
+     * plugin-wide ones (see [ReqnrollConsoleEntry.isVisibleTo]); with no project it receives every entry.
      */
     @Synchronized
-    fun addConsoleSink(sink: ReqnrollConsoleSink) {
+    fun addConsoleSink(sink: ReqnrollConsoleSink, project: Project? = null) {
         for (entry in consoleHistory) {
-            deliver(sink, entry, isReplay = true)
+            if (entry.isVisibleTo(project)) deliver(sink, entry, isReplay = true)
         }
-        consoleSinks.add(sink)
+        consoleSinks.add(SinkRegistration(sink, project))
     }
 
     fun removeConsoleSink(sink: ReqnrollConsoleSink) {
-        consoleSinks.remove(sink)
+        consoleSinks.removeIf { it.sink === sink }
     }
 
     /** Renders the UTC timestamp prefix for a log line. Exposed for testing without mocking the system clock. */
@@ -160,7 +200,7 @@ object ReqnrollDebugLogger {
         "${formatTimestamp(instant)} [${level.padEnd(LEVEL_FIELD_WIDTH)}] $message"
 
     @Synchronized
-    private fun log(level: String, message: String, throwable: Throwable?) {
+    private fun log(level: String, message: String, throwable: Throwable?, project: Project?) {
         if (!shouldLog(level, fileLogThreshold)) return
         val timestamp = Instant.now()
         try {
@@ -178,11 +218,11 @@ object ReqnrollDebugLogger {
         }
 
         if (level != "Verbose") {
-            val entry = ReqnrollConsoleEntry(timestamp, level, message, throwable)
+            val entry = ReqnrollConsoleEntry(timestamp, level, message, throwable, project)
             if (consoleHistory.size == CONSOLE_HISTORY_CAPACITY) consoleHistory.removeFirst()
             consoleHistory.addLast(entry)
-            for (sink in consoleSinks) {
-                deliver(sink, entry, isReplay = false)
+            for (registration in consoleSinks) {
+                if (entry.isVisibleTo(registration.project)) deliver(registration.sink, entry, isReplay = false)
             }
         }
     }

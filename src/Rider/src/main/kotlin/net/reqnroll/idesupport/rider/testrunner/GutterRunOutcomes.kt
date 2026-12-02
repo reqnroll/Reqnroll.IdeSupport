@@ -56,7 +56,7 @@ internal object GutterRunOutcomes {
             if (project.isDisposed) return@executeOnPooledThread
             val registration = ReqnrollRequestSender.registerTestRun(project).valueOrNull()
             ReqnrollDebugLogger.info(
-                "GutterRunOutcomes: outcome listener ${if (registration?.success == true) "at ${registration.endpoint}" else "not started"}")
+                "GutterRunOutcomes: outcome listener ${if (registration?.success == true) "at ${registration.endpoint}" else "not started"}", project = project)
         }
     }
 
@@ -71,7 +71,7 @@ internal object GutterRunOutcomes {
             try {
                 refresh(project)
             } catch (ex: Exception) {
-                ReqnrollDebugLogger.warn("GutterRunOutcomes: refreshing outcomes failed", ex)
+                ReqnrollDebugLogger.warn("GutterRunOutcomes: refreshing outcomes failed", ex, project = project)
             }
         }, REFRESH_DELAY_MS, TimeUnit.MILLISECONDS)
     }

@@ -46,10 +46,11 @@ object RenameWorkspaceEditApplier {
             write = {
                 var allApplied = false
                 WriteCommandAction.runWriteCommandAction(project) {
-                    allApplied = applyEditsByUri(byUri, ::documentForUri, ::applyEdits)
+                    allApplied = applyEditsByUri(byUri, ::documentForUri, ::applyEdits, project)
                 }
                 allApplied
             },
+            project = project,
         )
     }
 
@@ -61,13 +62,13 @@ object RenameWorkspaceEditApplier {
      * lambdas, without a platform `Project` fixture - Rider's project services refuse to initialize
      * in a bare fixture project (see `ReqnrollFeatureFileTypeRegistrationTest`).
      */
-    internal fun applyGuarded(ensureWritable: () -> Boolean, write: () -> Boolean): Boolean {
+    internal fun applyGuarded(ensureWritable: () -> Boolean, write: () -> Boolean, project: Project? = null): Boolean {
         if (!ensureWritable()) return false
         return try {
             write()
         } catch (e: Exception) {
             ReqnrollDebugLogger.warn(
-                "RenameWorkspaceEditApplier: applying the rename failed; reporting applied=false", e)
+                "RenameWorkspaceEditApplier: applying the rename failed; reporting applied=false", e, project = project)
             false
         }
     }
@@ -84,6 +85,7 @@ object RenameWorkspaceEditApplier {
         byUri: Map<String, List<TextEdit>>,
         resolveDocument: (String) -> T?,
         applyForDocument: (T, List<TextEdit>) -> Unit,
+        project: Project? = null,
     ): Boolean {
         if (byUri.isEmpty()) return false
 
@@ -92,7 +94,7 @@ object RenameWorkspaceEditApplier {
             val document = resolveDocument(uri)
             if (document == null) {
                 ReqnrollDebugLogger.warn(
-                    "RenameWorkspaceEditApplier: could not resolve document for $uri")
+                    "RenameWorkspaceEditApplier: could not resolve document for $uri", project = project)
                 allApplied = false
                 continue
             }
@@ -124,7 +126,7 @@ object RenameWorkspaceEditApplier {
 
         ReqnrollDebugLogger.warn(
             "RenameWorkspaceEditApplier: refusing to apply rename; read-only target file(s): " +
-                status.readonlyFiles.joinToString { it.path })
+                status.readonlyFiles.joinToString { it.path }, project = project)
         return false
     }
 
