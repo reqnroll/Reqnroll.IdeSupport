@@ -190,8 +190,9 @@ repository and has no owner yet, so it should be built last and only once that p
 
 ## 9. Known limitations and open questions
 
-- VS Code has no New Project, New Item, snippet or upgrade-notice support yet (§7), and no `CHANGELOG.md`
-  surface of its own.
+- VS Code has no New Project, New Item, snippet or upgrade-notice support yet (§7). The packaged `CHANGELOG.md`
+  (the VS Code entries of the repository's `CHANGELOG.md`, written by `npm run changelog`) is shown only on the
+  Marketplace and in the Extensions view's Changelog tab.
 - Whether a Reqnroll `dotnet new` project template exists anywhere in the organization is unconfirmed; this
   repository is not authoritative for that. If one exists, New Project is only the wrapper command; if not it
   needs its own owner before the command can ship.

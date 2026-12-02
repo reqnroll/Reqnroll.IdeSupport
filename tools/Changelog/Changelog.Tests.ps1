@@ -198,6 +198,23 @@ Test-Case 'ends with the link definitions of the exported versions' {
     if ($notes -match '\[Unreleased\]:') { throw "Only the exported version's link expected:`n$notes" }
 }
 
+Test-Case 'exports Unreleased as the latest version while it has entries' {
+    $notes = Export-Changelog -Path $validPath -Version Latest
+    if ($notes -notmatch '(?m)^## \[Unreleased\]') { throw "Expected Unreleased:`n$notes" }
+    if ($notes -match '## \[2026\.2\]') { throw "Only one version expected:`n$notes" }
+}
+
+Test-Case 'exports the newest release as the latest version once Unreleased is empty' {
+    $rolled = Join-Path $temp 'rolled.md'
+    $lines = $valid -split "`n"
+    # Keep '## [Unreleased]' (line 5) but drop its sections (lines 6-15).
+    [System.IO.File]::WriteAllText($rolled, ((@($lines[0..4]) + @($lines[15..($lines.Length - 1)])) -join "`n"))
+    Assert-Equal 0 @(Test-Changelog -Path $rolled).Count 'problem count'
+    $notes = Export-Changelog -Path $rolled -Version Latest
+    if ($notes -notmatch '(?m)^## \[2026\.2\] - 2026-10-25') { throw "Expected 2026.2:`n$notes" }
+    if ($notes -match 'Unreleased') { throw "Unreleased has no entries:`n$notes" }
+}
+
 Test-Case 'fails for an unknown version' {
     $failed = $false
     try { Export-Changelog -Path $validPath -Version 2030.1 | Out-Null } catch { $failed = $_.Exception.Message -like '*no version `[2030.1`]*' }

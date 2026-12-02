@@ -17,6 +17,7 @@ an entry.
 - **VS Code:** Breakpoints can be set on steps in `.feature` files. When you debug a test with the C# debugger, it stops at the step, and Step Into goes to the step definition. (#453 by @clrudolphi)
 - **All IDEs:** The "Define step(s)" quick fix can now copy the generated step definitions to the clipboard instead of creating or changing a file. (#1400 by @clrudolphi)
 - **All IDEs:** Formatting can keep repeated step keywords as written (a second `Given` is no longer changed to `And`): set `gherkin_normalize_repeated_keywords = false` in `.editorconfig`. (#1314 by @clrudolphi)
+- **VS Code, Rider:** The Marketplace pages show what changed in each release (the Changelog tab in VS Code, "What's New" for Rider). (#1255 by @clrudolphi)
 
 ### Changed
 

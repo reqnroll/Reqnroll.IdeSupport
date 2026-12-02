@@ -4,7 +4,7 @@ Status: **in progress.** Phases 1–6 are committed on `feature/453-rider-gherki
 2026.2.3.1 (see each phase's status). Phase 10 option A is built on `feature/453-rider-test-gutter` and checked
 live with MSTest only (see its status). Every build bundles the backend, and a CI job builds and unit-tests it
 ([Phase 1](#6-phases)). Not started: Phases 8 and 9, and the rest of the release infrastructure (the per-release
-smoke test, publishing with EAP builds, changelog-rendered change notes). Phase 7 is dropped under the release policy in [§4.1](#41-release-policy-newest-rider-only). This
+smoke test, publishing with EAP builds; the changelog-rendered change notes are built). Phase 7 is dropped under the release policy in [§4.1](#41-release-policy-newest-rider-only). This
 supersedes the scope of
 [Rider-Feature-Breakpoints-Plan.md](Rider-Feature-Breakpoints-Plan.md). That plan's backend module is
 kept unchanged as [Phase 1](#6-phases); its frontend half (§4, the `TEXT` registration) becomes a

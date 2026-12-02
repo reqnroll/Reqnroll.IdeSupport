@@ -1,6 +1,7 @@
 import org.gradle.internal.os.OperatingSystem
 import org.gradle.kotlin.dsl.support.serviceOf
 import org.gradle.process.ExecOperations
+import org.jetbrains.changelog.markdownToHTML
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask
 import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask
@@ -9,6 +10,8 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 plugins {
     kotlin("jvm") version "2.4.21"
     id("org.jetbrains.intellij.platform") version "2.20.1"
+    // Only for markdownToHTML, which turns the release notes into the HTML plugin.xml's change notes need.
+    id("org.jetbrains.changelog") version "2.5.0"
 }
 
 group = providers.gradleProperty("pluginGroup").get()
@@ -169,6 +172,16 @@ intellijPlatform {
         // rule as for the plugin ID, see gradle.properties). Rider's plugin list is Rider-only anyway.
         name = "Reqnroll Extension (Preview)"
         version = pluginVersionValue
+
+        // The JetBrains Marketplace "What's New": the Rider and "All IDEs" entries of the latest version in the
+        // repository's CHANGELOG.md, as Markdown that tools/Changelog.ps1 writes (CI runs it before building:
+        // `Export -Ide Rider -Version Latest`). Read from -PchangeNotesFile, by default
+        // build/release-notes/CHANGELOG.md; without that file the plugin has no change notes.
+        changeNotes = providers.gradleProperty("changeNotesFile")
+            .orElse("build/release-notes/CHANGELOG.md")
+            .flatMap { providers.fileContents(layout.projectDirectory.file(it)).asText }
+            // Drop the "# Changelog for Rider" title: the Marketplace puts the notes under its own heading.
+            .map { notes -> markdownToHTML(notes.lines().dropWhile { it.startsWith("# ") || it.isBlank() }.joinToString("\n")) }
 
         ideaVersion {
             sinceBuild = riderWave

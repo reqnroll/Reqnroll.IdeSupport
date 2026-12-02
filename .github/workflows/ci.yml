@@ -574,6 +574,12 @@ jobs:
         run: npm version "${{ needs.changes.outputs.build_version }}" --no-git-tag-version
         working-directory: ${{ env.VSCODE_DIR }}
 
+      # The Marketplace's Changelog tab shows the packaged CHANGELOG.md: the VS Code and "All IDEs"
+      # entries of the repository's CHANGELOG.md.
+      - name: Write release notes
+        run: npm run changelog
+        working-directory: ${{ env.VSCODE_DIR }}
+
       - name: Package VSIX
         run: npx @vscode/vsce package --out "Reqnroll.IdeSupport.VSCode.${{ needs.changes.outputs.build_version }}.vsix"
         working-directory: ${{ env.VSCODE_DIR }}
@@ -815,6 +821,13 @@ jobs:
           find "downloaded-server/linux-x64" "downloaded-server/linux-arm64" "downloaded-server/osx-x64" "downloaded-server/osx-arm64" \
             \( -name 'Reqnroll.IdeSupport.LSP.Server' -o -name 'reqnroll-ide-connector' \) \
             -type f -exec chmod +x {} +
+        working-directory: ${{ env.RIDER_DIR }}
+
+      # The plugin's change notes (build.gradle.kts reads build/release-notes/CHANGELOG.md): the Rider and
+      # "All IDEs" entries of the latest version in the repository's CHANGELOG.md.
+      - name: Write release notes
+        shell: pwsh
+        run: ../../tools/Changelog.ps1 Export -Ide Rider -Version Latest -OutputPath build/release-notes/CHANGELOG.md
         working-directory: ${{ env.RIDER_DIR }}
 
       # -PpluginVersion overrides gradle.properties' placeholder with the build version, so Rider

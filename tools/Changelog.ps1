@@ -8,8 +8,9 @@
            with 1 when there is one. In GitHub Actions the problems are also annotations.
 
     Export Writes Markdown release notes: only the entries for -Ide (all when left out), for -Version
-           (every version when left out), with issue numbers turned into links and the contributors
-           of each version listed at its end. Writes to -OutputPath, or to the output when left out.
+           (every version when left out; Latest is [Unreleased] when it has entries, otherwise the newest
+           release), with issue numbers turned into links and the contributors of each version listed
+           at its end. Writes to -OutputPath, or to the output when left out.
 
     Works in Windows PowerShell 5.1 and in PowerShell 7.
 
@@ -20,7 +21,7 @@
     ./tools/Changelog.ps1 Export -Ide VSCode -OutputPath src/VSCode/CHANGELOG.md
 
 .EXAMPLE
-    ./tools/Changelog.ps1 Export -Ide Rider -Version Unreleased
+    ./tools/Changelog.ps1 Export -Ide Rider -Version Latest
 #>
 [CmdletBinding()]
 param(

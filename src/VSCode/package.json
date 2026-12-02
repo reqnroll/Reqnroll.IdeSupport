@@ -288,6 +288,7 @@
     "format:check": "prettier --check \"src/**/*.ts\"",
     "test": "node ./out/test/runTest.js",
     "package": "vsce package",
+    "changelog": "pwsh -NoProfile -File ../../tools/Changelog.ps1 Export -Ide VSCode -OutputPath CHANGELOG.md",
     "build:server": "bash scripts/publish-server.sh",
     "build:server:dev": "node scripts/dev-publish-server.mjs",
     "build:testlogger": "bash scripts/publish-testlogger.sh",
