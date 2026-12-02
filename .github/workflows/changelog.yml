@@ -1,0 +1,81 @@
+# ---------------------------------------------------------------------------
+# changelog.yml — keeps CHANGELOG.md in the format the release notes are made from.
+#
+# format: CHANGELOG.md follows Keep a Changelog plus this repository's entry rules (IDE prefix, issue
+#         numbers and contributors), checked by tools/Changelog.ps1 Test, together with that tool's own
+#         tests. Runs for every pull request and for pushes to main that touch the file or the tool.
+# entry:  pull requests only. A pull request that changes src/ must add a changelog entry, or carry the
+#         `internal` label when it changes nothing a user can see. Re-runs when labels change.
+#
+# See CONTRIBUTING.md#changelog.
+# ---------------------------------------------------------------------------
+name: Changelog
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  push:
+    branches:
+      - 'main'
+    paths:
+      - 'CHANGELOG.md'
+      - 'tools/Changelog.ps1'
+      - 'tools/Changelog/**'
+      - '.github/workflows/changelog.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NO_ENTRY_LABEL: internal
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Test the changelog tool
+        shell: pwsh
+        run: ./tools/Changelog/Changelog.Tests.ps1
+
+      - name: Check CHANGELOG.md
+        shell: pwsh
+        run: ./tools/Changelog.ps1 Test
+
+  entry:
+    name: Entry
+    # Dependabot's dependency bumps change src/ but are not written up for users.
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Require an entry for a change under src/
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HAS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, env.NO_ENTRY_LABEL) }}
+        run: |
+          if [ "$HAS_LABEL" = "true" ]; then
+            echo "The '$NO_ENTRY_LABEL' label is set: no changelog entry needed."
+            exit 0
+          fi
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[].filename')
+          if ! grep -q '^src/' <<< "$files"; then
+            echo "Nothing under src/ changed: no changelog entry needed."
+            exit 0
+          fi
+          if grep -qx 'CHANGELOG.md' <<< "$files"; then
+            echo "CHANGELOG.md is changed."
+            exit 0
+          fi
+          echo "::error file=CHANGELOG.md::This pull request changes src/ but not CHANGELOG.md. Add an entry under '## [Unreleased]' (see CONTRIBUTING.md#changelog), or add the '$NO_ENTRY_LABEL' label if no user can see the change."
+          exit 1

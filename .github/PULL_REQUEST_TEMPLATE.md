@@ -63,5 +63,6 @@ Feel free to delete any tasks that are not relevant, or add new ones.
   - [ ] I have added/updated tests to cover my changes.
 - [ ] My change alters as-built behaviour described in a design doc under `docs/`
   - [ ] I have updated the relevant doc accordingly (see `docs/Archive/AsBuilt-Reconciliation-Reminder.md`).
-- [ ] Users should know about my change
-  - [ ] I have added an entry to the "[vNext]" section of the [**CHANGELOG**](../blob/main/CHANGELOG.md), linking to this pull request & included my GitHub handle to the release contributors list.
+- [ ] Users can see my change
+  - [ ] I have added one entry under `## [Unreleased]` in the [**CHANGELOG**](../blob/main/CHANGELOG.md): in the right section (Added, Changed, Fixed, ...), starting with the IDE (`**VS Code:**`, `**All IDEs:**`, ...), written for users, and ending with `(#issue by @my-handle)`. See [CONTRIBUTING.md](../blob/main/CONTRIBUTING.md#changelog).
+- [ ] Users cannot see my change (refactoring, tests, CI, contributor docs, telemetry): the pull request has the `internal` label and no changelog entry.

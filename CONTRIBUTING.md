@@ -43,6 +43,34 @@ significantly between the .NET server/VS pieces and the TypeScript VS Code piece
   existing entries there for the pattern) rather than leaving a "done" plan sitting alongside the
   active ones.
 
+## Changelog
+
+[`CHANGELOG.md`](CHANGELOG.md) is written for the people who use the extensions. It follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and each IDE's release notes are made from it,
+so the format is checked in CI (`pwsh tools/Changelog.ps1 Test` runs the same check locally).
+
+When your pull request changes something a user can see, add one entry under `## [Unreleased]`, in the
+section that fits: `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed` or
+`### Security` (add the section if it is not there yet).
+
+```markdown
+- **VS Code:** Breakpoints can be set on steps in `.feature` files. (#453 by @your-handle)
+```
+
+- Start with the IDE it applies to: `**Visual Studio:**`, `**VS Code:**`, `**Rider:**`, a combination
+  such as `**Visual Studio, Rider:**`, or `**All IDEs:**`. Each IDE's release notes only list its own
+  entries.
+- Describe what the user sees, in one or two sentences on one line, not how it was built. The technical
+  details belong in the pull request description.
+- End with the issue or pull request number and the GitHub handle of each contributor:
+  `(#123, #124 by @alice, @bob)`. Write the number, not a link; the release notes turn it into one.
+  Contributors are listed per release from these handles.
+- Leave out changes no user notices: refactoring, tests, CI, documentation for contributors, and changes
+  to telemetry events or queries.
+
+A pull request that changes `src/` without changing `CHANGELOG.md` fails the **Changelog** check. If the
+change has nothing a user can see, add the `internal` label to the pull request instead.
+
 ## Build versions
 
 Every IDE package is versioned `<ReqnrollIdeSupportMainVersion>.<build number>`. `ReqnrollIdeSupportMainVersion` lives in
