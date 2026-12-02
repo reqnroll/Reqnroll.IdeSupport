@@ -169,6 +169,22 @@ public static class PerfTargets
             "reqnroll.json change reaction (WatchedFilesHandler -> ProjectConfigurationChangedHandler -> re-diagnose)",
             IncludesFixedDelay: true);
 
+    // Project-membership reactions (reqnroll/projectFiles). Each is a notification with no response, so
+    // these too wait for the server-initiated push that ends the reaction. Same "#..." suffix convention
+    // as above, since all three share the one wire method.
+    public static readonly PerfTarget MembershipBaseline =
+        new("reqnroll/projectFiles#baseline", 0, PerfTargetKind.Batch,
+            "Membership baseline -> full feature-file reconcile (closed-file scan + open reparse) -> code lens refresh");
+
+    public static readonly PerfTarget MembershipFeatureDelta =
+        new("reqnroll/projectFiles#delta-feature", 0, PerfTargetKind.Batch,
+            "Membership delta for a feature file -> incremental reconcile -> debounced closed-file rescan -> code lens refresh",
+            IncludesFixedDelay: true);
+
+    public static readonly PerfTarget MembershipBindingRemoved =
+        new("reqnroll/projectFiles#delta-binding-removed", 0, PerfTargetKind.Batch,
+            "Binding file removed from the project -> registry purge + reconcile -> step reported undefined");
+
     public static readonly PerfTarget SemanticTokensRefresh =
         new("workspace/semanticTokens/refresh", 0, PerfTargetKind.Batch, "Server-initiated semantic tokens refresh push",
             IncludesFixedDelay: true);

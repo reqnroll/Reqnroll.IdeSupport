@@ -79,57 +79,7 @@ public static class BenchmarkRunner
             await WaitForBindingDiscoveryAsync(harness, features[0]).ConfigureAwait(false);
         }
 
-        var summaries = new List<(PerfTarget Target, LatencySummary Summary)>
-        {
-            (PerfTargets.SemanticTokensFull, await scenarios.SemanticTokensAsync().ConfigureAwait(false)),
-            (PerfTargets.SemanticTokensDelta, await scenarios.SemanticTokensDeltaAsync().ConfigureAwait(false)),
-            (PerfTargets.DocumentSymbol, await scenarios.DocumentSymbolAsync().ConfigureAwait(false)),
-            (PerfTargets.FoldingRange, await scenarios.FoldingRangeAsync().ConfigureAwait(false)),
-            (PerfTargets.CompletionKeyword, await scenarios.KeywordCompletionAsync().ConfigureAwait(false)),
-            (PerfTargets.CompletionStep, await scenarios.StepCompletionAsync().ConfigureAwait(false)),
-            (PerfTargets.DefinitionCacheHit, await scenarios.DefinitionAsync().ConfigureAwait(false)),
-            (PerfTargets.FindStepDefinitions, await scenarios.FindStepDefinitionsAsync().ConfigureAwait(false)),
-            (PerfTargets.StepPrepareRename, await scenarios.PrepareRenameAsync().ConfigureAwait(false)),
-            (PerfTargets.RenameTargets, await scenarios.RenameTargetsAsync().ConfigureAwait(false)),
-            (PerfTargets.FindStepUsages, await scenarios.FindStepUsagesAsync().ConfigureAwait(false)),
-            (PerfTargets.StepReferences, await scenarios.StepReferencesAsync().ConfigureAwait(false)),
-            (PerfTargets.FindHooks, await scenarios.FindHooksAsync().ConfigureAwait(false)),
-            (PerfTargets.StepCodeLens, await scenarios.StepCodeLensAsync(corpusRoot).ConfigureAwait(false)),
-            (PerfTargets.FeatureHookCodeLens, await scenarios.FeatureHookCodeLensAsync().ConfigureAwait(false)),
-            (PerfTargets.HookMatchCountCodeLens, await scenarios.HookMatchCountCodeLensAsync(corpusRoot).ConfigureAwait(false)),
-            (PerfTargets.FindMatchingScenarios, await scenarios.FindMatchingScenariosAsync(corpusRoot).ConfigureAwait(false)),
-            (PerfTargets.ResolveTestTargets, await scenarios.ResolveTestTargetsAsync().ConfigureAwait(false)),
-            (PerfTargets.InlayHint, await scenarios.InlayHintAsync().ConfigureAwait(false)),
-            (PerfTargets.CodeAction, await scenarios.CodeActionAsync().ConfigureAwait(false)),
-            (PerfTargets.DocumentFormatting, await scenarios.DocumentFormattingAsync().ConfigureAwait(false)),
-            (PerfTargets.RangeFormatting, await scenarios.RangeFormattingAsync().ConfigureAwait(false)),
-            (PerfTargets.OnTypeFormatting, await scenarios.OnTypeFormattingAsync().ConfigureAwait(false)),
-            (PerfTargets.PublishDiagnostics, await scenarios.DiagnosticsPushAsync().ConfigureAwait(false)),
-            (PerfTargets.CSharpDiagnosticsPush, await scenarios.CSharpDiagnosticsPushAsync(corpusRoot).ConfigureAwait(false)),
-        };
-
-        // ── The LSP-server test-outcome pipeline ────────────────────
-        // registerRun runs first on purpose: its very first call on a server is what binds the
-        // loopback listener, and the scenario reports that one-off bind cost separately, so it must
-        // not be a call the seeding below has already made.
-        summaries.Add((PerfTargets.RegisterTestRun,
-            await scenarios.RegisterTestRunAsync().ConfigureAwait(false)));
-
-        // Seed the store through the listener (no vstest needed) so the lookups have something real to
-        // find. Gated on the corpus assembly because its path is the seeded result's container, and a
-        // container that exists on disk is what makes the outcome fresh rather than a stale artefact.
-        SeededTestOutcome? seededOutcome = null;
-        if (corpusAssembly is not null)
-        {
-            Console.WriteLine("Seeding the outcome store (registerRun -> loopback NDJSON)...");
-            seededOutcome = await TestOutcomeScenarios.SeedAsync(harness, corpusAssembly).ConfigureAwait(false);
-            summaries.Add((PerfTargets.GetTestOutcome,
-                await scenarios.GetTestOutcomeAsync(seededOutcome).ConfigureAwait(false)));
-            summaries.Add((PerfTargets.GetTestOutcomeFound,
-                await scenarios.GetTestOutcomeFoundAsync(seededOutcome).ConfigureAwait(false)));
-        }
-        summaries.Add((PerfTargets.GetTestOutcomeNotFound,
-            await scenarios.GetTestOutcomeNotFoundAsync().ConfigureAwait(false)));
+        var summaries = new List<(PerfTarget Target, LatencySummary Summary)>();
 
         // A scenario that throws or records no samples is reported as skipped with the reason, so
         // one broken scenario cannot hide the rest of the table.
@@ -147,6 +97,51 @@ public static class BenchmarkRunner
             }
         }
 
+        await RunOrSkipAsync(PerfTargets.SemanticTokensFull, () => scenarios.SemanticTokensAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.SemanticTokensDelta, () => scenarios.SemanticTokensDeltaAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.DocumentSymbol, () => scenarios.DocumentSymbolAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.FoldingRange, () => scenarios.FoldingRangeAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.CompletionKeyword, () => scenarios.KeywordCompletionAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.CompletionStep, () => scenarios.StepCompletionAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.DefinitionCacheHit, () => scenarios.DefinitionAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.FindStepDefinitions, () => scenarios.FindStepDefinitionsAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.StepPrepareRename, () => scenarios.PrepareRenameAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.RenameTargets, () => scenarios.RenameTargetsAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.FindStepUsages, () => scenarios.FindStepUsagesAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.StepReferences, () => scenarios.StepReferencesAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.FindHooks, () => scenarios.FindHooksAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.StepCodeLens, () => scenarios.StepCodeLensAsync(corpusRoot)).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.FeatureHookCodeLens, () => scenarios.FeatureHookCodeLensAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.HookMatchCountCodeLens, () => scenarios.HookMatchCountCodeLensAsync(corpusRoot)).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.FindMatchingScenarios, () => scenarios.FindMatchingScenariosAsync(corpusRoot)).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.ResolveTestTargets, () => scenarios.ResolveTestTargetsAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.InlayHint, () => scenarios.InlayHintAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.CodeAction, () => scenarios.CodeActionAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.DocumentFormatting, () => scenarios.DocumentFormattingAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.RangeFormatting, () => scenarios.RangeFormattingAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.OnTypeFormatting, () => scenarios.OnTypeFormattingAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.PublishDiagnostics, () => scenarios.DiagnosticsPushAsync()).ConfigureAwait(false);
+        await RunOrSkipAsync(PerfTargets.CSharpDiagnosticsPush, () => scenarios.CSharpDiagnosticsPushAsync(corpusRoot)).ConfigureAwait(false);
+
+        // ── The LSP-server test-outcome pipeline ────────────────────
+        // registerRun runs first on purpose: its very first call on a server is what binds the
+        // loopback listener, and the scenario reports that one-off bind cost separately, so it must
+        // not be a call the seeding below has already made.
+        await RunOrSkipAsync(PerfTargets.RegisterTestRun, () => scenarios.RegisterTestRunAsync()).ConfigureAwait(false);
+
+        // Seed the store through the listener (no vstest needed) so the lookups have something real to
+        // find. Gated on the corpus assembly because its path is the seeded result's container, and a
+        // container that exists on disk is what makes the outcome fresh rather than a stale artefact.
+        SeededTestOutcome? seededOutcome = null;
+        if (corpusAssembly is not null)
+        {
+            Console.WriteLine("Seeding the outcome store (registerRun -> loopback NDJSON)...");
+            seededOutcome = await TestOutcomeScenarios.SeedAsync(harness, corpusAssembly).ConfigureAwait(false);
+            await RunOrSkipAsync(PerfTargets.GetTestOutcome, () => scenarios.GetTestOutcomeAsync(seededOutcome)).ConfigureAwait(false);
+            await RunOrSkipAsync(PerfTargets.GetTestOutcomeFound, () => scenarios.GetTestOutcomeFoundAsync(seededOutcome)).ConfigureAwait(false);
+        }
+        await RunOrSkipAsync(PerfTargets.GetTestOutcomeNotFound, () => scenarios.GetTestOutcomeNotFoundAsync()).ConfigureAwait(false);
+
         // Batch scenarios (coarse wall-clock). Cold start spins up fresh servers, so it is opt-out
         // via --no-batch for quick interactive-only runs.
         List<(double initMs, double parseMs)>? coldStartPhases = null;
@@ -154,20 +149,16 @@ public static class BenchmarkRunner
         {
             Console.WriteLine($"Running batch scenarios (cold-start scan, out-of-process={outOfProcess})...");
             coldStartPhases = new List<(double initMs, double parseMs)>();
-            summaries.Add((PerfTargets.ColdStartScan,
-                await BatchScenarios.ColdStartScanAsync(
+            await RunOrSkipAsync(PerfTargets.ColdStartScan, () => BatchScenarios.ColdStartScanAsync(
                     corpusRoot, outOfProcess: outOfProcess, serverExePath: serverExe,
-                    phases: coldStartPhases).ConfigureAwait(false)));
+                    phases: coldStartPhases)).ConfigureAwait(false);
 
             Console.WriteLine("Running reconciliation/push batch scenarios (watched-files reconfig, refresh pushes)...");
             await RunOrSkipAsync(PerfTargets.WatchedFilesReconfig,
                 () => BatchScenarios.WatchedFilesReconfigAsync(harness, corpusRoot, features[0])).ConfigureAwait(false);
-            summaries.Add((PerfTargets.SemanticTokensRefresh,
-                await BatchScenarios.SemanticTokensRefreshAsync(harness, features).ConfigureAwait(false)));
-            summaries.Add((PerfTargets.InlayHintRefresh,
-                await BatchScenarios.InlayHintRefreshAsync(harness, features).ConfigureAwait(false)));
-            summaries.Add((PerfTargets.CodeLensRefresh,
-                await BatchScenarios.CodeLensRefreshAsync(harness, corpusRoot, features[0].Text).ConfigureAwait(false)));
+            await RunOrSkipAsync(PerfTargets.SemanticTokensRefresh, () => BatchScenarios.SemanticTokensRefreshAsync(harness, features)).ConfigureAwait(false);
+            await RunOrSkipAsync(PerfTargets.InlayHintRefresh, () => BatchScenarios.InlayHintRefreshAsync(harness, features)).ConfigureAwait(false);
+            await RunOrSkipAsync(PerfTargets.CodeLensRefresh, () => BatchScenarios.CodeLensRefreshAsync(harness, corpusRoot, features[0].Text)).ConfigureAwait(false);
         }
 
         // Binding-discovery batch scenarios: only measurable once a built corpus bindings assembly
@@ -190,12 +181,10 @@ public static class BenchmarkRunner
                 (manifest.Fingerprint.ScenarioCount + manifest.Fingerprint.ScenarioOutlineCount, 3),
                 (2_000, 1),
             };
-            summaries.Add((PerfTargets.TestOutcomesIngestBurst,
-                await TestOutcomeScenarios.IngestBurstAsync(
-                    harness, outcomes.FilePath, outcomeProbeSource, ingestScales).ConfigureAwait(false)));
+            await RunOrSkipAsync(PerfTargets.TestOutcomesIngestBurst, () => TestOutcomeScenarios.IngestBurstAsync(
+                    harness, outcomes.FilePath, outcomeProbeSource, ingestScales)).ConfigureAwait(false);
 
-            summaries.Add((PerfTargets.TestOutcomesChanged,
-                await TestOutcomeScenarios.ChangedPushAsync(harness, outcomeProbeSource).ConfigureAwait(false)));
+            await RunOrSkipAsync(PerfTargets.TestOutcomesChanged, () => TestOutcomeScenarios.ChangedPushAsync(harness, outcomeProbeSource)).ConfigureAwait(false);
 
             // The persistence-scale scenarios own a deliberately large fixture file, so they run under
             // their own redirected store path (see TestOutcomePersistenceRedirect.UseStore): sharing the
@@ -205,15 +194,13 @@ public static class BenchmarkRunner
             var scaleContainerDirectory = Path.Combine(outcomes.ContainerDirectory, "scale");
             using (outcomes.UseStore(scaleStorePath))
             {
-                summaries.Add((PerfTargets.TestOutcomesPersistenceLoad,
-                    await TestOutcomeScenarios.PersistenceLoadAsync(
-                        corpusRoot, scaleStorePath, scaleContainerDirectory).ConfigureAwait(false)));
+                await RunOrSkipAsync(PerfTargets.TestOutcomesPersistenceLoad, () => TestOutcomeScenarios.PersistenceLoadAsync(
+                        corpusRoot, scaleStorePath, scaleContainerDirectory)).ConfigureAwait(false);
 
                 // Save runs after the load: it rewrites the very file the load scenario reads, so running
                 // them in this order keeps each measurement's fixture intact.
-                summaries.Add((PerfTargets.TestOutcomesPersistenceSave,
-                    await TestOutcomeScenarios.PersistenceSaveAsync(
-                        corpusRoot, scaleStorePath, scaleContainerDirectory).ConfigureAwait(false)));
+                await RunOrSkipAsync(PerfTargets.TestOutcomesPersistenceSave, () => TestOutcomeScenarios.PersistenceSaveAsync(
+                        corpusRoot, scaleStorePath, scaleContainerDirectory)).ConfigureAwait(false);
             }
         }
 
@@ -229,21 +216,42 @@ public static class BenchmarkRunner
         if (includeBatch && corpusAssembly is not null)
         {
             Console.WriteLine("Running binding-discovery batch scenarios (Roslyn re-discovery, reflection discovery)...");
-            summaries.Add((PerfTargets.RoslynReDiscovery,
-                await BatchScenarios.RoslynReDiscoveryAsync(harness, corpusRoot, features[0].Uri, features[0].Text)
-                    .ConfigureAwait(false)));
-            summaries.Add((PerfTargets.ReflectionDiscovery,
-                await BatchScenarios.ReflectionDiscoveryAsync(corpusRoot, corpusAssembly)
-                    .ConfigureAwait(false)));
-            summaries.Add((PerfTargets.CSharpRapidEditBurst,
-                await BatchScenarios.CSharpRapidEditBurstAsync(harness, corpusRoot, features[0].Uri, features[0].Text)
-                    .ConfigureAwait(false)));
+            await RunOrSkipAsync(PerfTargets.RoslynReDiscovery, () => BatchScenarios.RoslynReDiscoveryAsync(harness, corpusRoot, features[0].Uri, features[0].Text)
+                    ).ConfigureAwait(false);
+            await RunOrSkipAsync(PerfTargets.ReflectionDiscovery, () => BatchScenarios.ReflectionDiscoveryAsync(corpusRoot, corpusAssembly)
+                    ).ConfigureAwait(false);
+            await RunOrSkipAsync(PerfTargets.CSharpRapidEditBurst, () => BatchScenarios.CSharpRapidEditBurstAsync(harness, corpusRoot, features[0].Uri, features[0].Text)
+                    ).ConfigureAwait(false);
 
             Console.WriteLine("Running workspace-wide batch scenarios (step rename, find unused step definitions)...");
             await RunOrSkipAsync(PerfTargets.StepRename,
                 () => BatchScenarios.StepRenameAsync(harness, features)).ConfigureAwait(false);
-            summaries.Add((PerfTargets.FindUnusedStepDefinitions,
-                await BatchScenarios.FindUnusedStepDefinitionsAsync(harness).ConfigureAwait(false)));
+            await RunOrSkipAsync(PerfTargets.FindUnusedStepDefinitions, () => BatchScenarios.FindUnusedStepDefinitionsAsync(harness)).ConfigureAwait(false);
+
+            // On a server of their own: a baseline makes the membership index the only judge of which
+            // files belong to the project, which would change what the scenarios above measure.
+            Console.WriteLine("Running project-membership scenarios (projectFiles baseline, feature delta, binding removal)...");
+            MembershipScenarios? membership = null;
+            try
+            {
+                membership = await MembershipScenarios.CreateAsync(corpusRoot, corpusAssembly, outOfProcess, serverExe)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"  SKIPPED project-membership scenarios: {ex.GetType().Name}: {ex.Message}");
+                foreach (var target in new[] { PerfTargets.MembershipBaseline, PerfTargets.MembershipFeatureDelta, PerfTargets.MembershipBindingRemoved })
+                    skippedAtRuntime.Add(new SkippedBatchScenario(target, $"{ex.GetType().Name}: {ex.Message}"));
+            }
+            if (membership is not null)
+            {
+                await using (membership)
+                {
+                    await RunOrSkipAsync(PerfTargets.MembershipBaseline, () => membership.BaselineAsync()).ConfigureAwait(false);
+                    await RunOrSkipAsync(PerfTargets.MembershipFeatureDelta, () => membership.FeatureDeltaAsync()).ConfigureAwait(false);
+                    await RunOrSkipAsync(PerfTargets.MembershipBindingRemoved, () => membership.BindingRemovedAsync()).ConfigureAwait(false);
+                }
+            }
         }
 
         // Dispatch-fairness / head-of-line-blocking checks. Each fires a storm of concurrent activity and races it against

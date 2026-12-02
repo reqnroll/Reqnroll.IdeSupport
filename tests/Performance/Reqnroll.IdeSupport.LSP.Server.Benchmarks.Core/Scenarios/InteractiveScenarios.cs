@@ -446,18 +446,30 @@ public sealed class InteractiveScenarios
         }).ConfigureAwait(false);
 
     /// <summary>
-    /// Measures the diagnostics push: edit a feature (introducing a changed step) and time from the
+    /// Measures the diagnostics push: edit a feature so that its diagnostics change and time from the
     /// didChange to the publishDiagnostics for that URI.
     /// </summary>
+    /// <remarks>
+    /// The server does not push a diagnostic set identical to the one it last pushed for a document, so
+    /// an edit that leaves diagnostics as they were (a comment, say) never produces a push to time. Each
+    /// edit therefore adds a scenario with a step no binding matches, or removes it again, which adds or
+    /// removes one diagnostic whether or not the corpus bindings are loaded.
+    /// </remarks>
     public async Task<LatencySummary> DiagnosticsPushAsync()
     {
         var recorder = new LatencyRecorder(PerfTargets.PublishDiagnostics.Operation);
         var version = 2;
+        var probed = new HashSet<DocumentUri>();
 
         for (var i = 0; i < _warmup + _measured; i++)
         {
             var f = _features[i % _features.Count];
-            var edited = f.Text + $"\n  # benchmark edit {version}\n";
+            // Add the probe scenario if the document lacks it, otherwise remove it.
+            var addProbe = probed.Add(f.Uri);
+            if (!addProbe) probed.Remove(f.Uri);
+            var edited = addProbe
+                ? f.Text + "\n  Scenario: Diagnostics probe\n    When diagnostics probe step occurs\n"
+                : f.Text;
             var start = Stopwatch.GetTimestamp();
             _harness.ChangeFeature(f.Uri, version++, edited);
             var ms = await _harness.WaitForDiagnosticsAsync(f.Uri, start).ConfigureAwait(false);

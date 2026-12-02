@@ -120,9 +120,9 @@ Useful options on `run`:
 | Option | Purpose |
 |---|---|
 | `--iterations <n>` / `--warmup <n>` | Measured / discarded iterations per interactive operation (defaults: 50 / 10) |
-| `--files <n>` | How many corpus feature files to cycle through (default 10) — avoids measuring one over-warmed document |
+| `--files <n>` | How many corpus feature files to cycle through (default 50, the whole corpus) — avoids measuring one over-warmed document |
 | `--out <path>` | Write results as JSON (same shape as the future CI regression-tracking baseline) |
-| `--corpus-assembly <path>` | Path to a **built** corpus bindings assembly; enables the two binding-discovery batch scenarios (skipped, never faked, without it) |
+| `--corpus-assembly <path>` | Path to a **built** corpus bindings assembly; enables the scenarios that need a loaded corpus project: binding discovery, rename, find-unused, `reqnroll.json` reconfiguration and project membership (skipped, never faked, without it) |
 | `--assert` | Enforce the absolute §9 targets and exit non-zero on a miss — **only on a designated reference machine**, shared/CI hardware is too noisy for absolute pass/fail (or set `REQNROLL_PERF_REFERENCE_MACHINE=1`) |
 | `--no-batch` | Skip the batch scenarios (cold-start scan) for a quick run |
 
