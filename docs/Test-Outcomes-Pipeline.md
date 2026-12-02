@@ -313,7 +313,8 @@ reporter above takes part. Builds with the Rider backend module cover these runs
 ### 6.3 Server behaviour
 
 **Key.** `TestOutcomeKey = (normalized source path, managed type, method name without signature)`. The path
-goes through `PathUtils.NormalizeForComparison` and compares case-insensitively. `source` is the compiled
+goes through `PathUtils.NormalizeForComparison` when the key is built through `From` or `ForLookup`, and the
+comparer compares the key's `SourceKey` (a `FileKey`), so a key rebuilt from a persisted path matches too. `source` is the compiled
 test container, the same value the CodeLens side looks up (`ScenarioTestTarget.OutputAssemblyPath`).
 
 **Store.** Each method holds its rows, upserted by display name, so a run filtered to one example row does
