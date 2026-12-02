@@ -7,7 +7,6 @@ public static class InternalLspMethodNames
     /// <summary>Internal perf-recorder label for binding-registry reconciliation after a connector update.</summary>
     public const string InternalBindingRegistryReconcile = "internal/bindingRegistryReconcile";
     /// <summary>Internal perf-recorder label for reconciliation triggered by a <c>reqnroll.json</c> change.</summary>
-    public const string InternalReqnrollConfigReconcile = "internal/reqnrollConfigReconcile";
     /// <summary>Internal perf-recorder label for a debounced feature-file rescan.</summary>
     public const string InternalFeatureRescan = "internal/featureRescan";
     /// <summary>

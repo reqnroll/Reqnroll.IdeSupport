@@ -57,7 +57,7 @@ public class ProjectLoadedConfigurationReloadTests : IDisposable
         for (var i = 0; i < 80; i++)
         {
             if (_mediator.ReceivedCalls().Any(c =>
-                    c.GetArguments().FirstOrDefault() is ReqnrollConfigChangedNotification n &&
+                    c.GetArguments().FirstOrDefault() is ProjectConfigurationChangedNotification n &&
                     ReferenceEquals(n.Project, project)))
                 return true;
             await Task.Delay(50);

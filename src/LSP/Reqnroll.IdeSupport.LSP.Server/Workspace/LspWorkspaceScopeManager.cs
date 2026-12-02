@@ -170,7 +170,7 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
 
     /// <summary>
     /// Re-reads the project's configuration files and, when the effective configuration changed,
-    /// publishes <see cref="ReqnrollConfigChangedNotification"/> so open feature files are
+    /// publishes <see cref="ProjectConfigurationChangedNotification"/> so open feature files are
     /// re-parsed with the new settings.
     /// </summary>
     private void ReloadConfigurationAfterReSend(LspReqnrollProject project)
@@ -183,7 +183,7 @@ public sealed class LspWorkspaceScopeManager : ILspWorkspaceScopeManager, IDispo
             $"[{project.ProjectName}] projectLoaded re-send: configuration changed, refreshing feature files.");
         FireAndForgetExtensions.FireAndForget(
             () => _mediator.Publish(
-                new ReqnrollConfigChangedNotification(project.ProjectFolder, project), CancellationToken.None),
+                new ProjectConfigurationChangedNotification(project), CancellationToken.None),
             _logger, nameof(ReloadConfigurationAfterReSend));
     }
 

@@ -80,9 +80,8 @@ public sealed class BindingMatchService : IBindingMatchService
     /// step-usage CodeLens counts one too high for a whole server-process
     /// lifetime, on some launches and not others. That happens for real because
     /// <c>GherkinDocumentTaggerService.ParseAsync</c> is reachable for one open document from
-    /// four unsynchronised pipeline entry points (<c>TextDocumentSyncHandler</c>,
-    /// <c>DocumentActivatedHandler</c>, <c>ReqnrollConfigChangedHandler</c> and
-    /// <c>BindingRegistryChangedHandler</c> — only the last serialises through
+    /// several unsynchronised pipeline entry points (<c>TextDocumentSyncHandler</c>,
+    /// <c>DocumentActivatedHandler</c> and <c>ProjectFeatureFileReconciler</c> — only the last serialises through
     /// <c>ParseCoordinator</c>), and the startup burst routinely parses the same file twice
     /// within a few milliseconds on different threads.
     /// Writers are exclusive; readers (<see cref="FindUsages(BindingId,IReadOnlyCollection{ProjectOwner})"/>
