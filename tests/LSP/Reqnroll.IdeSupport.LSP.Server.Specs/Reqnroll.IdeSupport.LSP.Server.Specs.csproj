@@ -35,7 +35,6 @@
 
   <ItemGroup>
     <ProjectReference Include="../../../src/LSP/Reqnroll.IdeSupport.LSP.Server/Reqnroll.IdeSupport.LSP.Server.csproj" />
-    <ProjectReference Include="../../Reqnroll.SampleProjectGenerator.Core/Reqnroll.SampleProjectGenerator.Core.csproj" />
     <!-- Build the bindings fixture first, but do NOT load it into the specs host: the
          out-of-process connector loads it from disk.  ReferenceOutputAssembly=false keeps
          the fixture (and its Reqnroll dependency) out of the test host's assembly graph. -->

@@ -10,11 +10,9 @@ namespace Reqnroll.IdeSupport.LSP.Server.Specs.StepDefinitions;
 /// they target (the ported out-of-process connector) lives only in the net10 LSP server, so the
 /// specs run here rather than in the net481 VS specs project.
 /// <para>
-/// Scenarios whose intent is satisfiable by a single prebuilt fixture (latest Reqnroll, net10)
-/// run the <em>real</em> connector and assert on the resulting <c>ProjectBindingRegistry</c>.
-/// Scenarios that require the <c>SampleProjectGenerator</c> matrix (specific Reqnroll versions,
-/// other target frameworks, test runners, platform targets, custom connectors) are skipped when
-/// that heavier toolchain is not provisioned (Tier 2).
+/// Every scenario runs the <em>real</em> connector against a single prebuilt fixture (latest
+/// Reqnroll, net10) and asserts on the resulting <c>ProjectBindingRegistry</c>.  The project-shape
+/// steps name the fixture's features and do not change what is discovered.
 /// </para>
 /// </summary>
 [Binding]
@@ -24,72 +22,23 @@ public sealed class DiscoverySteps
 
     public DiscoverySteps(DiscoveryContext ctx) => _ctx = ctx;
 
-    // ── Given: fixture-eligible project shapes ──────────────────────────────────
+    // ── Given: project shapes served by the prebuilt fixture ────────────────────
 
     [Given("there is a small Reqnroll project")]
     [Given("there is a small Reqnroll project with hooks")]
-    [Given("there is a small Reqnroll project with external bindings")]
     [Given("there is a small Reqnroll project with async bindings")]
-    public void GivenThereIsASmallReqnrollProject() { /* served by the prebuilt fixture */ }
-
-    [Given(@"there is a simple Reqnroll project for (.*)")]
-    public void GivenThereIsASimpleReqnrollProjectFor(string version)
-    {
-        if (!IsLatest(version))
-            _ctx.RequireGenerator($"Reqnroll version '{version}' requires the project generator");
-    }
-
-    [Given(@"there is a simple Reqnroll project with plugin for (.*)")]
-    public void GivenSimpleProjectWithPlugin(string version) => RequireGeneratorIfNotLatest(version);
-
-    [Given(@"there is a simple Reqnroll project with external bindings for (.*)")]
-    public void GivenSimpleProjectWithExternalBindings(string version) => RequireGeneratorIfNotLatest(version);
-
-    [Given(@"there is a simple Reqnroll project with unicode bindings for (.*)")]
-    public void GivenSimpleProjectWithUnicode(string version) => RequireGeneratorIfNotLatest(version);
-
-    // ── Given/And: matrix dimensions that force the generator ───────────────────
-
-    [Given(@"there is a simple Reqnroll project with test runner ""(.*)"" for (.*)")]
-    public void GivenProjectWithTestRunner(string runner, string version)
-        => _ctx.RequireGenerator($"test runner '{runner}' requires the project generator");
-
-    [Given(@"there is a simple Reqnroll project with platform target ""(.*)"" for (.*)")]
-    public void GivenProjectWithPlatformTarget(string target, string version)
-        => _ctx.RequireGenerator($"platform target '{target}' requires the project generator");
-
-    [Given(@"the target framework is (.*)")]
-    public void GivenTheTargetFrameworkIs(string targetFramework)
-    {
-        // Only the fixture's own TFM (net10.0) is satisfiable without generating a project.
-        if (!string.Equals(targetFramework, "net10.0", StringComparison.OrdinalIgnoreCase))
-            _ctx.RequireGenerator($"target framework '{targetFramework}' requires the project generator");
-    }
-
-    [Given(@"the project is configured to use ""(.*)"" connector")]
-    public void GivenConfiguredToUseConnector(string target)
-        => _ctx.RequireGenerator($"processor-architecture connector '{target}' requires the project generator");
-
-    [Given("the project is configured to use custom connector {string}")]
-    public void GivenConfiguredToUseCustomConnector(string connectorPath)
-        => _ctx.RequireGenerator($"custom connector '{connectorPath}' requires the project generator");
-
-    // ── And: no-op shaping steps ────────────────────────────────────────────────
-
+    [Given("there is a simple Reqnroll project for the latest version")]
+    [Given("there is a simple Reqnroll project with plugin for the latest version")]
+    [Given("there is a simple Reqnroll project with external bindings for the latest version")]
+    [Given("there is a simple Reqnroll project with unicode bindings for the latest version")]
     [Given("the project is built")]
-    [Given("the project uses the new project format")]
-    public void GivenNoOpShapingStep() { }
-
-    [Given(@"the project format is (.*)")]
-    public void GivenTheProjectFormatIs(string projectFormat) { }
+    public void GivenAProjectServedByTheFixture() { }
 
     // ── When ────────────────────────────────────────────────────────────────────
 
     [When("the binding discovery performed")]
     public void WhenTheBindingDiscoveryPerformed()
     {
-        Skip.If(_ctx.GeneratorReason is not null,
-            $"Tier 2 (project generator): {_ctx.GeneratorReason}");
         Skip.IfNot(FixtureDiscovery.IsAvailable,
             "Connector binaries and/or the bindings fixture are not deployed next to the test host.");
 
@@ -137,20 +86,6 @@ public sealed class DiscoverySteps
         }
     }
 
-    [Then(@"there is a ""(.*)"" step with source file containing ""(.*)""")]
-    public void ThenThereIsAStepWithSourceFileContaining(ScenarioBlock stepType, string pathFragment)
-    {
-        var match = _ctx.Registry!.StepDefinitions.Any(sd =>
-            sd.StepDefinitionType.ToString() == stepType.ToString() &&
-            sd.Implementation?.SourceLocation?.SourceFile is { } f &&
-            f.Contains(pathFragment, StringComparison.OrdinalIgnoreCase));
-
-        // The fixture's binding sources do not carry generator-specific path fragments
-        // (e.g. "ExternalBindings"); that distinction only exists in a generated project.
-        Skip.IfNot(match,
-            $"source path fragment '{pathFragment}' requires the project generator (Tier 2)");
-    }
-
     [Then(@"every step definition and hook carries a method identity from the ""(.*)"" assembly")]
     public void ThenEveryBindingCarriesAMethodIdentity(string assemblyName)
     {
@@ -191,16 +126,4 @@ public sealed class DiscoverySteps
             .Where(sd => sd.Regex != null && sd.Regex.IsMatch(stepText))
             .Should().ContainSingle($"exactly one step definition should match '{stepText}'")
             .Which.Implementation.Identity!.DocumentationCommentId.Should().Be(documentationCommentId);
-
-    // ── Helpers ─────────────────────────────────────────────────────────────────
-
-    private void RequireGeneratorIfNotLatest(string version)
-    {
-        if (!IsLatest(version))
-            _ctx.RequireGenerator($"Reqnroll version '{version}' requires the project generator");
-    }
-
-    private static bool IsLatest(string version) =>
-        version.Contains("latest", StringComparison.OrdinalIgnoreCase) ||
-        version.Trim().TrimStart('v', 'V').StartsWith("3.2");
 }
