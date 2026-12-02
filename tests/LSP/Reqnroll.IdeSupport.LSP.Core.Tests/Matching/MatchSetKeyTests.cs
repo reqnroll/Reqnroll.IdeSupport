@@ -46,6 +46,32 @@ public class MatchSetKeyTests
         a.Should().NotBe(MatchSetKey.ForUnknownProject("file:///c:/proj/f.feature"));
     }
 
+    [Theory]
+    [InlineData("file:///c%3A/proj/f.feature")]           // VS Code percent-encodes the drive colon
+    [InlineData("file:///C:/proj/sub/../f.feature")]      // dot segments
+    [InlineData(@"C:\proj\f.feature")]                    // a bare path
+    public void MatchSetKey_spellings_of_one_document_are_one_key(string spelling)
+    {
+        var owner = new ProjectOwner(@"C:\Proj\A.csproj", "net8.0");
+        var a = new MatchSetKey("file:///c:/proj/f.feature", owner);
+        var b = new MatchSetKey(spelling, owner);
+
+        (a == b).Should().BeTrue();
+        a.GetHashCode().Should().Be(b.GetHashCode());
+        b.DocumentId.Should().Be(spelling, "the supplied spelling is kept");
+    }
+
+    [Fact]
+    public void MatchSetKey_untitled_document_is_not_a_file()
+    {
+        var owner = new ProjectOwner(@"C:\Proj\A.csproj", "net8.0");
+
+        new MatchSetKey("untitled:Untitled-1", owner)
+            .Should().NotBe(new MatchSetKey("file:///c:/Untitled-1", owner));
+        new MatchSetKey("untitled:Untitled-1", owner)
+            .Should().Be(new MatchSetKey("untitled:Untitled-1", owner));
+    }
+
     [Fact]
     public void Default_keys_hash_and_compare_without_throwing()
     {

@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using Reqnroll.IdeSupport.Common.Logging;
+using Reqnroll.IdeSupport.Common.ProjectSystem;
 using Reqnroll.IdeSupport.LSP.Core.Documents;
 
 namespace Reqnroll.IdeSupport.LSP.Core.Matching;
@@ -211,11 +212,12 @@ public sealed class BindingMatchService : IBindingMatchService
         if (string.IsNullOrEmpty(documentId))
             return;
 
+        var documentKey = FileKey.FromUri(documentId);
+
         _sync.EnterWriteLock();
         try
         {
-            foreach (var key in _cache.Keys.Where(k =>
-                string.Equals(k.DocumentId, documentId, StringComparison.OrdinalIgnoreCase)).ToList())
+            foreach (var key in _cache.Keys.Where(k => k.DocumentKey.Equals(documentKey)).ToList())
             {
                 if (_cache.TryRemove(key, out var removed))
                     RemoveFromReverseIndex(key, removed);
@@ -409,7 +411,7 @@ public sealed class BindingMatchService : IBindingMatchService
             // 2. Duplicate live entries for one document: a surviving Unknown placeholder alongside a
             //    project-keyed entry, or two owner keys for the same document (e.g. the same project
             //    seen with a different TFM). Both double every usage count for that document.
-            foreach (var group in cached.GroupBy(p => p.Key.DocumentId, StringComparer.OrdinalIgnoreCase))
+            foreach (var group in cached.GroupBy(p => p.Key.DocumentKey))
             {
                 if (group.Count() < 2)
                     continue;
@@ -417,7 +419,7 @@ public sealed class BindingMatchService : IBindingMatchService
                 var owners = string.Join(", ", group.Select(p =>
                     $"'{(p.Key.Owner.IsKnown ? p.Key.Owner.ProjectFile : "<Unknown>")}|{p.Key.Owner.Tfm}' ({p.Value.Steps.Count} step(s))"));
                 anomalies.Add(
-                    $"document cached under {group.Count()} keys: doc={group.Key} owners=[{owners}] " +
+                    $"document cached under {group.Count()} keys: doc={group.First().Key.DocumentId} owners=[{owners}] " +
                     "(expected for a feature linked into several projects; a bug when the same project " +
                     "appears twice, differs only by TFM, or an <Unknown> placeholder survived)");
             }
