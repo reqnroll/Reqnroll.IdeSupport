@@ -89,6 +89,11 @@ When you then edit the `.cs` file, the bindings keep those values, while their l
 your edits. If you change the value of the constant itself, or replace an argument with a different
 constant, the editor keeps showing the value from the last build until you build again.
 
+This also holds when the build fails. If you delete or comment out the constant, the project no
+longer compiles, so no new assembly is produced, and the binding keeps the value from the last
+successful build: steps still match it and Go to Definition still goes to it. It is updated once a
+build succeeds again.
+
 A few bindings are set aside again once their file is open or edited, even after a build: a method
 with several binding attributes of the same kind whose arguments are not literals (the editor cannot
 tell which value belongs to which attribute), and a binding you have added since the last build.

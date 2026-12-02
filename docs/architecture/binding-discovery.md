@@ -260,6 +260,12 @@ came from the compiled assembly (`ProjectBinding.CompiledValues`: all arguments 
 parsed one, the carried ones after a carry-over). So a literal the user has just replaced with a constant is never
 kept as that constant's value. If the constant itself is edited, the carried value is stale until the next build.
 
+The carried value is the last *successful* build's. A build that fails produces no new assembly (a failed rebuild
+removes it, and the Connector logs "Output assembly not found"; a failed incremental build leaves the old one,
+whose hash still matches), so the registry keeps the last Connector run, and every reconciliation carries its values
+again. A constant that has been deleted therefore keeps its binding valid until a build succeeds. This is accepted:
+detecting it would mean resolving constants from source, which Roslyn discovery deliberately does not attempt.
+
 ## 7. Pitfalls and design decisions
 
 1. **One binding per attribute is a contract.** The CodeLens handlers, `FindMatchingScenariosHandler` and the rename
