@@ -114,6 +114,29 @@ public class BindingRegistryChangedHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task Membership_baseline_scans_the_indexed_closed_files_like_a_replacement()
+    {
+        // A baseline is not a registry change, but everything derived before it used incomplete
+        // ownership, so it gets the same full reconcile: the closed files now come from the index.
+        var f1 = Path.Combine(_projectFolder,  "A.feature");
+        var f2 = Path.Combine(_externalFolder, "Linked.feature");
+        File.WriteAllText(f1, "Feature: A\n");
+        File.WriteAllText(f2, "Feature: Linked\n");
+
+        _scopeManager.HasBaselineForProject(_project).Returns(true);
+        _scopeManager.GetIndexedFeatureFiles(_project).Returns(new[] { f1, f2 });
+
+        await CreateSut().Handle(
+            new ProjectMembershipBaselineReceivedNotification(_project),
+            CancellationToken.None);
+
+        await _taggerService.Received(1).ScanClosedFileAsync(
+            Arg.Is<DocumentUri>(u => FilePathMatches(u, f1)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
+        await _taggerService.Received(1).ScanClosedFileAsync(
+            Arg.Is<DocumentUri>(u => FilePathMatches(u, f2)), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
+    }
+
+    [Fact]
     public async Task ScanAllFeatureFiles_passes_each_files_current_content_generation()
     {
         var f1 = Path.Combine(_projectFolder, "A.feature");

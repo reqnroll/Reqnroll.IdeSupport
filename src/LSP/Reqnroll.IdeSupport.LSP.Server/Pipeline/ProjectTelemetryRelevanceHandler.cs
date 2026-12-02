@@ -5,12 +5,13 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 
 /// <summary>
 /// Re-checks a project's <see cref="IProjectTelemetryRelevance"/> state whenever its binding
-/// registry changes or its membership changes. A full replacement follows a build and the arrival of
-/// the project's membership baseline; a patch follows a Roslyn parse; a membership delta can add files.
-/// Each of these can give the project its first Reqnroll signal.
+/// registry changes or its membership changes. A full replacement follows a build; a patch follows a
+/// Roslyn parse; a membership baseline or delta can add feature files. Each of these can give the
+/// project its first Reqnroll signal.
 /// </summary>
 public sealed class ProjectTelemetryRelevanceHandler :
     INotificationHandler<BindingRegistryReplacedNotification>,
+    INotificationHandler<ProjectMembershipBaselineReceivedNotification>,
     INotificationHandler<BindingRegistryPatchedNotification>,
     INotificationHandler<ProjectMembershipDeltaAppliedNotification>
 {
@@ -24,6 +25,13 @@ public sealed class ProjectTelemetryRelevanceHandler :
 
     /// <inheritdoc/>
     public Task Handle(BindingRegistryReplacedNotification notification, CancellationToken cancellationToken)
+    {
+        _relevance.Evaluate(notification.Project);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc/>
+    public Task Handle(ProjectMembershipBaselineReceivedNotification notification, CancellationToken cancellationToken)
     {
         _relevance.Evaluate(notification.Project);
         return Task.CompletedTask;

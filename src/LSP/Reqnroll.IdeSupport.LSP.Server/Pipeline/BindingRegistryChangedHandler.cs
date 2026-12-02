@@ -27,8 +27,8 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// <remarks>
 /// <para>
 /// <see cref="Handle(BindingRegistryReplacedNotification, CancellationToken)"/> (full connector
-/// run, deferred baseline rescan, or membership-baseline arrival): all feature files owned by the
-/// project are scanned inline — including files not currently open in the editor — so that the binding
+/// run) and <see cref="Handle(ProjectMembershipBaselineReceivedNotification, CancellationToken)"/>
+/// (the project's membership is now known): all feature files owned by the project are scanned inline — including files not currently open in the editor — so that the binding
 /// match cache is workspace-complete for Find Step Definition Usages / Find All References. The
 /// file list is obtained from the membership index (I1) when a baseline has been received;
 /// otherwise it falls back to a folder glob for backwards compatibility with clients that do not
@@ -47,6 +47,7 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// </remarks>
 public class BindingRegistryChangedHandler :
     INotificationHandler<BindingRegistryReplacedNotification>,
+    INotificationHandler<ProjectMembershipBaselineReceivedNotification>,
     INotificationHandler<BindingRegistryPatchedNotification>,
     INotificationHandler<ProjectMembershipDeltaAppliedNotification>
 {
@@ -85,9 +86,22 @@ public class BindingRegistryChangedHandler :
     /// compiled DLL, scans every closed feature file in the project, reparses every open one, and
     /// asks the client to refresh its code lens.
     /// </summary>
-    public async Task Handle(
+    public Task Handle(
         BindingRegistryReplacedNotification notification,
         CancellationToken cancellationToken)
+        => ReconcileProjectFullyAsync(notification.Project, cancellationToken);
+
+    /// <summary>
+    /// Handles a project's membership baseline the same way as a full replacement. Roslyn rediscovery
+    /// picks up <c>.cs</c> buffers that were synced while the project had no known owner, and the
+    /// closed-file scan now reads the membership index instead of a folder glob.
+    /// </summary>
+    public Task Handle(
+        ProjectMembershipBaselineReceivedNotification notification,
+        CancellationToken cancellationToken)
+        => ReconcileProjectFullyAsync(notification.Project, cancellationToken);
+
+    private async Task ReconcileProjectFullyAsync(LspReqnrollProject project, CancellationToken cancellationToken)
     {
         // Performance Verification (Layer 4): time the binding-registry reconciliation —
         // the pipeline behind several cross-project binding-ownership bugs.
@@ -104,11 +118,11 @@ public class BindingRegistryChangedHandler :
             // the stale compiled entries with fresh source-level data, preventing "Step
             // definition not found" (and the inverse, a step still shown as bound to a renamed
             // binding) on files edited but not rebuilt.
-            await RediscoverCsFilesAsync(notification.Project, cancellationToken)
+            await RediscoverCsFilesAsync(project, cancellationToken)
                 .ConfigureAwait(false);
 
             (scannedFileCount, reparsedFileCount) = await _featureFileReconciler
-                .ReconcileFullyAsync(notification.Project, cancellationToken)
+                .ReconcileFullyAsync(project, cancellationToken)
                 .ConfigureAwait(false);
 
             // VS package auto-load / startup race avoidance, piece 2b: after the binding registry
@@ -117,7 +131,7 @@ public class BindingRegistryChangedHandler :
             // foreground editor at startup keeps the (count-less) code lenses it rendered before the
             // server was ready, until the user navigates away and back to re-realize the view.
             await CodeLensRefreshRequester.RequestRefreshAsync(
-                    _languageServer, _clientIde, _logger, notification.Project.ProjectName,
+                    _languageServer, _clientIde, _logger, project.ProjectName,
                     isFullReplacement: true, cancellationToken)
                 .ConfigureAwait(false);
         }
