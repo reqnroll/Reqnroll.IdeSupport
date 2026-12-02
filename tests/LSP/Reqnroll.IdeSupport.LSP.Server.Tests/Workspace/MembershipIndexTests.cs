@@ -125,6 +125,72 @@ public class MembershipIndexTests
         sut.GetProjectsForUri(UriFor(feature)).Should().ContainSingle().Which.Should().BeSameAs(project);
     }
 
+    [Theory]
+    [InlineData("C:/Proj/Sub/../A.feature")]                 // separators and dot segments
+    [InlineData(@"c:\proj\a.FEATURE")]                       // case
+    public async Task File_path_spellings_of_one_feature_are_one_membership_entry(string spelling)
+    {
+        var sut = CreateSut();
+        var project = MakeProject(@"C:\Proj\My.csproj");
+        Register(project);
+
+        await sut.HandleProjectFilesAsync(
+            BaselineParams(project.ProjectFullName, project.TargetFrameworkMoniker,
+                (spelling, ProjectFileRole.Feature)),
+            CancellationToken.None);
+
+        sut.IsPathOwned(@"C:\Proj\A.feature").Should().BeTrue();
+        sut.GetProjectsForUri(DocumentUri.From("file:///c%3A/Proj/A.feature"))
+            .Should().ContainSingle().Which.Should().BeSameAs(project);
+    }
+
+    [Fact]
+    public async Task Delta_removal_in_another_spelling_removes_the_entry()
+    {
+        var sut = CreateSut();
+        var project = MakeProject(@"C:\Proj\My.csproj");
+        Register(project);
+        await sut.HandleProjectFilesAsync(
+            BaselineParams(project.ProjectFullName, project.TargetFrameworkMoniker,
+                (@"C:\Proj\A.feature", ProjectFileRole.Feature)),
+            CancellationToken.None);
+
+        await sut.HandleProjectFilesAsync(
+            DeltaParams(project.ProjectFullName, project.TargetFrameworkMoniker,
+                ("c:/proj/sub/../a.feature", ProjectFileRole.Feature, false)),
+            CancellationToken.None);
+
+        sut.IsPathOwned(@"C:\Proj\A.feature").Should().BeFalse();
+        sut.GetIndexedFeatureFiles(project).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Foreign_path_is_not_rebased_onto_the_local_drive()
+    {
+        // A path recorded on another machine (devcontainer, CI) must not become a local path on
+        // whatever drive the server happens to run from.
+        var sut = CreateSut();
+        var project = MakeProject(@"C:\Proj\My.csproj");
+        Register(project);
+
+        await sut.HandleProjectFilesAsync(
+            BaselineParams(project.ProjectFullName, project.TargetFrameworkMoniker,
+                ("/workspaces/sln/Steps.cs", ProjectFileRole.Binding)),
+            CancellationToken.None);
+
+        var localOnCurrentDrive = Path.GetFullPath("/workspaces/sln/Steps.cs");
+        sut.IsPathOwned(localOnCurrentDrive).Should().BeFalse();
+        sut.GetBindingFilePathsForProject(project).Should().ContainSingle()
+            .Which.Should().NotContain(":");
+        MembershipIndex.NormaliseFilePath("/workspaces/sln/Steps.cs").Should().NotContain(":");
+    }
+
+    [Fact]
+    public void Untitled_document_has_no_owners()
+    {
+        CreateSut().GetProjectsForUri(DocumentUri.From("untitled:Untitled-1")).Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Baseline_sets_HasBaseline_and_HasBaselineForProject()
     {

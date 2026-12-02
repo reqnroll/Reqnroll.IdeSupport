@@ -2,6 +2,7 @@ using MediatR;
 using OmniSharp.Extensions.LanguageServer.Protocol;
 using Reqnroll.IdeSupport.Common;
 using Reqnroll.IdeSupport.Common.Logging;
+using Reqnroll.IdeSupport.Common.ProjectSystem;
 using Reqnroll.IdeSupport.LSP.Server.Pipeline;
 using Reqnroll.IdeSupport.LSP.Core.Workspace;
 
@@ -22,9 +23,8 @@ internal sealed class MembershipIndex
     private readonly IMediator _mediator;
     private readonly Func<ProjectKey, LspReqnrollProject?> _findProjectByKey;
 
-    // path (normalised, OrdinalIgnoreCase) → { ProjectKey → ProjectFileRole }
-    private readonly Dictionary<string, Dictionary<ProjectKey, ProjectFileRole>> _membership
-        = new(StringComparer.OrdinalIgnoreCase);
+    // file → { ProjectKey → ProjectFileRole }
+    private readonly Dictionary<FileKey, Dictionary<ProjectKey, ProjectFileRole>> _membership = new();
     private readonly object _membershipLock = new();
     // project key → baseline-received flag
     private readonly ConcurrentDictionary<ProjectKey, bool> _baselineReceived = new();
@@ -101,21 +101,21 @@ internal sealed class MembershipIndex
         lock (_membershipLock)
         {
             // Remove the project from every path it previously claimed.
-            foreach (var path in _membership.Keys.ToList())
+            foreach (var file in _membership.Keys.ToList())
             {
-                var owners = _membership[path];
+                var owners = _membership[file];
                 if (owners.Remove(key) && owners.Count == 0)
-                    _membership.Remove(path);
+                    _membership.Remove(file);
             }
 
             // Add all incoming paths.
             foreach (var entry in parameters.Files)
             {
-                var normPath = NormaliseFilePath(entry.Path);
-                if (!_membership.TryGetValue(normPath, out var owners))
+                var file = FileKey.FromPath(entry.Path);
+                if (!_membership.TryGetValue(file, out var owners))
                 {
                     owners = new Dictionary<ProjectKey, ProjectFileRole>();
-                    _membership[normPath] = owners;
+                    _membership[file] = owners;
                 }
                 owners[key] = entry.Role;
             }
@@ -155,14 +155,14 @@ internal sealed class MembershipIndex
     /// <summary>Looks up every project that claims <paramref name="uri"/> via the membership index (does not fall back to folder-prefix matching).</summary>
     public IReadOnlyCollection<LspReqnrollProject> GetProjectsForUri(DocumentUri uri)
     {
-        var filePath = NormaliseFilePath(uri.GetFileSystemPath() ?? string.Empty);
-        if (string.IsNullOrEmpty(filePath))
+        var file = FileKey.FromUri(uri.ToString());
+        if (!file.IsFilePath)
             return [];
 
         List<ProjectKey> keySnapshot;
         lock (_membershipLock)
         {
-            if (!_membership.TryGetValue(filePath, out var owners) || owners.Count == 0)
+            if (!_membership.TryGetValue(file, out var owners) || owners.Count == 0)
                 return [];
             keySnapshot = owners.Keys.ToList();
         }
@@ -180,10 +180,10 @@ internal sealed class MembershipIndex
     /// <summary>Returns whether <paramref name="filePath"/> (an already-resolved, non-empty local path) has any entry in the membership index at all.</summary>
     public bool IsPathOwned(string filePath)
     {
-        var normalised = NormaliseFilePath(filePath);
+        var file = FileKey.FromPath(filePath);
         lock (_membershipLock)
         {
-            return _membership.ContainsKey(normalised);
+            return _membership.ContainsKey(file);
         }
     }
 
@@ -211,7 +211,7 @@ internal sealed class MembershipIndex
                 .Where(kvp =>
                     kvp.Value.TryGetValue(key, out var r) &&
                     r == role)
-                .Select(kvp => kvp.Key)
+                .Select(kvp => kvp.Key.Value)
                 .ToList();
         }
     }
@@ -232,36 +232,40 @@ internal sealed class MembershipIndex
         {
             foreach (var entry in entries)
             {
-                var normPath = NormaliseFilePath(entry.Path);
+                var file = FileKey.FromPath(entry.Path);
                 if (entry.Added)
                 {
-                    if (!_membership.TryGetValue(normPath, out var owners))
+                    if (!_membership.TryGetValue(file, out var owners))
                     {
                         owners = new Dictionary<ProjectKey, ProjectFileRole>();
-                        _membership[normPath] = owners;
+                        _membership[file] = owners;
                     }
                     owners[key] = entry.Role;
                 }
                 else
                 {
-                    if (_membership.TryGetValue(normPath, out var owners))
+                    if (_membership.TryGetValue(file, out var owners))
                     {
                         owners.Remove(key);
                         if (owners.Count == 0)
-                            _membership.Remove(normPath);
+                            _membership.Remove(file);
                     }
                 }
             }
         }
     }
 
+    // ProjectKey compares project files by FileKey, so the path needs no normalising here.
     private static ProjectKey MakeKey(string projectFile, string tfm)
-        => new(NormaliseFilePath(projectFile), tfm);
+        => new(projectFile, tfm);
 
     private static ProjectKey MakeKey(LspReqnrollProject project)
-        => new(NormaliseFilePath(project.ProjectFullName), project.TargetFrameworkMoniker);
+        => new(project.ProjectFullName, project.TargetFrameworkMoniker);
 
-    /// <summary>Normalises a file path for use as a membership-index key or <see cref="ProjectKey"/> component. Shared with <see cref="LspWorkspaceScopeManager.FindProjectByKey"/>, which must normalise the same way to match keys produced here.</summary>
-    internal static string NormaliseFilePath(string path)
-        => string.IsNullOrEmpty(path) ? path : Path.GetFullPath(path);
+    /// <summary>
+    /// The normalised spelling of a file path, as the paths this index returns are spelled: the
+    /// <see cref="FileKey.Value"/> of the path. A path that is not fully qualified on this machine
+    /// (a foreign PDB path) is left as it is rather than rebased onto the local drive.
+    /// </summary>
+    internal static string NormaliseFilePath(string path) => FileKey.FromPath(path).Value;
 }
