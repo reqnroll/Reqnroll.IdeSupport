@@ -64,35 +64,39 @@ in [issue #1177](https://github.com/reqnroll/Reqnroll.IdeSupport/issues/1177).
 
 ## Bindings that use constants or other non-literal arguments
 
-```{warning}
+```{note}
 While you edit a `.cs` file, Reqnroll IDE Support reads its binding attributes from the source
 text alone, without compiling it. It only understands arguments written as a **string literal**
-(`"..."` or `@"..."`). A `const` reference, `nameof(...)`, a concatenation (`"a" + "b"`) or an
-interpolated string (`$"..."`) cannot be evaluated, and is treated as if no argument had been
-given.
+(`"..."`, `@"..."` or `"""..."""`). A `const` reference, `nameof(...)`, a concatenation
+(`"a" + "b"`) or an interpolated string (`$"..."`) cannot be evaluated until the project is built.
 ```
 
-For example, with `[Given(Texts.Login)] public void UserLogsIn()` the binding is handled like
-`[Given] public void UserLogsIn()`: its matching text comes from the method name and parameters,
-not from the value of `Texts.Login`. No diagnostic is shown. You may see:
+**Before the project has been built**, a binding with such an argument is set aside until its value
+is known. For example, `[Given(Texts.Login)] public void UserLogsIn()` is never matched by its
+method name. You may see:
 
-* **Wrong matches.** Steps whose text resembles the method name are linked to the binding, in
-  Go to Definition, hover, CodeLens counts and Find Step Usages.
-* **False "undefined step" diagnostics.** Steps that match the constant's real text can be
-  reported as undefined, with an offer to create a new step definition.
-* **Rename refused.** Rename Step cannot rewrite an attribute argument that is not a literal and
-  reports that the step definition expression cannot be detected.
-* **Lost scope and tag filters.** The same applies to `[Scope(Tag = ...)]`, `[Scope(Feature = ...)]`
-  and `[Scope(Scenario = ...)]`, to the tag arguments of hook attributes such as
-  `[BeforeScenario("...")]`, and to the `Order` argument of a hook. A non-literal value is dropped,
-  so the scope, tag filter or ordering is lost or weakened.
+* **"Undefined step" diagnostics.** Steps that match the constant's real text are reported as
+  undefined, with an offer to create a new step definition. They are not hidden, because a step
+  that really is undefined must stay visible.
+* **No CodeLens count, hover or navigation** for that binding.
+* **Scoped bindings and tagged hooks set aside.** The same applies to `[Scope(Tag = ...)]`,
+  `[Scope(Feature = ...)]` and `[Scope(Scenario = ...)]`, and to the tag arguments of hook
+  attributes such as `[BeforeScenario("...")]`. A hook whose `Order` is not a literal still
+  applies, but runs in the default order until the project is built.
 
-After a successful build, bindings come from the compiled assembly and have their real values.
-The next time you edit that `.cs` file, the source text is read again and the wrong results can
-return until the next build.
+**After a successful build**, bindings come from the compiled assembly and have their real values.
+When you then edit the `.cs` file, the bindings keep those values, while their locations follow
+your edits. If you change the value of the constant itself, or replace an argument with a different
+constant, the editor keeps showing the value from the last build until you build again.
 
-**Workaround:** write the arguments as string literals, or build the project and avoid editing the
-affected `.cs` file until you have finished reviewing the results.
+A few bindings are set aside again once their file is open or edited, even after a build: a method
+with several binding attributes of the same kind whose arguments are not literals (the editor cannot
+tell which value belongs to which attribute), and a binding you have added since the last build.
+
+**Rename Step** cannot rewrite an attribute argument that is not a literal and reports that the
+step definition expression cannot be detected.
+
+**Workaround:** write the arguments as string literals, or build the project.
 
 ## Can I have both extensions installed at once?
 

@@ -16,8 +16,28 @@ public class ProjectBinding
     public BindingScope Scope { get; }
     /// <summary>The bound method's identity (name, parameter types, source location).</summary>
     public ProjectBindingImplementation Implementation { get; }
-    /// <summary>True when the binding has no import error and its scope (if any) is valid.</summary>
-    public virtual bool IsValid => Error == null && Scope?.IsValid != false;
+    /// <summary>
+    /// True when the binding has no import error, its scope (if any) is valid, and every argument
+    /// that decides what it matches is known (see <see cref="Unresolved"/>).
+    /// </summary>
+    public virtual bool IsValid =>
+        Error == null && Scope?.IsValid != false && (Unresolved & BindingArguments.AffectsMatching) == 0;
+    /// <summary>
+    /// The attribute arguments that source-level discovery found but could not evaluate (a
+    /// <c>const</c> reference, <c>nameof(...)</c>, a concatenation, ...). A binding with an
+    /// unresolved argument that decides what it matches is not valid: matching it against a guessed
+    /// value would link steps it does not bind. Always <see cref="BindingArguments.None"/>
+    /// for connector-discovered bindings, which carry the compiled values.
+    /// </summary>
+    public BindingArguments Unresolved { get; }
+    /// <summary>
+    /// The attribute arguments whose values come from the compiled assembly rather than the source
+    /// text: all of them for a connector-discovered binding, none for a freshly parsed one, and the
+    /// ones a re-parse kept from the connector for a binding whose arguments it could not evaluate.
+    /// Only these values are kept across re-parses, so a value read from an earlier version of the
+    /// source text is never passed off as the current one.
+    /// </summary>
+    public BindingArguments CompiledValues { get; }
     /// <summary>A description of why this binding could not be imported/used, or null if it's valid.</summary>
     public string Error { get; }
     /// <summary>
@@ -34,12 +54,15 @@ public class ProjectBinding
 
     /// <summary>Creates a binding from its implementation, scope, and optional error.</summary>
     public ProjectBinding(ProjectBindingImplementation implementation, BindingScope scope, string error = null,
-        SourceLocation errorLocation = null)
+        SourceLocation errorLocation = null, BindingArguments unresolved = BindingArguments.None,
+        BindingArguments compiledValues = BindingArguments.All)
     {
         Implementation = implementation;
         Scope = scope;
         Error = error;
         ErrorLocation = errorLocation;
+        Unresolved = unresolved;
+        CompiledValues = compiledValues;
     }
 
     /// <summary>Checks whether this binding's <see cref="Scope"/> (tag expression, feature title, scenario title) matches the given context.</summary>
@@ -61,4 +84,29 @@ public class ProjectBinding
 
         return true;
     }
+}
+
+/// <summary>
+/// A set of binding attribute arguments, used for the ones source-level discovery could not
+/// evaluate (<see cref="ProjectBinding.Unresolved"/>) and the ones whose values come from the
+/// compiled assembly (<see cref="ProjectBinding.CompiledValues"/>). An argument that was not
+/// written at all is absent, not unresolved.
+/// </summary>
+[Flags]
+public enum BindingArguments
+{
+    /// <summary>No argument.</summary>
+    None = 0,
+    /// <summary>The step definition's expression.</summary>
+    Expression = 1,
+    /// <summary>A <c>Tag</c>, <c>Feature</c> or <c>Scenario</c> value of a <c>[Scope]</c> attribute.</summary>
+    Scope = 2,
+    /// <summary>A tag argument of a hook attribute.</summary>
+    HookTags = 4,
+    /// <summary>The <c>Order</c> argument of a hook attribute.</summary>
+    HookOrder = 8,
+    /// <summary>The arguments that decide which steps or scenarios the binding applies to.</summary>
+    AffectsMatching = Expression | Scope | HookTags,
+    /// <summary>Every argument.</summary>
+    All = AffectsMatching | HookOrder
 }

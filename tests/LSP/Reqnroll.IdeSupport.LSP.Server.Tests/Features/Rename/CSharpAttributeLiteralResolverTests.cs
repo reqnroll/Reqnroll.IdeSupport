@@ -95,6 +95,39 @@ public class CSharpAttributeLiteralResolverTests
             "a method-name-style binding has no literal to find, and must not fall back to an unrelated method's");
     }
 
+    [Fact]
+    public async Task FindAttributeLiteralAsync_returns_null_for_a_constant_expression_instead_of_a_nearby_methods_literal()
+    {
+        // A binding whose expression is a constant carries the compiled value (from the connector,
+        // or kept from it across edits) and its attribute line. That attribute has no literal to
+        // rewrite, so the resolver must not fall back to a nearby method that does have one.
+        const string csText =
+            "using Reqnroll;\n" +                                         // line 1
+            "namespace N\n" +                                             // 2
+            "{\n" +                                                      // 3
+            "    [Binding]\n" +                                           // 4
+            "    public class Steps\n" +                                  // 5
+            "    {\n" +                                                  // 6
+            "        [Given(Texts.Login)]\n" +                           // 7
+            "        public void GivenILogIn() { }\n" +                  // 8
+            "\n" +                                                        // 9
+            "        [Given(\"the second number is {int}\")]\n" +        // 10
+            "        public void GivenTheSecondNumberIs(int p0) { }\n" +  // 11
+            "    }\n" +
+            "}\n";
+
+        var implementation = new ProjectBindingImplementation(
+            "N.Steps.GivenILogIn", Array.Empty<string>(),
+            new SourceLocation(CsUri.GetFileSystemPath()!, sourceFileLine: 8, sourceFileColumn: 21));
+        var binding = new ProjectStepDefinitionBinding(
+            ScenarioBlock.Given, new Regex("^I log in$"), null, implementation,
+            specifiedExpression: "I log in", error: null, attributeSourceLine: 7);
+
+        var literal = await CreateSut(csText).FindAttributeLiteralAsync(CsUri, binding);
+
+        literal.Should().BeNull("the binding's own attribute has no literal, and another method's must not be rewritten");
+    }
+
     // ── Several same-type attributes on one method ─────────────────────────
     //    The binding being renamed is the SECOND [Given] on the method. A connector-discovered
     //    binding either carries no AttributeSourceLine, or carries the one ConnectorDiscoveryService

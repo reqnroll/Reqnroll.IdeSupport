@@ -231,6 +231,35 @@ in different namespaces apart; the identity can.
 - **Rename.** `RenameBindingIdentity` names the method by its identity, so a disambiguation between same-named methods
   in different namespaces finds the picked binding again.
 
+### 6.9 Non-literal attribute arguments
+
+Roslyn discovery reads attribute arguments from syntax, so it evaluates only string literals (regular, verbatim, raw),
+`int` literals for a hook `Order` (optionally signed), and hook tags written out in place as separate arguments or as an
+array. `StepDefinitionFileParser.ReadString` is tri-state: **absent** (not given, or the `null` literal), **resolved**,
+or **unresolved** (a `const`, `nameof(...)`, a concatenation, an interpolated string). An unresolved argument is
+recorded in `ProjectBinding.Unresolved`, never treated as absent:
+
+| Argument | Unresolved effect |
+|---|---|
+| Step expression | No regex at all (never the method-name regex). The binding is invalid and matches nothing. |
+| `[Scope]` `Tag` / `Feature` / `Scenario` | The binding is invalid; dropping the value would widen the scope. |
+| Hook tag | The hook is invalid; dropping it would make a tagged hook look untagged. |
+| Hook `Order` | The hook stays valid and sorts with the default order. |
+
+An unresolved binding carries no `Error`: nothing is wrong with the user's code, and the near-miss lookup only reads
+`Error`. The "undefined step" diagnostic is therefore **not** suppressed for steps such a binding might match. A
+genuinely undefined step stays visible; a step bound through a constant shows as undefined until the first build.
+
+**Carry-over.** `ProjectBindingRegistry.ReplaceBindings` passes the freshly parsed bindings through
+`UnresolvedArgumentCarryOver`, which fills each unresolved argument from the binding it replaces, keeping the fresh
+locations and line numbers. A parsed binding is paired with a replaced one of the same method identity (as in the
+supersede check) and step type or hook type. A known expression claims the replaced binding with the same expression;
+unknown ones take the rest, one with one, or several in attribute-line order when every leftover has a distinct line.
+Hooks pair one with one only. A value is taken only when the replaced binding is valid and its value for that argument
+came from the compiled assembly (`ProjectBinding.CompiledValues`: all arguments for a Connector binding, none for a
+parsed one, the carried ones after a carry-over). So a literal the user has just replaced with a constant is never
+kept as that constant's value. If the constant itself is edited, the carried value is stale until the next build.
+
 ## 7. Pitfalls and design decisions
 
 1. **One binding per attribute is a contract.** The CodeLens handlers, `FindMatchingScenariosHandler` and the rename

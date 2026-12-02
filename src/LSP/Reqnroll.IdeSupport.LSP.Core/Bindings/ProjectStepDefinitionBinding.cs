@@ -13,8 +13,10 @@ public class ProjectStepDefinitionBinding : ProjectBinding
     /// <summary>Creates a step definition binding.</summary>
     public ProjectStepDefinitionBinding(ScenarioBlock stepDefinitionType, Regex regex, BindingScope scope,
         ProjectBindingImplementation implementation, string specifiedExpression = null, string error = null,
-        int? attributeSourceLine = null, SourceLocation errorLocation = null)
-    : base(implementation, scope, error, errorLocation)
+        int? attributeSourceLine = null, SourceLocation errorLocation = null,
+        BindingArguments unresolved = BindingArguments.None,
+        BindingArguments compiledValues = BindingArguments.All)
+    : base(implementation, scope, error, errorLocation, unresolved, compiledValues)
     {
         StepDefinitionType = stepDefinitionType;
         Regex = regex;
@@ -46,9 +48,17 @@ public class ProjectStepDefinitionBinding : ProjectBinding
     /// True when this binding has no explicit attribute expression — a method-name-style binding
     /// (e.g. <c>[Given] public void The_First_Number_Is_P0(int p)</c>) that derives a matching
     /// regex from the method name/parameters instead. That regex is correct for matching but often
-    /// unreadable — it must not be shown verbatim in the UI.
+    /// unreadable — it must not be shown verbatim in the UI. False for a binding whose expression
+    /// was given but could not be evaluated (<see cref="HasUnresolvedExpression"/>).
     /// </summary>
-    public bool IsMethodNameStyle => SpecifiedExpression is null;
+    public bool IsMethodNameStyle => SpecifiedExpression is null && !HasUnresolvedExpression;
+
+    /// <summary>
+    /// True when the attribute has an expression argument that source-level discovery could not
+    /// evaluate (e.g. <c>[Given(Texts.Login)]</c>). Such a binding has no <see cref="Regex"/> and
+    /// matches no step until its value is known.
+    /// </summary>
+    public bool HasUnresolvedExpression => (Unresolved & BindingArguments.Expression) != 0;
 
     /// <summary>
     /// A user-facing expression for surfaces that display this binding (diagnostics, completions,
@@ -139,6 +149,8 @@ public class ProjectStepDefinitionBinding : ProjectBinding
     public ProjectStepDefinitionBinding WithSpecifiedExpression(string expression)
     {
         var regex = GetRegexFromSpecifiedExpression(expression);
-        return new ProjectStepDefinitionBinding(StepDefinitionType, regex, Scope, Implementation, expression, Error, AttributeSourceLine, ErrorLocation);
+        return new ProjectStepDefinitionBinding(StepDefinitionType, regex, Scope, Implementation, expression, Error,
+            AttributeSourceLine, ErrorLocation, Unresolved & ~BindingArguments.Expression,
+            CompiledValues & ~BindingArguments.Expression);
     }
 }
