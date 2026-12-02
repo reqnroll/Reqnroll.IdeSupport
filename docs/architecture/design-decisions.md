@@ -176,3 +176,24 @@ Accepted cost: classes with explicit equality carry boilerplate that must be kep
 reviewed by hand rather than generated.
 
 Related: #1313, #1226.
+
+## 10. No LSP configuration channel until a setting needs one
+
+**Chosen:** settings reach the server as launch flags, environment variables, request parameters or project files.
+The server uses no `initializationOptions`, `workspace/configuration` or `workspace/didChangeConfiguration`.
+**Rejected:** a `reqnroll` settings section in every client now, ahead of any setting to carry.
+
+Why:
+
+- None of the settings the server reads is one a user changes while the server runs. The log levels are needed before
+  the handshake, so they stay flags. Telemetry consent and feature toggles are acted on by the client alone. Formatting
+  takes its editor values from the request and the rest from `.editorconfig` and `reqnroll.json`.
+- Building the channel means code in three languages, and a Visual Studio interceptor, with nothing to send over it.
+- Per #291, each IDE exposes diagnostics in its own idiomatic way; a shared settings schema is not a goal in itself.
+
+When a setting does need it: one `reqnroll` section with the same schema in every client, sent in
+`initializationOptions` and pushed in full with `workspace/didChangeConfiguration`. All three clients can push; Visual
+Studio cannot answer `workspace/configuration` without an interceptor. The classification rule and the per-client
+capabilities are in [ide-clients.md](ide-clients.md), section 7.
+
+Related: #1279.
