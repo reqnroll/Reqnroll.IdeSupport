@@ -7,8 +7,9 @@ namespace Reqnroll.IdeSupport.LSP.Server.Parsing;
 /// Formalizes the "re-parse an open <c>.feature</c> document, then publish
 /// <see cref="MatchCacheChangedNotification"/>" pair that four independent call
 /// sites would otherwise each implement as their own private copy:
-/// <see cref="Features.TextSync.TextDocumentSyncHandler"/>, <see cref="BindingRegistryChangedHandler"/>,
-/// <see cref="ReqnrollConfigChangedHandler"/>, and <see cref="Features.DocumentActivated.DocumentActivatedHandler"/>.
+/// <see cref="Features.TextSync.TextDocumentSyncHandler"/>, <see cref="ProjectFeatureFileReconciler"/>
+/// (for registry, configuration and membership changes), and
+/// <see cref="Features.DocumentActivated.DocumentActivatedHandler"/>.
 /// </summary>
 /// <remarks>
 /// Two distinct methods, not one with an optional parameter, because the four call sites split

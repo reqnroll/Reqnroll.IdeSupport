@@ -162,18 +162,17 @@ Rename helpers that are not handlers: `WorkspaceEditBuilder` (annotated `Documen
 (pushes a real `workspace/applyEdit` for clients with `AppliesRenameResponseEditNatively`, then re-derives the match
 sets of closed `.feature` files the edit touched from their post-rename text). See [../features/rename.md](../features/rename.md).
 
-Internal notifications (all in `Pipeline/`). **Kind** follows the convention in section 6.6. Rows marked ⚠ don't
-follow it yet; section 8 lists each deviation.
+Internal notifications (all in `Pipeline/`). **Kind** follows the convention in section 6.6.
 
 | Notification | Kind | Produced by | Consumed by |
 |---|---|---|---|
-| `MatchCacheChangedNotification` | effect | `FeatureDocumentReparser`, after an open document was re-parsed. It is reached from `TextDocumentSyncHandler`, `DocumentActivatedHandler`, `BindingRegistryChangedHandler` and `ReqnrollConfigChangedHandler` | `DiagnosticsPublishHandler`; `SemanticTokensPushHandler` (Visual Studio only); `SemanticTokensRefreshHandler`; `InlayHintRefreshHandler`; `CodeLensRefreshHandler` |
+| `MatchCacheChangedNotification` | effect | `FeatureDocumentReparser`, after an open document was re-parsed. It is reached from `TextDocumentSyncHandler`, `DocumentActivatedHandler`, `BindingRegistryChangedHandler` (through `ProjectFeatureFileReconciler`) and `ProjectConfigurationChangedHandler` (likewise) | `DiagnosticsPublishHandler`; `SemanticTokensPushHandler` (Visual Studio only); `SemanticTokensRefreshHandler`; `InlayHintRefreshHandler`; `CodeLensRefreshHandler` |
 | `ClosedFileMatchCacheChangedNotification` | effect | `FeatureDocumentReparser.RescanClosedDocumentAsync`, after `didClose` rewrites a closed file's match sets from disk | `CodeLensRefreshHandler` (debounced together with `MatchCacheChangedNotification`) |
 | `BindingRegistryReplacedNotification` | effect | `BindingRegistryProviderRouter` after a Connector run | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler`; `ReqnrollProjectPresenceHandler` |
 | `ProjectMembershipBaselineReceivedNotification` | cause | `MembershipIndex` when a baseline arrives for a registered project; `LspWorkspaceScopeManager` when the project registers after its baseline | `BindingRegistryChangedHandler` (same full reconcile as a replacement); `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
 | `BindingRegistryPatchedNotification` | effect | `BindingRegistryProviderRouter` after a Roslyn per-file patch | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
 | `ProjectMembershipDeltaAppliedNotification` | cause | `MembershipIndex`, once per applied `reqnroll/projectFiles` delta, carrying the binding-role files it removed | `BindingRegistryChangedHandler` (purges the removed files' bindings, then reconciles the project's feature files); `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
-| `ReqnrollConfigChangedNotification` ⚠ | cause | `WatchedFilesHandler` for `reqnroll.json` and its sibling configuration files; `LspWorkspaceScopeManager` when a `reqnroll/projectLoaded` re-send shows changed configuration | `ReqnrollConfigChangedHandler` |
+| `ProjectConfigurationChangedNotification` | cause | `WatchedFilesHandler` for `reqnroll.json` and its sibling configuration files; `LspWorkspaceScopeManager` when a `reqnroll/projectLoaded` re-send shows changed configuration | `ProjectConfigurationChangedHandler` (bumps the config generation, then reconciles the project's feature files) |
 
 `reqnroll/projectLoaded` and `reqnroll/projectFiles` are not MediatR notifications. Both are routed directly to
 `ILspWorkspaceScopeManager`.
@@ -197,7 +196,7 @@ Both discovery sources converge on one path. On a `.cs` `didOpen`/`didChange`, `
 has `IProjectFeatureFileReconciler` re-parse every open feature file against the updated registry, atomically
 replacing the tag tree and match set, and republish `MatchCacheChangedNotification` for each. The same reconciler
 serves every other reason a project's feature files go stale: a project configuration change
-(`ReqnrollConfigChangedHandler`) and an applied membership delta. None of them publishes a registry event to get it.
+(`ProjectConfigurationChangedHandler`) and an applied membership delta. None of them publishes a registry event to get it.
 
 `CSharpDiagnosticsRegistryChangedHandler` subscribes independently: on any change it re-pushes
 `textDocument/publishDiagnostics` for every open `.cs` file owned by the affected project, reading each binding's
@@ -287,9 +286,6 @@ The `reqnroll/*` wire messages follow a separate convention. See
 
 ## 8. Known limitations
 
-- Some internal notifications don't follow the convention in section 6.6 yet:
-  - `ReqnrollConfigChangedNotification`'s `Project` is still nullable, for a folder-based branch in
-    `ReqnrollConfigChangedHandler` that nothing publishes any more.
 - The call graph is less linear than direct calls; debugging a `didChange` crosses several handlers.
 - `textDocument/codeAction` on `.cs` files (for example generating a step definition from a binding template) is
   feasible but not built. IDEs merge code actions from several servers, so a future one would appear beside the C#

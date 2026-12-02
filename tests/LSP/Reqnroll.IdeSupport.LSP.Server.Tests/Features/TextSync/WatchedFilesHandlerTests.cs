@@ -102,7 +102,7 @@ public class WatchedFilesHandlerTests : IDisposable
         await CreateSut().Handle(MakeParams(configPath, FileChangeType.Changed), CancellationToken.None);
 
         await _mediator.Received(1).Publish(
-            Arg.Is<ReqnrollConfigChangedNotification>(n => ReferenceEquals(n.Project, project)),
+            Arg.Is<ProjectConfigurationChangedNotification>(n => ReferenceEquals(n.Project, project)),
             Arg.Any<CancellationToken>());
     }
 
@@ -222,7 +222,7 @@ public class WatchedFilesHandlerTests : IDisposable
         await CreateSut().Handle(MakeParams(configPath, FileChangeType.Changed), CancellationToken.None);
 
         await _mediator.Received(1).Publish(
-            Arg.Is<ReqnrollConfigChangedNotification>(n => ReferenceEquals(n.Project, project)),
+            Arg.Is<ProjectConfigurationChangedNotification>(n => ReferenceEquals(n.Project, project)),
             Arg.Any<CancellationToken>());
     }
 

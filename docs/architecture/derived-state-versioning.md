@@ -127,8 +127,8 @@ No cache is told to evict. The tag set carries a newer stamp, so everything keye
 - **Content generation:** `didOpen`, `didChange` and `didClose` in `TextDocumentSyncHandler`, and
   `RenamePostApplyCoordinator` for each closed feature file the rename edits. A close counts because it switches the
   source of truth from the editor buffer to the file on disk, even when the buffer matched the file.
-- **Config generation:** `ReqnrollConfigChangedHandler`, before it publishes the reconcile for that project. The
-  workspace-root path does not bump: it serves `.editorconfig`, which never changes how a feature file parses.
+- **Config generation:** `ProjectConfigurationChangedHandler`, before it starts the reconcile for that project.
+  `.editorconfig` changes do not bump and start no reconcile: nothing that parses a feature file reads them.
 - A feature file leaving one project is **not** a content bump. See §7.
 
 ### 6.2 The stamp is built from values read before the inputs

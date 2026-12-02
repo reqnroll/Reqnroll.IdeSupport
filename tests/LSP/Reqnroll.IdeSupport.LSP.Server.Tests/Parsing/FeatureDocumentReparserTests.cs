@@ -12,8 +12,7 @@ namespace Reqnroll.IdeSupport.LSP.Server.Tests.Parsing;
 /// <summary>
 /// Covers <see cref="FeatureDocumentReparser"/> — the extraction of the
 /// parse-then-publish pair shared by four handlers. <see cref="TextDocumentSyncHandlerTests"/>,
-/// <see cref="BindingRegistryChangedHandlerTests"/>, <see cref="ReqnrollConfigChangedHandlerTests"/>,
-/// and <c>DocumentActivatedHandlerTests</c> substitute <see cref="IFeatureDocumentReparser"/> and
+/// <see cref="BindingRegistryChangedHandlerTests"/> and <c>DocumentActivatedHandlerTests</c> substitute <see cref="IFeatureDocumentReparser"/> and
 /// verify only that they call it correctly; this class verifies the contract itself.
 /// </summary>
 public class FeatureDocumentReparserTests

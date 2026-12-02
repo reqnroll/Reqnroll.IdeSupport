@@ -166,7 +166,7 @@ public static class PerfTargets
     // workspace-reaction wall-clock, not a per-request percentile.
     public static readonly PerfTarget WatchedFilesReconfig =
         new("workspace/didChangeWatchedFiles#reqnroll.json", 0, PerfTargetKind.Batch,
-            "reqnroll.json change reaction (WatchedFilesHandler -> ReqnrollConfigChangedHandler -> re-diagnose)",
+            "reqnroll.json change reaction (WatchedFilesHandler -> ProjectConfigurationChangedHandler -> re-diagnose)",
             IncludesFixedDelay: true);
 
     public static readonly PerfTarget SemanticTokensRefresh =

@@ -8,7 +8,7 @@ namespace Reqnroll.IdeSupport.LSP.Core.Tests.Matching;
 /// → write cache → add new index entries), which must stay atomic because the server calls it for the same
 /// (document, owner) key from several unsynchronised pipeline entry points
 /// (<c>TextDocumentSyncHandler</c>, <c>DocumentActivatedHandler</c>,
-/// <c>BindingRegistryChangedHandler</c>, <c>ReqnrollConfigChangedHandler</c> all reach
+/// <c>ProjectFeatureFileReconciler</c> all reach
 /// <c>GherkinDocumentTaggerService.ParseAsync</c>, and only one of them goes through
 /// <c>ParseCoordinator</c>'s per-URI serialisation).
 ///

@@ -505,7 +505,7 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
 
     /// <summary>
     /// Simulates the client's file-watcher reporting a <c>reqnroll.json</c> change — the trigger for
-    /// <c>WatchedFilesHandler</c> → <c>ReqnrollConfigChangedHandler</c> → per-file re-diagnose. Fire
+    /// <c>WatchedFilesHandler</c> → <c>ProjectConfigurationChangedHandler</c> → per-file re-diagnose. Fire
     /// and forget, like every other <c>workspace/didChangeWatchedFiles</c> notification.
     /// </summary>
     public void SendConfigFileChanged(DocumentUri reqnrollJsonUri) =>

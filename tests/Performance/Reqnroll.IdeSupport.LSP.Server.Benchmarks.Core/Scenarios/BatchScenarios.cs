@@ -330,7 +330,7 @@ public static class BatchScenarios
     /// <summary>
     /// <c>reqnroll.json</c> change reaction, workspace-wide: simulates the
     /// client's file-watcher reporting a config change (<c>workspace/didChangeWatchedFiles</c>),
-    /// which drives <c>WatchedFilesHandler</c> → <c>ReqnrollConfigChangedHandler</c> → per-file
+    /// which drives <c>WatchedFilesHandler</c> → <c>ProjectConfigurationChangedHandler</c> → per-file
     /// re-diagnose. There's no direct request/response for this — the client only ever sends the
     /// notification — so this waits for the resulting <c>publishDiagnostics</c> push on the first
     /// open feature as the completion signal, the same "trigger, then wait for the observable

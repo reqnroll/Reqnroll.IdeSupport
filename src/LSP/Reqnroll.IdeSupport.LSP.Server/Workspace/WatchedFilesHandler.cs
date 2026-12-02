@@ -153,7 +153,7 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
         }
 
         await _mediator.Publish(
-            new ReqnrollConfigChangedNotification(project.ProjectFolder, project), ct)
+            new ProjectConfigurationChangedNotification(project), ct)
             .ConfigureAwait(false);
 
         // Config change can affect discovery inputs — trigger a re-run.
