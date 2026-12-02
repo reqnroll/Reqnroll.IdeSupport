@@ -170,7 +170,7 @@ follow it yet; section 8 lists each deviation.
 | `MatchCacheChangedNotification` | effect | `FeatureDocumentReparser`, after an open document was re-parsed. It is reached from `TextDocumentSyncHandler`, `DocumentActivatedHandler`, `BindingRegistryChangedHandler` and `ReqnrollConfigChangedHandler` | `DiagnosticsPublishHandler`; `SemanticTokensPushHandler` (Visual Studio only); `SemanticTokensRefreshHandler`; `InlayHintRefreshHandler`; `CodeLensRefreshHandler` |
 | `ClosedFileMatchCacheChangedNotification` | effect | `FeatureDocumentReparser.RescanClosedDocumentAsync`, after `didClose` rewrites a closed file's match sets from disk | `CodeLensRefreshHandler` (debounced together with `MatchCacheChangedNotification`) |
 | `BindingRegistryReplacedNotification` ⚠ | effect | `BindingRegistryProviderRouter` after a Connector run; also `MembershipIndex` (membership baseline) and `LspWorkspaceScopeManager` (deferred baseline rescan), where the registry did not change | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler`; `ReqnrollProjectPresenceHandler` |
-| `BindingRegistryPatchedNotification` ⚠ | effect | `BindingRegistryProviderRouter` after a Roslyn per-file patch; also `ReqnrollConfigChangedHandler` (project configuration change), where the registry did not change | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
+| `BindingRegistryPatchedNotification` | effect | `BindingRegistryProviderRouter` after a Roslyn per-file patch | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
 | `ProjectMembershipDeltaAppliedNotification` | cause | `MembershipIndex`, once per applied `reqnroll/projectFiles` delta, carrying the binding-role files it removed | `BindingRegistryChangedHandler` (purges the removed files' bindings, then reconciles the project's feature files); `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
 | `ReqnrollConfigChangedNotification` ⚠ | cause | `WatchedFilesHandler` for `reqnroll.json` and its sibling configuration files; `LspWorkspaceScopeManager` when a `reqnroll/projectLoaded` re-send shows changed configuration | `ReqnrollConfigChangedHandler` |
 
@@ -193,8 +193,10 @@ Both discovery sources converge on one path. On a `.cs` `didOpen`/`didChange`, `
 `ICSharpBindingDiscoveryService` directly (no extra notification hop). That patches the owning project's
 `ConnectorBindingRegistryProvider`, which raises `BindingRegistryChanged`. A build detected through
 `WatchedFilesHandler` raises the same event after the Connector refresh. `BindingRegistryChangedHandler` then
-re-parses every open feature file against the updated registry, atomically replacing the tag tree and match set, and
-republishes `MatchCacheChangedNotification` for each.
+has `IProjectFeatureFileReconciler` re-parse every open feature file against the updated registry, atomically
+replacing the tag tree and match set, and republish `MatchCacheChangedNotification` for each. The same reconciler
+serves every other reason a project's feature files go stale: a project configuration change
+(`ReqnrollConfigChangedHandler`) and an applied membership delta. None of them publishes a registry event to get it.
 
 `CSharpDiagnosticsRegistryChangedHandler` subscribes independently: on any change it re-pushes
 `textDocument/publishDiagnostics` for every open `.cs` file owned by the affected project, reading each binding's
@@ -285,12 +287,10 @@ The `reqnroll/*` wire messages follow a separate convention. See
 ## 8. Known limitations
 
 - Some internal notifications don't follow the convention in section 6.6 yet:
-  - `BindingRegistryPatchedNotification` is also published for a configuration change, where the registry didn't
-    change (rule 1).
   - `BindingRegistryReplacedNotification` is also published when a membership baseline arrives, where the registry
     didn't change (rule 1).
-  - `ReqnrollConfigChangedHandler` re-publishes `BindingRegistryPatchedNotification` (rule 4). The notification's
-    `Project` is still nullable, for a folder-based branch that nothing publishes any more.
+  - `ReqnrollConfigChangedNotification`'s `Project` is still nullable, for a folder-based branch in
+    `ReqnrollConfigChangedHandler` that nothing publishes any more.
 - The call graph is less linear than direct calls; debugging a `didChange` crosses several handlers.
 - `textDocument/codeAction` on `.cs` files (for example generating a step definition from a binding template) is
   feasible but not built. IDEs merge code actions from several servers, so a future one would appear beside the C#

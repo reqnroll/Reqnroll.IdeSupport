@@ -225,6 +225,9 @@ public static class ServiceCollectionExtensions
             .AddSingleton<IProjectConfigGenerations, ProjectConfigGenerations>()
             .AddSingleton<IGherkinDocumentTaggerService, GherkinDocumentTaggerService>()
             .AddSingleton<IFeatureDocumentReparser, FeatureDocumentReparser>()
+            // Stateless: the state it depends on (rescan debouncer, parse coordinator) lives in
+            // singletons, so it shares the notification handlers' transient lifetime.
+            .AddTransient<IProjectFeatureFileReconciler, ProjectFeatureFileReconciler>()
             .AddSingleton<ISemanticTokensService, SemanticTokensService>()
             // The baseline each push is diffed against must outlive the transient push handler.
             .AddSingleton<IPushedSemanticTokens, PushedSemanticTokens>()

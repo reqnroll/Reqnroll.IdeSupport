@@ -84,7 +84,11 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         => CreateSut(_clientIde);
 
     private BindingRegistryChangedHandler CreateSut(ClientIdeContext clientIde)
-        => new(_bufferService, _csharpFileTextCache, _taggerService, _scopeManager, _languageServer, clientIde, _reparser, _csharpDiscovery, _rescanDebouncer, _parseCoordinator, _logger, _fileSystem, _documentGenerations);
+        => new(_csharpFileTextCache, _scopeManager, _languageServer, clientIde, _csharpDiscovery,
+            new ProjectFeatureFileReconciler(
+                _bufferService, _taggerService, _scopeManager, _languageServer, clientIde, _reparser,
+                _rescanDebouncer, _parseCoordinator, _logger, _fileSystem, _documentGenerations),
+            _logger, _fileSystem);
 
     // ── Closed-file scanning — index-driven (baseline received) ───────────────
 
@@ -175,7 +179,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         // One more file than the cap allows -- confirms the cap is exclusive (exactly N
         // scanned, not N-1 or unbounded) without needing a workspace anywhere near real
         // stress-corpus size to prove it.
-        var cap = BindingRegistryChangedHandler.MaxClosedFeatureFilesPerScan;
+        var cap = ProjectFeatureFileReconciler.MaxClosedFeatureFilesPerScan;
         var paths = new List<string>(cap + 1);
         for (var i = 0; i < cap + 1; i++)
         {
@@ -403,8 +407,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
     public async Task Handle_fullReplacement_sends_codeLens_refresh_for_non_vs_client()
     {
         var nonVsIde = new ClientIdeContext("vscode");
-        var sut = new BindingRegistryChangedHandler(
-            _bufferService, _csharpFileTextCache, _taggerService, _scopeManager, _languageServer, nonVsIde, _reparser, _csharpDiscovery, _rescanDebouncer, _parseCoordinator, _logger, _fileSystem, _documentGenerations);
+        var sut = CreateSut(nonVsIde);
 
         _scopeManager.HasBaselineForProject(_project).Returns(true);
         _scopeManager.GetIndexedFeatureFiles(_project).Returns(Array.Empty<string>());
@@ -434,8 +437,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
     public async Task Handle_incremental_does_not_send_codeLens_refresh_even_for_non_vs_client()
     {
         var nonVsIde = new ClientIdeContext("vscode");
-        var sut = new BindingRegistryChangedHandler(
-            _bufferService, _csharpFileTextCache, _taggerService, _scopeManager, _languageServer, nonVsIde, _reparser, _csharpDiscovery, _rescanDebouncer, _parseCoordinator, _logger, _fileSystem, _documentGenerations);
+        var sut = CreateSut(nonVsIde);
 
         _scopeManager.HasBaselineForProject(_project).Returns(true);
         _scopeManager.GetIndexedFeatureFiles(_project).Returns(Array.Empty<string>());
@@ -485,8 +487,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
     public async Task Handle_incremental_debounced_action_rescans_and_refreshes_codeLens()
     {
         var nonVsIde = new ClientIdeContext("vscode");
-        var sut = new BindingRegistryChangedHandler(
-            _bufferService, _csharpFileTextCache, _taggerService, _scopeManager, _languageServer, nonVsIde, _reparser, _csharpDiscovery, _rescanDebouncer, _parseCoordinator, _logger, _fileSystem, _documentGenerations);
+        var sut = CreateSut(nonVsIde);
 
         var featureFile = Path.Combine(_projectFolder, "A.feature");
         File.WriteAllText(featureFile, "Feature: A\n");

@@ -24,14 +24,14 @@ public class ReqnrollConfigChangedHandlerTests
     private readonly IFeatureDocumentReparser _reparser = Substitute.For<IFeatureDocumentReparser>();
     private readonly IParseCoordinator _parseCoordinator = new ParseCoordinator(Substitute.For<IIdeSupportLogger>());
     private readonly IIdeSupportLogger _logger = Substitute.For<IIdeSupportLogger>();
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private readonly IProjectFeatureFileReconciler _reconciler = Substitute.For<IProjectFeatureFileReconciler>();
     private readonly IProjectConfigGenerations _configGenerations = new ProjectConfigGenerations();
 
     private static readonly DocumentUri InScopeUri = DocumentUri.FromFileSystemPath("/workspace/proj/a.feature");
     private static readonly DocumentUri OutOfScopeUri = DocumentUri.FromFileSystemPath("/workspace/other/b.feature");
 
     private ReqnrollConfigChangedHandler CreateSut() =>
-        new(_bufferService, _reparser, _parseCoordinator, _logger, _configGenerations, mediator: _mediator);
+        new(_bufferService, _reparser, _parseCoordinator, _logger, _configGenerations, _reconciler);
 
     private Task WaitForScheduledWorkAsync(DocumentUri uri) =>
         _parseCoordinator.WaitForReadyAsync(uri, CancellationToken.None);
@@ -160,7 +160,7 @@ public class ReqnrollConfigChangedHandlerTests
     // parses, so the open files and the closed-file match sets are reconciled through the same pipeline a
     // binding-registry change uses, which selects open files by owning project and rescans closed ones.
     [Fact]
-    public async Task Handle_reconciles_the_changed_project_through_the_registry_pipeline()
+    public async Task Handle_reconciles_the_changed_projects_feature_files()
     {
         var project = new LspReqnrollProject(
             new ReqnrollProjectLoadedParams
@@ -177,9 +177,7 @@ public class ReqnrollConfigChangedHandlerTests
         await CreateSut().Handle(
             new ReqnrollConfigChangedNotification("/workspace/proj", project), CancellationToken.None);
 
-        await _mediator.Received(1).Publish(
-            Arg.Is<BindingRegistryPatchedNotification>(n => ReferenceEquals(n.Project, project)),
-            Arg.Any<CancellationToken>());
+        await _reconciler.Received(1).ReconcileIncrementallyAsync(project, Arg.Any<CancellationToken>());
         await _reparser.DidNotReceive().ReparseIfOpenAsync(Arg.Any<DocumentUri>(), Arg.Any<CancellationToken>());
     }
 
@@ -211,12 +209,12 @@ public class ReqnrollConfigChangedHandlerTests
     }
 
     [Fact]
-    public async Task Handle_bumps_the_config_generation_before_publishing_the_reconcile()
+    public async Task Handle_bumps_the_config_generation_before_starting_the_reconcile()
     {
         var project = CreateProject();
         long generationAtPublish = -1;
-        _mediator.When(m => m.Publish(Arg.Any<BindingRegistryPatchedNotification>(), Arg.Any<CancellationToken>()))
-                 .Do(_ => generationAtPublish = _configGenerations.Current(OwnerOf(project)));
+        _reconciler.When(r => r.ReconcileIncrementallyAsync(project, Arg.Any<CancellationToken>()))
+                   .Do(_ => generationAtPublish = _configGenerations.Current(OwnerOf(project)));
 
         await CreateSut().Handle(
             new ReqnrollConfigChangedNotification("/workspace/proj", project), CancellationToken.None);
@@ -231,7 +229,7 @@ public class ReqnrollConfigChangedHandlerTests
         var generations = Substitute.For<IProjectConfigGenerations>();
         _bufferService.Update(InScopeUri, version: 1, "Feature: F\n");
 
-        await new ReqnrollConfigChangedHandler(_bufferService, _reparser, _parseCoordinator, _logger, generations, mediator: _mediator)
+        await new ReqnrollConfigChangedHandler(_bufferService, _reparser, _parseCoordinator, _logger, generations, _reconciler)
             .Handle(new ReqnrollConfigChangedNotification("/workspace/proj"), CancellationToken.None);
         await WaitForScheduledWorkAsync(InScopeUri);
 
