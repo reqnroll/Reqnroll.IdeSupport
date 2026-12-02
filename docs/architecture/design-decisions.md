@@ -174,7 +174,6 @@ Accepted cost: classes with explicit equality carry boilerplate that must be kep
 reviewed by hand rather than generated.
 
 Known exceptions, each tracked by a follow-up on #1313: `IdeSupportTag`, `ProjectBindingRegistry` and
-`DocumentBuffer` are records with identity semantics, `FileDetails` does not seal its `ToString`, and `GherkinRange`
-and `SourceLocation` are not sealed yet.
+`DocumentBuffer` are records with identity semantics, and `FileDetails` does not seal its `ToString`.
 
 Related: #1313, #1226.

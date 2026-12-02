@@ -5,17 +5,17 @@ namespace Reqnroll.IdeSupport.LSP.Core.Documents;
 /// <summary>BindingScope</summary>
 public class BindingScope
 {
-    /// <summary>Gets or sets the tag.</summary>
-    public ITagExpression? Tag { get; set; }
-    /// <summary>Gets or sets the feature title.</summary>
-    public string? FeatureTitle { get; set; }
-    /// <summary>Gets or sets the scenario title.</summary>
-    public string? ScenarioTitle { get; set; }
-    /// <summary>Gets or sets the error.</summary>
-    public string? Error { get; set; }
+    /// <summary>Gets the tag.</summary>
+    public ITagExpression? Tag { get; init; }
+    /// <summary>Gets the feature title.</summary>
+    public string? FeatureTitle { get; init; }
+    /// <summary>Gets the scenario title.</summary>
+    public string? ScenarioTitle { get; init; }
+    /// <summary>Gets the error.</summary>
+    public string? Error { get; init; }
 
     /// <summary>
-    /// Gets or sets alternative scopes, any one of which puts the binding in scope:
+    /// Gets alternative scopes, any one of which puts the binding in scope:
     /// Reqnroll treats several <c>[Scope]</c> attributes on one binding as alternatives (OR),
     /// which a single tag/feature/scenario triple cannot express when the alternatives restrict
     /// different properties (e.g. <c>[Scope(Tag = "@a")]</c> + <c>[Scope(Feature = "F")]</c>).
@@ -23,7 +23,7 @@ public class BindingScope
     /// are <see langword="null"/>, and <see cref="Error"/> combines the alternatives' errors.
     /// <see langword="null"/> for the ordinary single-scope case.
     /// </summary>
-    public IReadOnlyList<BindingScope>? Alternatives { get; set; }
+    public IReadOnlyList<BindingScope>? Alternatives { get; init; }
 
     /// <summary>Gets whether the scope has no <see cref="Error"/> set.</summary>
     public bool IsValid => Error == null;
