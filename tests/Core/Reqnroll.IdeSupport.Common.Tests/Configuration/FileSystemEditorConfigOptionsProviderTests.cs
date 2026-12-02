@@ -470,4 +470,25 @@ public class FileSystemEditorConfigOptionsProviderTests
         var opts2 = sut.GetEditorConfigOptionsByPath(file);
         Assert.True(opts2.GetBoolOption("gherkin_indent_steps", false));
     }
+
+    [Fact]
+    public void Edited_file_is_reread_without_InvalidateCache()
+    {
+        // Visual Studio sends no watched-file events, so an edit must be picked up from the
+        // last-write time alone.
+        var root = Path.GetTempPath();
+        var ec   = Path.Combine(root, ".editorconfig");
+        var file = Path.Combine(root, "Login.feature");
+        var (sut, fs) = MakeProviderWithFs(new()
+        {
+            [ec] = "root = true\n[*.feature]\ngherkin_indent_steps = false\n"
+        });
+
+        Assert.False(sut.GetEditorConfigOptionsByPath(file).GetBoolOption("gherkin_indent_steps", true));
+
+        fs.File.WriteAllText(ec, "root = true\n[*.feature]\ngherkin_indent_steps = true\n");
+        fs.File.SetLastWriteTimeUtc(ec, DateTime.UtcNow.AddSeconds(1));
+
+        Assert.True(sut.GetEditorConfigOptionsByPath(file).GetBoolOption("gherkin_indent_steps", false));
+    }
 }

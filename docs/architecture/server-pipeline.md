@@ -172,7 +172,7 @@ follow it yet; section 8 lists each deviation.
 | `BindingRegistryReplacedNotification` ⚠ | effect | `BindingRegistryProviderRouter` after a Connector run; also `MembershipIndex` (membership baseline) and `LspWorkspaceScopeManager` (deferred baseline rescan), where the registry did not change | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler`; `ReqnrollProjectPresenceHandler` |
 | `BindingRegistryPatchedNotification` ⚠ | effect | `BindingRegistryProviderRouter` after a Roslyn per-file patch; also `MembershipIndex` (membership delta) and `ReqnrollConfigChangedHandler` (project configuration change), where the registry did not change | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
 | `ProjectBindingFilesRemovedNotification` ⚠ | command | `MembershipIndex`, for a membership delta that removes binding-role files | `BindingRegistryChangedHandler` (does the purge); `CSharpDiagnosticsRegistryChangedHandler` |
-| `ReqnrollConfigChangedNotification` ⚠ | cause | `WatchedFilesHandler` for `reqnroll.json` (with a project) and for `.editorconfig` (without one); `LspWorkspaceScopeManager` when a `reqnroll/projectLoaded` re-send shows changed configuration | `ReqnrollConfigChangedHandler` |
+| `ReqnrollConfigChangedNotification` ⚠ | cause | `WatchedFilesHandler` for `reqnroll.json` and its sibling configuration files; `LspWorkspaceScopeManager` when a `reqnroll/projectLoaded` re-send shows changed configuration | `ReqnrollConfigChangedHandler` |
 
 `reqnroll/projectLoaded` and `reqnroll/projectFiles` are not MediatR notifications. Both are routed directly to
 `ILspWorkspaceScopeManager`.
@@ -291,8 +291,8 @@ The `reqnroll/*` wire messages follow a separate convention. See
     didn't change (rule 1).
   - `ProjectBindingFilesRemovedNotification` is a command (rule 3). `MembershipIndex` also relies on its handlers
     finishing before the `BindingRegistryPatchedNotification` it publishes next (rule 6).
-  - `ReqnrollConfigChangedNotification` carries two causes, `reqnroll.json` and `.editorconfig` (rule 2).
-    `ReqnrollConfigChangedHandler` re-publishes `BindingRegistryPatchedNotification` (rule 4).
+  - `ReqnrollConfigChangedHandler` re-publishes `BindingRegistryPatchedNotification` (rule 4). The notification's
+    `Project` is still nullable, for a folder-based branch that nothing publishes any more.
 - The call graph is less linear than direct calls; debugging a `didChange` crosses several handlers.
 - `textDocument/codeAction` on `.cs` files (for example generating a step definition from a binding template) is
   feasible but not built. IDEs merge code actions from several servers, so a future one would appear beside the C#
