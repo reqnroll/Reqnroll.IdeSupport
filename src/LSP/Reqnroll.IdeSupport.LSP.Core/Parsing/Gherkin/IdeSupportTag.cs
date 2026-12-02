@@ -14,9 +14,24 @@ namespace Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin;
 /// its text span, and an optional payload. Tags form a tree via <see cref="ParentTag"/>/
 /// <see cref="ChildTags"/> and back the semantic tokens, diagnostics, and binding-match features.
 /// </summary>
-public record IdeSupportTag(string Type, GherkinRange Range, object Data = null) : IGherkinDocumentContext
+public class IdeSupportTag : IGherkinDocumentContext
 {
     private readonly List<IdeSupportTag> _childTags = new();
+
+    /// <summary>Creates a tag of the given type covering <paramref name="range"/>, with an optional payload.</summary>
+    public IdeSupportTag(string type, GherkinRange range, object data = null)
+    {
+        Type = type;
+        Range = range;
+        Data = data;
+    }
+
+    /// <summary>The tag kind, one of the <see cref="IdeSupportTagTypes"/> constants.</summary>
+    public string Type { get; }
+    /// <summary>The span of the feature document this tag covers.</summary>
+    public GherkinRange Range { get; }
+    /// <summary>The optional payload, such as the Gherkin AST node or a binding match.</summary>
+    public object Data { get; }
 
     /// <summary>The enclosing tag, or a <see cref="VoidIdeSupportTag"/> at the root.</summary>
     public IdeSupportTag ParentTag { get; protected internal set; }

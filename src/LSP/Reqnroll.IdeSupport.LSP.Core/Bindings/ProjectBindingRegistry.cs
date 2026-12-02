@@ -64,7 +64,7 @@ public record ProjectBindingRegistry
     /// <summary>The hash of the project's binding sources at the time of a full (connector/reflection) discovery, or null for a Roslyn patch.</summary>
     public int? ProjectHash { get; }
     /// <summary>True when this registry was produced by an incremental Roslyn per-file patch rather than a full discovery.</summary>
-    public bool IsPatched => !ProjectHash.HasValue && this != Invalid;
+    public bool IsPatched => !ProjectHash.HasValue && !ReferenceEquals(this, Invalid);
 
     /// <summary>The step definitions in this registry.</summary>
     public ImmutableArray<ProjectStepDefinitionBinding> StepDefinitions { get; }
@@ -141,7 +141,10 @@ public record ProjectBindingRegistry
 
     private IEnumerable<MatchResultItem> MergeSingularMatchResults(IEnumerable<MatchResultItem> results)
     {
-        foreach (var implGroup in results.GroupBy(r => r.MatchedStepDefinition.Implementation))
+        // Value equality, matching HandleScopeOverloads: separately discovered bindings for one
+        // method carry distinct but equal implementation instances and must merge into one item.
+        foreach (var implGroup in results.GroupBy(r => r.MatchedStepDefinition.Implementation,
+                     _equalityComparerForProjectBindingImplementations))
             // yielding the first with error or just the first if there were no errors
             yield return implGroup.FirstOrDefault(mri => mri.HasErrors) ?? implGroup.First();
     }

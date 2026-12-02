@@ -70,7 +70,7 @@ public sealed class FindUnusedStepDefinitionsService : IFindUnusedStepDefinition
 
         foreach (var (projectName, projectFolder, registry) in registries)
         {
-            if (registry == ProjectBindingRegistry.Invalid) continue;
+            if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid)) continue;
 
             foreach (var sd in registry.StepDefinitions)
             {
