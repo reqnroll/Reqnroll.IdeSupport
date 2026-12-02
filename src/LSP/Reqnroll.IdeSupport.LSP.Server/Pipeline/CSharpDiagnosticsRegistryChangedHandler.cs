@@ -1,5 +1,4 @@
 ﻿using MediatR;
-using Reqnroll.IdeSupport.Common.ProjectSystem;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
 using Reqnroll.IdeSupport.LSP.Server.Workspace;
 using Reqnroll.IdeSupport.LSP.Core.Workspace;
@@ -76,18 +75,10 @@ public sealed class CSharpDiagnosticsRegistryChangedHandler :
         foreach (var entry in _csharpFileTextCache.All)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (IsOwnedByProject(entry.Uri, project))
+            if (_scopeManager.IsOwnedBy(entry.Uri, project))
                 _publisher.Publish(entry.Uri, version: null);
         }
 
         return Task.CompletedTask;
-    }
-
-    private bool IsOwnedByProject(OmniSharp.Extensions.LanguageServer.Protocol.DocumentUri uri, LspReqnrollProject project)
-    {
-        if (_scopeManager.HasBaselineForProject(project))
-            return _scopeManager.GetProjectsForUri(uri).Contains(project);
-
-        return PathUtils.IsUnderFolder(uri.GetFileSystemPath(), project.ProjectFolder);
     }
 }

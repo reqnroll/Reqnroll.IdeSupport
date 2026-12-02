@@ -205,6 +205,11 @@ serves every other reason a project's feature files go stale: a project configur
 an invalid binding never matches a step, that edit also correctly refreshes "undefined step" diagnostics in `.feature`
 files.
 
+Both handlers, and anything else that asks which files belong to a project, use the `ProjectOwnership` extensions on
+`ILspWorkspaceScopeManager`. Once the project's membership baseline has arrived the membership index decides, which
+covers linked files outside the project folder. Before then a file belongs to the project when it is under the project
+folder.
+
 ### 6.3 Stale results are dropped, not overwritten
 
 Several writers fill the match cache and the buffer's tags at once: the parse after an edit, the closed-file scans after

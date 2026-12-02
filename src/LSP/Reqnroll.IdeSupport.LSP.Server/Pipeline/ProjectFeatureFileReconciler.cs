@@ -3,7 +3,6 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Server;
 using Reqnroll.IdeSupport.Common;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.Lsp;
-using Reqnroll.IdeSupport.Common.ProjectSystem;
 using Reqnroll.IdeSupport.LSP.Core.Documents;
 using Reqnroll.IdeSupport.LSP.Core.Workspace;
 using Reqnroll.IdeSupport.LSP.Server.Concurrency;
@@ -164,26 +163,7 @@ public sealed class ProjectFeatureFileReconciler : IProjectFeatureFileReconciler
         LspReqnrollProject project,
         CancellationToken cancellationToken)
     {
-        IReadOnlyCollection<string> allFeatureFiles;
-
-        if (_scopeManager.HasBaselineForProject(project))
-        {
-            // I1: use the authoritative index — this correctly includes linked features
-            // outside the project folder and excludes removed/conditional ones inside it.
-            allFeatureFiles = _scopeManager.GetIndexedFeatureFiles(project);
-        }
-        else
-        {
-            // Legacy fallback: project has never sent reqnroll/projectFiles (e.g. VS Code
-            // interim, or startup race before the first baseline arrives).
-            var projectFolder = project.ProjectFolder;
-            if (string.IsNullOrEmpty(projectFolder) || !_fileSystem.Directory.Exists(projectFolder))
-                return 0;
-
-            allFeatureFiles = _fileSystem.Directory
-                .EnumerateFiles(projectFolder, "*.feature", SearchOption.AllDirectories)
-                .ToList();
-        }
+        var allFeatureFiles = _scopeManager.GetFeatureFilePaths(project, _fileSystem);
 
         // Skip files already open — ScheduleOpenFileReparsesAsync will handle those via the buffer.
         var openUris = _documentBufferService.All
@@ -280,7 +260,7 @@ public sealed class ProjectFeatureFileReconciler : IProjectFeatureFileReconciler
         // Use the membership index when a baseline has been received (I1); fall back to
         // folder-prefix for projects that haven't sent reqnroll/projectFiles.
         var affectedBuffers = _documentBufferService.All
-            .Where(b => IsOwnedByProject(b.Uri, project) && IsPrimaryOwner(b.Uri, project))
+            .Where(b => _scopeManager.IsOwnedBy(b.Uri, project) && IsPrimaryOwner(b.Uri, project))
             .ToList();
 
         if (affectedBuffers.Count == 0)
@@ -339,20 +319,4 @@ public sealed class ProjectFeatureFileReconciler : IProjectFeatureFileReconciler
             $"'{primary.ProjectName}' is its primary owner and owns its match set.");
         return false;
     }
-
-    private bool IsOwnedByProject(DocumentUri uri, LspReqnrollProject project)
-    {
-        if (_scopeManager.HasBaselineForProject(project))
-        {
-            // Index-driven ownership check (I1).
-            var owners = _scopeManager.GetProjectsForUri(uri);
-            return owners.Contains(project);
-        }
-
-        // Fallback: folder-prefix for projects without a baseline.
-        return IsUnderProjectFolder(uri, project.ProjectFolder);
-    }
-
-    private static bool IsUnderProjectFolder(DocumentUri uri, string projectFolder)
-        => PathUtils.IsUnderFolder(uri.GetFileSystemPath(), projectFolder);
 }
