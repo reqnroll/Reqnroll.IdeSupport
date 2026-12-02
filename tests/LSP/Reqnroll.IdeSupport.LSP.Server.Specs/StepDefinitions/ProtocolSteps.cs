@@ -367,8 +367,8 @@ public sealed class ProtocolSteps
         extensionData!.Should().ContainKey("reqnrollTestOutcomesProvider");
 
         var provider = extensionData["reqnrollTestOutcomesProvider"];
-        provider.Value<string>("registerRunMethod").Should().Be(CustomLspMethodNames.ReqnrollRegisterTestRun);
-        provider.Value<string>("getOutcomeMethod").Should().Be(CustomLspMethodNames.ReqnrollGetTestOutcome);
+        provider.Value<string>("registerRunMethod").Should().Be(CustomLspMethodNames.ReqnrollTestOutcomesRegisterRun);
+        provider.Value<string>("getOutcomeMethod").Should().Be(CustomLspMethodNames.ReqnrollTestOutcomesGetOutcome);
         provider.Value<string>("changedNotification").Should().Be(CustomLspMethodNames.ReqnrollTestOutcomesChanged);
     }
 

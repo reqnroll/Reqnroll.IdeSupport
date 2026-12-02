@@ -11,10 +11,9 @@ namespace Reqnroll.IdeSupport.Common.Lsp;
 /// standard methods the extension uses.
 /// </summary>
 /// <remarks>
-/// Every server-defined <c>reqnroll/*</c> method has a constant here except
-/// <c>reqnroll/renameApplied</c>: VS never sends it by design (see
-/// <c>RenamePostApplyCoordinator.cs</c>'s <c>IsVisualStudio</c> branch), so it would be dead code
-/// added purely for completeness.
+/// Every server-defined <c>reqnroll/*</c> wire method has a constant here, and nothing else does.
+/// Server-internal operation labels live in the server's <c>InternalLspMethodNames</c>. Method names
+/// follow the convention in <c>docs/LSP-Protocol-Extensions.md</c> section 5.
 /// <para>
 /// Two look-alikes are deliberately excluded: <see cref="FindStepUsages.FeatureReferencesDataSource"/>'s
 /// and <see cref="FindUnusedStepDefinitions.StepDefinitionsDataSource"/>'s
@@ -86,16 +85,10 @@ public static class CustomLspMethodNames
     /// </summary>
     public const string ReqnrollCopyToClipboard = "reqnroll/copyToClipboard";
     /// <summary>Method name for the <c>reqnroll/testOutcomes/registerRun</c> request (LSP-server outcome pipeline).</summary>
-    public const string ReqnrollRegisterTestRun = "reqnroll/testOutcomes/registerRun";
+    public const string ReqnrollTestOutcomesRegisterRun = "reqnroll/testOutcomes/registerRun";
     /// <summary>Method name for the <c>reqnroll/testOutcomes/getOutcome</c> request (LSP-server outcome pipeline).</summary>
-    public const string ReqnrollGetTestOutcome = "reqnroll/testOutcomes/getOutcome";
+    public const string ReqnrollTestOutcomesGetOutcome = "reqnroll/testOutcomes/getOutcome";
     /// <summary>Method name for the <c>reqnroll/testOutcomes/changed</c> push notification (LSP-server outcome pipeline).</summary>
     public const string ReqnrollTestOutcomesChanged = "reqnroll/testOutcomes/changed";
-    /// <summary>
-    /// Not a wire method — the <see cref="Performance.IOperationDurationRecorder"/> operation label
-    /// for <see cref="Features.TestOutcomes.TestOutcomeTcpListener"/>'s NDJSON ingestion hot path,
-    /// timed from connection hello to <c>runComplete</c>.
-    /// </summary>
-    public const string ReqnrollTestOutcomesIngestRun = "reqnroll/testOutcomes/ingestRun";
 
 }

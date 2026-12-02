@@ -29,7 +29,7 @@ public sealed class RegisterTestRunHandler
     /// <summary>Handles a <c>reqnroll/testOutcomes/registerRun</c> request.</summary>
     public Task<RegisterTestRunResponse> HandleAsync(RegisterTestRunParams request, CancellationToken cancellationToken)
     {
-        using var _perf = _recorder.Measure(CustomLspMethodNames.ReqnrollRegisterTestRun);
+        using var _perf = _recorder.Measure(CustomLspMethodNames.ReqnrollTestOutcomesRegisterRun);
 
         var registration = _listener.RegisterRun();
         if (registration is null)

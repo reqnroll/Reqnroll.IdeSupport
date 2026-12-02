@@ -187,7 +187,7 @@ internal sealed class TestRunConnection
         _logger.LogInfo($"{Prefix}: run {RunId} complete — executed {executed}, aborted={aborted}, canceled={canceled}, {_results} result(s) stored");
 
         _stopwatch?.Stop();
-        _recorder.Record(CustomLspMethodNames.ReqnrollTestOutcomesIngestRun, _stopwatch?.Elapsed.TotalMilliseconds ?? 0,
+        _recorder.Record(InternalLspMethodNames.TestOutcomesIngestRun, _stopwatch?.Elapsed.TotalMilliseconds ?? 0,
             detail: $"results={_results} reporterKind={_reporterKind}");
         SendRunCompletedTelemetry(executed, aborted, canceled, completedNormally: !aborted && !canceled);
     }

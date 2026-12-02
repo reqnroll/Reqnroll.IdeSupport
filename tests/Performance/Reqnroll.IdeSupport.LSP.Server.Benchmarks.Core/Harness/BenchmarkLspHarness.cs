@@ -429,7 +429,7 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
     /// may call it whenever it needs an endpoint to post synthetic results at.
     /// </summary>
     public Task<RegisterTestRunResponse?> RequestRegisterTestRunAsync(CancellationToken ct = default) =>
-        RequestAsync<RegisterTestRunResponse?>(CustomLspMethodNames.ReqnrollRegisterTestRun, new RegisterTestRunParams(), ct);
+        RequestAsync<RegisterTestRunResponse?>(CustomLspMethodNames.ReqnrollTestOutcomesRegisterRun, new RegisterTestRunParams(), ct);
 
     /// <summary>
     /// <c>reqnroll/testOutcomes/getOutcome</c> — the Run CodeLens's outcome lookup.
@@ -439,7 +439,7 @@ public sealed class BenchmarkLspHarness : IAsyncDisposable
     /// </summary>
     public Task<GetTestOutcomeResponse?> RequestGetTestOutcomeAsync(
         string assemblyPath, string typeFullName, string methodName, CancellationToken ct = default) =>
-        RequestAsync<GetTestOutcomeResponse?>(CustomLspMethodNames.ReqnrollGetTestOutcome,
+        RequestAsync<GetTestOutcomeResponse?>(CustomLspMethodNames.ReqnrollTestOutcomesGetOutcome,
             new GetTestOutcomeParams
             {
                 AssemblyPath = assemblyPath,

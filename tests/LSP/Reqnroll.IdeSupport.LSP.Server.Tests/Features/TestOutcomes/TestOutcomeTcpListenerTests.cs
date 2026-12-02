@@ -542,7 +542,7 @@ public class TestOutcomeTcpListenerTests : IDisposable
         await SendAsync(registration.Endpoint, Hello(registration.RunId), Result("Add", "Add(1,2)", "Passed", registration.RunId), RunComplete(registration.RunId));
 
         (await WaitForStoreAsync(() => _store.TryGet(Source, "Specs.CalcFeature", "Add") is not null)).Should().BeTrue();
-        recorder.Received(1).Record(CustomLspMethodNames.ReqnrollTestOutcomesIngestRun, Arg.Any<double>(), Arg.Any<OmniSharp.Extensions.LanguageServer.Protocol.DocumentUri?>(), Arg.Any<string?>());
+        recorder.Received(1).Record(InternalLspMethodNames.TestOutcomesIngestRun, Arg.Any<double>(), Arg.Any<OmniSharp.Extensions.LanguageServer.Protocol.DocumentUri?>(), Arg.Any<string?>());
     }
 
     [Fact]
