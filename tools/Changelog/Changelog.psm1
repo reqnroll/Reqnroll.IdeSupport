@@ -211,7 +211,8 @@ function Export-Changelog {
     .PARAMETER Ide
     VisualStudio, VSCode or Rider. Leave it out to keep the entries of every IDE, with their prefixes.
     .PARAMETER Version
-    A version such as 2026.3, or Unreleased. Leave it out for every version.
+    A version such as 2026.3, Unreleased, or Latest: [Unreleased] when it has entries, otherwise the newest
+    release. Leave it out for every version.
     #>
     [CmdletBinding()]
     param(
@@ -227,7 +228,13 @@ function Export-Changelog {
     }
 
     $versions = $changelog.Versions
-    if ($Version) {
+    if ($Version -ceq 'Latest') {
+        # [Unreleased] when it has entries, otherwise the newest release: what a build of the current
+        # source ships, before and after a release moves the entries out of [Unreleased].
+        $versions = @($versions | Where-Object { $_.Sections.Count -gt 0 -or $_.Intro.Count -gt 0 } | Select-Object -First 1)
+        if ($versions.Count -eq 0) { throw "$Path has no version with entries." }
+    }
+    elseif ($Version) {
         $versions = @($versions | Where-Object { $_.Name -ceq $Version })
         if ($versions.Count -eq 0) { throw "$Path has no version [$Version]." }
     }

@@ -2,7 +2,7 @@
 
 Status: **backend module, Gradle wiring and the closed-range build are implemented and committed on
 `feature/453-rider-gherkin-psi`; nothing has run in a live Rider yet.** The CI matrix, the per-release backend
-smoke test, Marketplace publishing and the changelog-rendered change notes below are not built. Facts marked
+smoke test and Marketplace publishing below are not built; the changelog-rendered change notes are. Facts marked
 *(verified)* were checked against the Rider 2026.2.3.1 binaries (`javap` on `lib/intellij.rider.jar`,
 `ilspycmd` on `lib/ReSharperHost/*.dll`) or against this repository; everything else is a design
 decision or an assumption that the spike in [§8](#8-work-breakdown) must confirm.
@@ -327,9 +327,9 @@ CI, and `<incompatible-with>`.
   this check would close.
 - **Name an owner and a response time** for updating the backend for each new Rider release. The supported
   window decision in [§10](#10-decisions-needed) is incomplete without it.
-- **Render change notes from the changelog**: add `org.jetbrains.changelog` and fill
-  `pluginConfiguration.changeNotes` from `CHANGELOG.md`; the current `plugin.xml` has none, and every upload
-  shares them.
+- **Render change notes from the changelog** *(built)*: CI writes the Rider entries of the latest version in
+  `CHANGELOG.md` with `tools/Changelog.ps1`, and `build.gradle.kts` turns them into
+  `pluginConfiguration.changeNotes` with `org.jetbrains.changelog`'s `markdownToHTML`.
 
 - **One plugin ID, one upload per Rider release.** Keep `net.reqnroll.idesupport`. Each upload has a
   closed `since`/`until` range for its release, so ranges never overlap. Rider offers the newest upload whose
