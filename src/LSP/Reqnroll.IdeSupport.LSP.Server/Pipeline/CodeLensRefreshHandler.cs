@@ -15,16 +15,15 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// <c>.cs</c> editor.
 /// </summary>
 /// <remarks>
-/// <see cref="BindingRegistryChangedHandler"/> already requests this refresh after a binding-registry
-/// change (a <c>.cs</c> edit or connector rebuild) — but until this handler existed, a <c>.feature</c>
-/// file's own edits (which change usage counts just as much) had no refresh trigger of their own.
-/// Clicking a stale lens still worked (it reruns <c>findStepUsages</c> fresh), but the displayed
-/// count silently went stale until something else forced a recompute. Mirrors
-/// <see cref="SemanticTokensRefreshHandler"/>/<see cref="InlayHintRefreshHandler"/>: debounces bursts
-/// of match-cache notifications into a single refresh via the shared <see cref="IRefreshDebouncer"/>
-/// singleton — not an instance field, since MediatR constructs a new handler instance per
-/// notification (see <see cref="IRefreshDebouncer"/>'s remarks), which would mean every
-/// notification scheduled its own independent refresh instead of debouncing.
+/// A binding-registry change requests its own refresh through <see cref="BindingRegistryChangedHandler"/>.
+/// This handler covers the other case: a <c>.feature</c> file's own edits, and the rewrite of a closed
+/// file's matches, change usage counts just as much. Without a refresh the displayed count stays stale
+/// until something else recomputes it, although clicking the lens still reruns <c>findStepUsages</c>.
+/// Like <see cref="SemanticTokensRefreshHandler"/> and <see cref="InlayHintRefreshHandler"/>, it
+/// debounces bursts of notifications into a single refresh through the shared
+/// <see cref="IRefreshDebouncer"/> singleton. An instance field would not work: MediatR constructs a new
+/// handler instance per notification (see <see cref="IRefreshDebouncer"/>'s remarks), so each
+/// notification would schedule its own refresh.
 /// </remarks>
 public class CodeLensRefreshHandler :
     INotificationHandler<MatchCacheChangedNotification>,
