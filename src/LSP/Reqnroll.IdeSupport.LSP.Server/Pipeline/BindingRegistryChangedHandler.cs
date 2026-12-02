@@ -20,15 +20,15 @@ using Reqnroll.IdeSupport.LSP.Core.Workspace;
 namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 
 /// <summary>
-/// Handles the binding-registry-change events and membership deltas by re-parsing feature files
-/// that belong to the affected project, then publishing a <see cref="MatchCacheChangedNotification"/>
-/// for each open file so that semantic tokens are refreshed against the new binding registry.
+/// Handles the binding-registry-change events and membership deltas: keeps the registry consistent
+/// (Roslyn rediscovery after a replacement, purging removed binding files after a delta), then has
+/// <see cref="IProjectFeatureFileReconciler"/> re-derive the affected project's feature files.
 /// </summary>
 /// <remarks>
 /// <para>
 /// <see cref="Handle(BindingRegistryReplacedNotification, CancellationToken)"/> (full connector
 /// run, deferred baseline rescan, or membership-baseline arrival): all feature files owned by the
-/// project are scanned — including files not currently open in the editor — so that the binding
+/// project are scanned inline — including files not currently open in the editor — so that the binding
 /// match cache is workspace-complete for Find Step Definition Usages / Find All References. The
 /// file list is obtained from the membership index (I1) when a baseline has been received;
 /// otherwise it falls back to a folder glob for backwards compatibility with clients that do not
@@ -36,9 +36,8 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// </para>
 /// <para>
 /// <see cref="Handle(BindingRegistryPatchedNotification, CancellationToken)"/> (incremental
-/// Roslyn per-file patch on a <c>.cs</c> edit, or a project configuration change): only the currently
-/// open feature files owned by the project are re-parsed immediately; closed files are rescanned after
-/// a debounce.
+/// Roslyn per-file patch on a <c>.cs</c> edit): only the currently open feature files owned by the
+/// project are re-parsed immediately; closed files are rescanned after a debounce.
 /// </para>
 /// <para>
 /// <see cref="Handle(ProjectMembershipDeltaAppliedNotification, CancellationToken)"/>: purges the
@@ -51,52 +50,31 @@ public class BindingRegistryChangedHandler :
     INotificationHandler<BindingRegistryPatchedNotification>,
     INotificationHandler<ProjectMembershipDeltaAppliedNotification>
 {
-    private readonly IDocumentBufferService         _documentBufferService;
-    private readonly ICSharpFileTextCache           _csharpFileTextCache;
-    private readonly IGherkinDocumentTaggerService   _taggerService;
-    private readonly ILspWorkspaceScopeManager       _scopeManager;
-    private readonly ILanguageServerFacade            _languageServer;
-    private readonly ClientIdeContext                 _clientIde;
-    private readonly IFeatureDocumentReparser         _reparser;
-    private readonly ICSharpBindingDiscoveryService   _csharpDiscoveryService;
-    private readonly IFeatureRescanDebouncer          _rescanDebouncer;
-    private readonly IParseCoordinator         _parseCoordinator;
-    private readonly IIdeSupportLogger                  _logger;
-    private readonly IOperationDurationRecorder         _recorder;
-    private readonly IFileSystemForIDE                  _fileSystem;
-    private readonly CsFileReconciliationSelector       _csFileSelector;
-    private readonly IDocumentGenerations               _documentGenerations;
+    private readonly ILanguageServerFacade          _languageServer;
+    private readonly ClientIdeContext               _clientIde;
+    private readonly ICSharpBindingDiscoveryService _csharpDiscoveryService;
+    private readonly IProjectFeatureFileReconciler  _featureFileReconciler;
+    private readonly IIdeSupportLogger              _logger;
+    private readonly IOperationDurationRecorder     _recorder;
+    private readonly CsFileReconciliationSelector   _csFileSelector;
 
     /// <summary>Initializes a new instance of the <see cref="BindingRegistryChangedHandler"/> class.</summary>
     public BindingRegistryChangedHandler(
-        IDocumentBufferService documentBufferService,
         ICSharpFileTextCache csharpFileTextCache,
-        IGherkinDocumentTaggerService taggerService,
         ILspWorkspaceScopeManager scopeManager,
         ILanguageServerFacade languageServer,
         ClientIdeContext clientIde,
-        IFeatureDocumentReparser reparser,
         ICSharpBindingDiscoveryService csharpDiscoveryService,
-        IFeatureRescanDebouncer rescanDebouncer,
-        IParseCoordinator parseCoordinator,
+        IProjectFeatureFileReconciler featureFileReconciler,
         IIdeSupportLogger logger,
         IFileSystemForIDE fileSystem,
-        IDocumentGenerations documentGenerations,
         IOperationDurationRecorder? recorder = null)
     {
-        _documentBufferService  = documentBufferService;
-        _csharpFileTextCache    = csharpFileTextCache;
-        _taggerService          = taggerService;
-        _scopeManager           = scopeManager;
         _languageServer         = languageServer;
         _clientIde              = clientIde;
-        _reparser               = reparser;
         _csharpDiscoveryService = csharpDiscoveryService;
-        _rescanDebouncer        = rescanDebouncer;
-        _parseCoordinator       = parseCoordinator;
+        _featureFileReconciler  = featureFileReconciler;
         _logger                 = logger;
-        _fileSystem             = fileSystem;
-        _documentGenerations    = documentGenerations;
         _recorder               = recorder ?? NullOperationDurationRecorder.Instance;
         _csFileSelector         = new CsFileReconciliationSelector(scopeManager, csharpFileTextCache, fileSystem, logger);
     }
@@ -129,10 +107,8 @@ public class BindingRegistryChangedHandler :
             await RediscoverCsFilesAsync(notification.Project, cancellationToken)
                 .ConfigureAwait(false);
 
-            scannedFileCount = await ScanAllFeatureFilesAsync(notification.Project, cancellationToken)
-                .ConfigureAwait(false);
-
-            reparsedFileCount = await ReparseOpenFilesAsync(notification.Project, cancellationToken)
+            (scannedFileCount, reparsedFileCount) = await _featureFileReconciler
+                .ReconcileFullyAsync(notification.Project, cancellationToken)
                 .ConfigureAwait(false);
 
             // VS package auto-load / startup race avoidance, piece 2b: after the binding registry
@@ -140,7 +116,9 @@ public class BindingRegistryChangedHandler :
             // Without this, a .cs file that was the
             // foreground editor at startup keeps the (count-less) code lenses it rendered before the
             // server was ready, until the user navigates away and back to re-realize the view.
-            await RequestCodeLensRefreshAsync(notification.Project, isFullReplacement: true, cancellationToken)
+            await CodeLensRefreshRequester.RequestRefreshAsync(
+                    _languageServer, _clientIde, _logger, notification.Project.ProjectName,
+                    isFullReplacement: true, cancellationToken)
                 .ConfigureAwait(false);
         }
         finally
@@ -160,7 +138,7 @@ public class BindingRegistryChangedHandler :
     public Task Handle(
         BindingRegistryPatchedNotification notification,
         CancellationToken cancellationToken)
-        => ReconcileIncrementallyAsync(notification.Project, cancellationToken);
+        => _featureFileReconciler.ReconcileIncrementallyAsync(notification.Project, cancellationToken);
 
     /// <summary>
     /// Handles an applied membership delta: purges the bindings of the binding files it removed, then
@@ -188,45 +166,8 @@ public class BindingRegistryChangedHandler :
             }
         }
 
-        await ReconcileIncrementallyAsync(notification.Project, cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Reparses every open feature file owned by <paramref name="project"/> now, and schedules a
-    /// debounced rescan of its closed ones.
-    /// </summary>
-    private async Task ReconcileIncrementallyAsync(
-        LspReqnrollProject project,
-        CancellationToken cancellationToken)
-    {
-        var startTimestamp = Stopwatch.GetTimestamp();
-        var reparsedFileCount = 0;
-        try
-        {
-            // An incremental Roslyn patch that changed a binding's matched expression (added,
-            // removed, or edited), a configuration change, or a membership delta. Closed feature
-            // files' cached usage counts are now potentially stale, but re-running the whole-project rescan on every
-            // keystroke would be wasteful, so it's debounced: a burst of triggers collapses into
-            // one rescan after they settle.
-            // (That debounced scan runs after this method returns, so its own file count is not
-            // part of this measurement — ScanAllFeatureFilesAsync's own Measure/Record call
-            // still logs it, just under a PERF line timestamped later.)
-            _rescanDebouncer.ScheduleRescan(project, async ct =>
-            {
-                await ScanAllFeatureFilesAsync(project, ct).ConfigureAwait(false);
-                await RequestCodeLensRefreshAsync(project, isFullReplacement: false, ct).ConfigureAwait(false);
-            });
-
-            reparsedFileCount = await ReparseOpenFilesAsync(project, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        finally
-        {
-            _recorder.Record(
-                InternalLspMethodNames.InternalBindingRegistryReconcile,
-                Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds,
-                detail: $"reparsedFiles={reparsedFileCount}");
-        }
+        await _featureFileReconciler.ReconcileIncrementallyAsync(notification.Project, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -265,228 +206,6 @@ public class BindingRegistryChangedHandler :
             }
         }
     }
-
-    /// <summary>Asks the client to re-pull C# step code lenses. See <see cref="CodeLensRefreshRequester"/> for the VS/non-VS branching and <see cref="Features.CodeLens.RefreshCodeLensParams.IsFullReplacement"/> for why <paramref name="isFullReplacement"/> matters.</summary>
-    private Task RequestCodeLensRefreshAsync(
-        LspReqnrollProject project, bool isFullReplacement, CancellationToken cancellationToken) =>
-        CodeLensRefreshRequester.RequestRefreshAsync(
-            _languageServer, _clientIde, _logger, project.ProjectName, isFullReplacement, cancellationToken);
-
-    /// <summary>
-    /// Hard cap on how many closed feature files one full-replacement scan will process. On a workspace with more closed feature files than this, the excess files simply
-    /// keep whatever match-cache state they already had (stale cached usage counts until the
-    /// next full rebuild) rather than the scan growing unbounded with workspace size — an
-    /// unbounded loop here would be the only one in the reconciliation pipeline, and one was
-    /// confirmed live to peg a CPU core on a stress corpus with ~1,300 scenario nodes in a single file (a different
-    /// axis of size than this cap addresses, but the same class of problem: nothing bounded the
-    /// worst case).
-    /// </summary>
-    internal const int MaxClosedFeatureFilesPerScan = 2000;
-
-    /// <summary>
-    /// Wall-clock budget for one full-replacement scan, independent of file count —
-    /// bounds the cost even when file count is modest but reads are slow (e.g. a network drive).
-    /// Backstop, not a substitute for <see cref="MaxClosedFeatureFilesPerScan"/>: the two bound
-    /// different failure shapes (too many files vs. slow individual reads).
-    /// </summary>
-    internal static readonly TimeSpan MaxScanDuration = TimeSpan.FromSeconds(30);
-
-    /// <summary>Returns the number of closed feature files actually attempted, for the caller's PERF-line size tag — may be less than the full closed-file set if the cap or timeout below cut the scan short.</summary>
-    private async Task<int> ScanAllFeatureFilesAsync(
-        LspReqnrollProject project,
-        CancellationToken cancellationToken)
-    {
-        IReadOnlyCollection<string> allFeatureFiles;
-
-        if (_scopeManager.HasBaselineForProject(project))
-        {
-            // I1: use the authoritative index — this correctly includes linked features
-            // outside the project folder and excludes removed/conditional ones inside it.
-            allFeatureFiles = _scopeManager.GetIndexedFeatureFiles(project);
-        }
-        else
-        {
-            // Legacy fallback: project has never sent reqnroll/projectFiles (e.g. VS Code
-            // interim, or startup race before the first baseline arrives).
-            var projectFolder = project.ProjectFolder;
-            if (string.IsNullOrEmpty(projectFolder) || !_fileSystem.Directory.Exists(projectFolder))
-                return 0;
-
-            allFeatureFiles = _fileSystem.Directory
-                .EnumerateFiles(projectFolder, "*.feature", SearchOption.AllDirectories)
-                .ToList();
-        }
-
-        // Skip files already open — ReparseOpenFilesAsync will handle those via the buffer.
-        var openUris = _documentBufferService.All
-            .Select(b => b.Uri.GetFileSystemPath())
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        var closedFiles = allFeatureFiles
-            .Where(f => !openUris.Contains(f))
-            .ToList();
-
-        if (closedFiles.Count > MaxClosedFeatureFilesPerScan)
-        {
-            _logger.LogWarning(
-                $"ScanAllFeatureFiles: project '{project.ProjectName}' has {closedFiles.Count} " +
-                $"closed feature file(s), exceeding the {MaxClosedFeatureFilesPerScan}-file scan " +
-                "bound (issue #580) — scanning the first " +
-                $"{MaxClosedFeatureFilesPerScan}; the remainder keep their existing cached usage " +
-                "counts until the next full rebuild.");
-            closedFiles = closedFiles.Take(MaxClosedFeatureFilesPerScan).ToList();
-        }
-
-        _logger.LogInfo(
-            $"Full registry replacement — scanning {closedFiles.Count} closed feature file(s) " +
-            $"for project '{project.ProjectName}'.");
-
-        // Linked to the caller's own token so genuine external cancellation still propagates;
-        // CancelAfter is this method's own backstop against a slow scan, not a replacement for
-        // that (without it this loop would have no way to bound its own wall-clock cost).
-        // A cancellation here breaks the loop rather than throwing: the caller (Handle) still
-        // needs to reparse open files and request a code-lens refresh afterward regardless of
-        // whether the closed-file scan finished, timed out, or was externally cancelled.
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(MaxScanDuration);
-        var scanToken = timeoutCts.Token;
-
-        var attempted = 0;
-        foreach (var filePath in closedFiles)
-        {
-            if (scanToken.IsCancellationRequested)
-            {
-                var reason = cancellationToken.IsCancellationRequested ? "was cancelled" : "timed out";
-                _logger.LogWarning(
-                    $"ScanAllFeatureFiles: project '{project.ProjectName}' scan {reason} after " +
-                    $"{attempted} of {closedFiles.Count} file(s) (issue #580).");
-                break;
-            }
-
-            attempted++;
-            try
-            {
-                var uri = DocumentUri.FromFileSystemPath(filePath);
-                // Read before the text, so the stamp is never newer than the content it describes.
-                var contentGeneration = _documentGenerations.Current(uri.ToString());
-                var text = await _fileSystem.File.ReadAllTextAsync(filePath, scanToken).ConfigureAwait(false);
-                await _taggerService.ScanClosedFileAsync(uri, text, project, contentGeneration).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (scanToken.IsCancellationRequested)
-            {
-                var reason = cancellationToken.IsCancellationRequested ? "was cancelled" : "timed out";
-                _logger.LogWarning(
-                    $"ScanAllFeatureFiles: project '{project.ProjectName}' scan {reason} mid-read " +
-                    $"after {attempted} of {closedFiles.Count} file(s) (issue #580).");
-                break;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogWarning($"ScanAllFeatureFiles: could not scan '{filePath}': {ex.Message}");
-            }
-        }
-
-        return attempted;
-    }
-
-    /// <summary>Returns the number of open feature files scheduled for reparse, for the caller's PERF-line size tag.</summary>
-    /// <remarks>
-    /// Routes each buffer's reparse through <see cref="IParseCoordinator"/> instead of
-    /// awaiting it inline: this reconciliation is already reached via a detached,
-    /// unawaited path (<c>BindingRegistryProviderRouter.OnProviderChanged</c>'s <c>_ =
-    /// _mediator.Publish(...)</c>), so routing through the coordinator here isn't about freeing a
-    /// dispatch lane -- it's so <c>FoldingRangeHandler</c>/<c>DocumentSymbolHandler</c>'s
-    /// <c>WaitForReadyAsync</c> calls see a pending entry for a URI whether the reparse was
-    /// triggered by a direct edit to that file or, as here, by a <c>.cs</c>-driven registry
-    /// cascade reconciling it. Without this, the same no-refresh-capability race those two
-    /// handlers guard against for direct edits would remain completely unaddressed for this path.
-    /// As a result this now returns the number of files *scheduled*, not completed — the actual
-    /// reparses run after this method (and its callers) return, so their duration is no longer
-    /// part of this method's own timing.
-    /// </remarks>
-    private Task<int> ReparseOpenFilesAsync(
-        LspReqnrollProject project,
-        CancellationToken cancellationToken)
-    {
-        // Select open feature buffers that belong to the changed project.
-        // Use the membership index when a baseline has been received (I1); fall back to
-        // folder-prefix for projects that haven't sent reqnroll/projectFiles.
-        var affectedBuffers = _documentBufferService.All
-            .Where(b => IsOwnedByProject(b.Uri, project) && IsPrimaryOwner(b.Uri, project))
-            .ToList();
-
-        if (affectedBuffers.Count == 0)
-        {
-            _logger.LogVerbose(
-                $"BindingRegistryChanged — no open feature files to reparse for '{project.ProjectName}'.");
-            return Task.FromResult(0);
-        }
-
-        _logger.LogInfo(
-            $"BindingRegistryChanged — scheduling reparse of {affectedBuffers.Count} open feature " +
-            $"file(s) for project '{project.ProjectName}'.");
-
-        foreach (var buffer in affectedBuffers)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var uri = buffer.Uri;
-            // No version is captured: only the newest request for a document is kept, so the reparse must read the
-            // buffer as it is when it runs. A version captured here could be older than an edit that arrives before
-            // Schedule, and this request would then replace that edit's reparse with one that is skipped as stale.
-            _parseCoordinator.Schedule(uri, ct => _reparser.ReparseIfOpenAsync(uri, ct));
-        }
-
-        return Task.FromResult(affectedBuffers.Count);
-    }
-
-    /// <summary>
-    /// Whether <paramref name="project"/> is the <em>primary</em> owner of <paramref name="uri"/> —
-    /// the only owner whose registry change can affect this open document.
-    /// </summary>
-    /// <remarks>
-    /// A feature file linked into several projects has one owner per project, but an <em>open</em>
-    /// document's match set is computed against its primary owner's registry and stored under the
-    /// primary owner's key (see <c>GherkinDocumentTaggerService.ParseAsync</c>) — so a reparse
-    /// driven by a non-primary owner's registry change recomputes a byte-identical match set into
-    /// the identical cache key. That is pure waste, and until <c>ParseCoordinator</c> was fixed it
-    /// was also the pair of same-URI parses that raced each other during startup. Nothing is lost
-    /// by skipping it: the non-primary owner's own <c>(uri, project)</c> entry is not refreshed
-    /// while the file is open either way, because <see cref="ScanAllFeatureFilesAsync"/> skips open
-    /// files by design (the open buffer's pipeline owns that URI).
-    /// Falls back to "yes" when no primary owner resolves at all, so a project whose baseline has
-    /// not arrived still reparses its files rather than silently skipping them.
-    /// </remarks>
-    private bool IsPrimaryOwner(DocumentUri uri, LspReqnrollProject project)
-    {
-        var primary = _scopeManager.ResolvePrimaryOwner(uri);
-        if (primary is null)
-            return true;
-
-        if (string.Equals(primary.ProjectFullName, project.ProjectFullName, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(primary.TargetFrameworkMoniker, project.TargetFrameworkMoniker, StringComparison.Ordinal))
-            return true;
-
-        _logger.LogVerbose(
-            $"BindingRegistryChanged — skipping reparse of '{uri}' for '{project.ProjectName}': " +
-            $"'{primary.ProjectName}' is its primary owner and owns its match set.");
-        return false;
-    }
-
-    private bool IsOwnedByProject(DocumentUri uri, LspReqnrollProject project)
-    {
-        if (_scopeManager.HasBaselineForProject(project))
-        {
-            // Index-driven ownership check (I1).
-            var owners = _scopeManager.GetProjectsForUri(uri);
-            return owners.Contains(project);
-        }
-
-        // Fallback: folder-prefix for projects without a baseline.
-        return IsUnderProjectFolder(uri, project.ProjectFolder);
-    }
-
-    private static bool IsUnderProjectFolder(DocumentUri uri, string projectFolder)
-        => PathUtils.IsUnderFolder(uri.GetFileSystemPath(), projectFolder);
 
     /// <summary>
     /// After a full registry replacement (which loads bindings from the compiled assembly),

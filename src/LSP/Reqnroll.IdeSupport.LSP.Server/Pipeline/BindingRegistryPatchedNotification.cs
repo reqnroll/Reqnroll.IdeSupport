@@ -6,9 +6,8 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// <summary>
 /// Published when a project's <see cref="Reqnroll.IdeSupport.LSP.Core.Bindings.ProjectBindingRegistry"/>
 /// receives an incremental, in-place patch rather than a wholesale replacement — an immediate
-/// Roslyn source-level update from a live <c>.cs</c> edit. <see cref="ReqnrollConfigChangedHandler"/>
-/// also publishes it after a project configuration change, to reuse its feature-file reconcile; the
-/// registry is unchanged in that case.
+/// Roslyn source-level update from a live <c>.cs</c> edit. Published only by
+/// <see cref="Registry.BindingRegistryProviderRouter"/>.
 /// </summary>
 /// <remarks>
 /// <para>

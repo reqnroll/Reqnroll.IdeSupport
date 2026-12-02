@@ -41,7 +41,7 @@ public class ReqnrollConfigChangedHandler : INotificationHandler<ReqnrollConfigC
     private readonly IIdeSupportLogger _logger;
     private readonly IProjectConfigGenerations _configGenerations;
     private readonly IOperationDurationRecorder _recorder;
-    private readonly IMediator? _mediator;
+    private readonly IProjectFeatureFileReconciler _featureFileReconciler;
 
     /// <summary>Initializes a new instance of the <see cref="ReqnrollConfigChangedHandler"/> class.</summary>
     public ReqnrollConfigChangedHandler(
@@ -50,10 +50,10 @@ public class ReqnrollConfigChangedHandler : INotificationHandler<ReqnrollConfigC
         IParseCoordinator parseCoordinator,
         IIdeSupportLogger logger,
         IProjectConfigGenerations configGenerations,
-        IOperationDurationRecorder? recorder = null,
-        IMediator? mediator = null)
+        IProjectFeatureFileReconciler featureFileReconciler,
+        IOperationDurationRecorder? recorder = null)
     {
-        _mediator = mediator;
+        _featureFileReconciler = featureFileReconciler;
         _documentBufferService = documentBufferService;
         _reparser = reparser;
         _parseCoordinator = parseCoordinator;
@@ -66,17 +66,17 @@ public class ReqnrollConfigChangedHandler : INotificationHandler<ReqnrollConfigC
     public async Task Handle(ReqnrollConfigChangedNotification notification, CancellationToken cancellationToken)
     {
         // A project's configuration decides how all of its feature files parse, including closed ones and
-        // linked ones outside the project folder. The registry pipeline already reconciles exactly that
-        // set (open files by owning project, closed files by rescan), so a project-level change goes
-        // through it instead of a second, folder-based selection.
-        if (notification.Project is { } project && _mediator is not null)
+        // linked ones outside the project folder. The feature-file reconciler selects exactly that set
+        // (open files by owning project, closed files by rescan), so a project-level change goes through
+        // it instead of a second, folder-based selection.
+        if (notification.Project is { } project)
         {
             _logger.LogInfo($"ReqnrollConfigChanged for project '{project.ProjectName}' — reconciling its feature files.");
-            // Bumped before the reconcile is published, so every derivation it triggers reads the
-            // new generation. The workspace-root path below needs no bump: it serves .editorconfig
-            // changes, which never change how a feature file is parsed.
+            // Bumped before the reconcile starts, so every derivation it triggers reads the new
+            // generation. The workspace-root path below needs no bump: nothing publishes it with a
+            // configuration change.
             _configGenerations.Bump(new ProjectOwner(project.ProjectFullName, project.TargetFrameworkMoniker));
-            await _mediator.Publish(new BindingRegistryPatchedNotification(project), cancellationToken)
+            await _featureFileReconciler.ReconcileIncrementallyAsync(project, cancellationToken)
                 .ConfigureAwait(false);
             return;
         }
