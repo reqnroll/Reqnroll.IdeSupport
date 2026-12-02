@@ -86,7 +86,7 @@ public sealed class StepCodeLensHandler
             return Task.FromResult<global::OmniSharp.Extensions.LanguageServer.Protocol.Models.CodeLens[]>(Array.Empty<global::OmniSharp.Extensions.LanguageServer.Protocol.Models.CodeLens>());
 
         var registry = _registryLookup.GetRegistryForUri(uri);
-        if (registry == ProjectBindingRegistry.Invalid || registry.StepDefinitions.IsEmpty)
+        if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid) || registry.StepDefinitions.IsEmpty)
         {
             _logger.LogVerbose($"StepCodeLensHandler: no registry or no step definitions for {uri}");
             return Task.FromResult<global::OmniSharp.Extensions.LanguageServer.Protocol.Models.CodeLens[]>(Array.Empty<global::OmniSharp.Extensions.LanguageServer.Protocol.Models.CodeLens>());
@@ -199,7 +199,7 @@ public sealed class StepCodeLensHandler
 
         var uri = DocumentUri.Parse(uriStr);
         var registry = _registryLookup.GetRegistryForUri(uri);
-        if (registry == ProjectBindingRegistry.Invalid)
+        if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid))
             return Task.FromResult(WithZeroUsages(lens));
 
         // See HandleAsync's remarks: the same widened scope applies here regardless

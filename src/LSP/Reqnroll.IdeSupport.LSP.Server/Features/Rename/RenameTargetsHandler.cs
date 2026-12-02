@@ -85,7 +85,7 @@ public sealed class RenameTargetsHandler
         var line = position.Line + 1;
 
         var registry = _registryLookup.GetRegistryForUri(uri);
-        if (registry == ProjectBindingRegistry.Invalid)
+        if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid))
             return new RenameTargetsResponse();
 
         // Collect all bindings at this method location (heuristic: within 5 lines, unless

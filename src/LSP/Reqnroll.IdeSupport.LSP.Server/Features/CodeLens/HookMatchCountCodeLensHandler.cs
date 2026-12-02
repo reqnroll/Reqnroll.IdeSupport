@@ -106,7 +106,7 @@ public sealed class HookMatchCountCodeLensHandler
             return Task.FromResult(Empty);
 
         var registry = _registryLookup.GetRegistryForUri(uri);
-        if (registry == ProjectBindingRegistry.Invalid || registry.Hooks.Length == 0)
+        if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid) || registry.Hooks.Length == 0)
         {
             _logger.LogVerbose($"HookMatchCountCodeLensHandler: no registry or no hooks for {uri}");
             return Task.FromResult(Empty);
@@ -207,7 +207,7 @@ public sealed class HookMatchCountCodeLensHandler
 
         var uri = DocumentUri.Parse(uriStr);
         var registry = _registryLookup.GetRegistryForUri(uri);
-        if (registry == ProjectBindingRegistry.Invalid)
+        if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid))
             return Task.FromResult(WithNoMatchingScenarios(lens));
 
         var hook = registry.Hooks.FirstOrDefault(h =>

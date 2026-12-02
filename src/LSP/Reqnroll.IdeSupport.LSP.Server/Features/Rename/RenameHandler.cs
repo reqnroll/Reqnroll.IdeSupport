@@ -132,7 +132,7 @@ public sealed class RenameHandler
 
         // Rule 7: validate project state via the registry lookup
         var registry = _registryLookup.GetRegistryForUri(uri);
-        bool isInitialized = registry != ProjectBindingRegistry.Invalid;
+        bool isInitialized = !ReferenceEquals(registry, ProjectBindingRegistry.Invalid);
         bool hasFeatureFiles = false;
 
         if (isInitialized)
@@ -171,7 +171,7 @@ public sealed class RenameHandler
         var column = position.Character + 1;
         var bindingLocation = new SourceLocation(path, line, column);
 
-        if (registry == ProjectBindingRegistry.Invalid)
+        if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid))
             return null;
 
         var binding = registry.FindBindingAtLocation(bindingLocation);
@@ -339,7 +339,7 @@ public sealed class RenameHandler
         var column = request.Position.Character + 1;
 
         var registry = _registryLookup.GetRegistryForUri(uri);
-        if (registry == ProjectBindingRegistry.Invalid)
+        if (ReferenceEquals(registry, ProjectBindingRegistry.Invalid))
         {
             _logger.LogVerbose("RenameHandler: registry is invalid");
             SendRenameTelemetry(origin, started, erroneous: true, reason: "RegistryInvalid");

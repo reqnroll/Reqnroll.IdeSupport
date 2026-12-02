@@ -87,7 +87,7 @@ public sealed class FindUnusedStepDefinitionsHandler
     /// </summary>
     private static int CountScannedStepDefinitions(IEnumerable<ProjectBindingRegistry> registries) =>
         registries
-            .Where(r => r != ProjectBindingRegistry.Invalid)
+            .Where(r => !ReferenceEquals(r, ProjectBindingRegistry.Invalid))
             .SelectMany(r => r.StepDefinitions)
             .Where(sd => sd.IsValid && sd.Implementation?.SourceLocation is not null)
             .Select(BindingId.For)

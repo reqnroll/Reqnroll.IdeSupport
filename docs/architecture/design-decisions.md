@@ -173,8 +173,7 @@ Why:
 Accepted cost: classes with explicit equality carry boilerplate that must be kept in step with their members, and are
 reviewed by hand rather than generated.
 
-Known exceptions, each tracked by a follow-up on #1313: `ProjectBindingRegistry` and
-`DocumentBuffer` are records with identity semantics, `FileDetails` does not seal its `ToString`, and `GherkinRange`
-and `SourceLocation` are not sealed yet.
+Known exceptions, each tracked by a follow-up on #1313: `DocumentBuffer` is a record with identity semantics, and
+`GherkinRange` and `SourceLocation` are not sealed yet.
 
 Related: #1313, #1226.
