@@ -64,7 +64,7 @@ public record ProjectBindingRegistry
     /// <summary>The hash of the project's binding sources at the time of a full (connector/reflection) discovery, or null for a Roslyn patch.</summary>
     public int? ProjectHash { get; }
     /// <summary>True when this registry was produced by an incremental Roslyn per-file patch rather than a full discovery.</summary>
-    public bool IsPatched => !ProjectHash.HasValue && this != Invalid;
+    public bool IsPatched => !ProjectHash.HasValue && !ReferenceEquals(this, Invalid);
 
     /// <summary>The step definitions in this registry.</summary>
     public ImmutableArray<ProjectStepDefinitionBinding> StepDefinitions { get; }
