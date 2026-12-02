@@ -24,8 +24,8 @@ namespace Reqnroll.IdeSupport.LSP.Server.Workspace;
 ///     <description>Reload the owning project's configuration and trigger binding re-discovery.</description>
 ///   </item>
 ///   <item><term>.editorconfig changes</term>
-///     <description>Invalidate the EditorConfig cache and reload configuration for all projects
-///     in the affected workspace scope.</description>
+///     <description>Invalidate the EditorConfig parse cache. Nothing else is refreshed: formatting is the
+///     only consumer, and it reads the options on each request.</description>
 ///   </item>
 ///   <item><term>Output assembly changes (<c>bin/**/*.dll</c>)</term>
 ///     <description>Trigger binding re-discovery for the project whose output path matches.</description>
@@ -108,8 +108,7 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
             }
             else if (IsEditorConfig(filePath))
             {
-                await HandleEditorConfigChangeAsync(uri, filePath, changeType, cancellationToken)
-                    .ConfigureAwait(false);
+                HandleEditorConfigChange(filePath, changeType);
             }
             else if (IsOutputAssembly(filePath))
             {
@@ -163,36 +162,16 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
 
     // ── .editorconfig change ──────────────────────────────────────────────────
 
-    private async Task HandleEditorConfigChangeAsync(
-        DocumentUri uri,
-        string filePath,
-        FileChangeType changeType,
-        CancellationToken ct)
+    /// <summary>
+    /// Evicts the changed file from the EditorConfig parse cache. No configuration reload or feature-file
+    /// reparse follows: no project configuration, parse or match reads <c>.editorconfig</c>. Its only
+    /// consumers read the options when they need them, and the provider also validates its cache against
+    /// the file's last-write time, so this eviction only makes the next read prompt.
+    /// </summary>
+    private void HandleEditorConfigChange(string filePath, FileChangeType changeType)
     {
-        // Always evict the parse cache so the next EditorConfig lookup re-reads from disk.
         _editorConfigProvider.InvalidateCache(filePath);
-
-        var scope = _scopeManager.GetScopeForUri(uri);
-        if (scope is null)
-        {
-            _logger.LogVerbose(
-                $".editorconfig {changeType}: {filePath} — no matching workspace scope; cache invalidated.");
-            return;
-        }
-
-        _logger.LogInfo(
-            $".editorconfig {changeType}: reloading config for {scope.Projects.Count} project(s) in '{scope.RootFolder}'");
-
-        foreach (var project in scope.Projects)
-        {
-            var provider = project.GetIdeSupportConfigurationProvider()
-                as ProjectScopeIdeSupportConfigurationProvider;
-            provider?.Reload();
-
-            await _mediator.Publish(
-                new ReqnrollConfigChangedNotification(project.ProjectFolder), ct)
-                .ConfigureAwait(false);
-        }
+        _logger.LogVerbose($".editorconfig {changeType}: {filePath} — parse cache invalidated.");
     }
 
     // ── Output assembly change ────────────────────────────────────────────────

@@ -142,8 +142,10 @@ public class WatchedFilesHandlerTests : IDisposable
     }
 
     [Fact]
-    public async Task Handle_publishes_config_changed_for_each_project_in_scope_on_editorconfig_change()
+    public async Task Handle_does_not_reload_configuration_or_publish_on_editorconfig_change()
     {
+        // Nothing parse- or match-related reads .editorconfig, so a change must not start the
+        // configuration cascade (reload plus a reparse of every open feature file).
         var project = MakeProject();
         var scope   = MakeScope(project);
         _scopeManager.GetScopeForUri(Arg.Any<DocumentUri>()).Returns(scope);
@@ -152,20 +154,8 @@ public class WatchedFilesHandlerTests : IDisposable
         var ecPath = Path.Combine(_projectFolder, ".editorconfig");
         await sut.Handle(MakeParams(ecPath, FileChangeType.Changed), CancellationToken.None);
 
-        await _mediator.Received(1).Publish(
-            Arg.Any<INotification>(), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Handle_skips_publish_but_still_invalidates_cache_when_no_scope_matches_editorconfig()
-    {
-        _scopeManager.GetScopeForUri(Arg.Any<DocumentUri>()).Returns((LspProjectScope?)null);
-
-        var sut = CreateSut();
-        var ecPath = Path.Combine(_projectFolder, ".editorconfig");
-        await sut.Handle(MakeParams(ecPath, FileChangeType.Changed), CancellationToken.None);
-
         _editorConfigProvider.Received(1).InvalidateCache(Arg.Any<string>());
+        _scopeManager.DidNotReceiveWithAnyArgs().GetScopeForUri(default!);
         await _mediator.DidNotReceiveWithAnyArgs()
             .Publish(Arg.Any<INotification>(), Arg.Any<CancellationToken>());
     }
