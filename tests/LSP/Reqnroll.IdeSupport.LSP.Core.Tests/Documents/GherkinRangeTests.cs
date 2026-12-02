@@ -37,6 +37,16 @@ public class GherkinRangeTests
         range.Equals((object)"not a range").Should().BeFalse();
     }
 
+    // ── Formatting ──────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(2, 3, "[2,5)")]
+    [InlineData(0, 0, "[0,0)")]
+    public void ToString_formats_the_half_open_interval_without_the_snapshot(int start, int length, string expected)
+    {
+        new GherkinRange(CreateSnapshot(ThreeLines), start, length).ToString().Should().Be(expected);
+    }
+
     // ── ResolveOffset via StartLinePosition/EndLinePosition ─────────────────────
 
     [Fact]

@@ -5,7 +5,7 @@ using Reqnroll.IdeSupport.Common.ProjectSystem;
 namespace Reqnroll.IdeSupport.LSP.Core.Documents;
 
 /// <summary>SourceLocation</summary>
-public class SourceLocation
+public sealed class SourceLocation
 {
     /// <summary>Initializes a new instance of the <see cref="SourceLocation"/> class for a source
     /// file that exists on this machine.</summary>

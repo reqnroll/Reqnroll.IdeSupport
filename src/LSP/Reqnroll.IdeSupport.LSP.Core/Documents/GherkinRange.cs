@@ -1,7 +1,7 @@
 namespace Reqnroll.IdeSupport.LSP.Core.Documents;
 
 /// <summary>GherkinRange</summary>
-public class GherkinRange : IEquatable<GherkinRange>
+public sealed class GherkinRange : IEquatable<GherkinRange>
 {
     /// <summary>Initializes a new instance of the <see cref="GherkinRange"/> class.</summary>
     public GherkinRange(IGherkinTextSnapshot snapshot, int start, int length) 
@@ -91,6 +91,9 @@ public class GherkinRange : IEquatable<GherkinRange>
             return (hashCode * 397) ^ System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Snapshot);
         }
     }
+
+    /// <summary>Formats the range as the half-open character interval <c>[Start,End)</c>; the snapshot is left out.</summary>
+    public override string ToString() => $"[{Start},{End})";
 
     // Line/character resolution — needed by LSP response mapping
     /// <summary>Gets the (line, character) position of the start of the range.</summary>
