@@ -46,12 +46,12 @@ public class CSharpDiagnosticsRegistryChangedHandlerTests : IDisposable
     private CSharpDiagnosticsRegistryChangedHandler CreateSut() =>
         new(_csharpFileTextCache, _scopeManager, _publisher);
 
-    /// <summary>The three events this handler now subscribes to, each carrying <see cref="_project"/>.</summary>
+    /// <summary>The three events this handler subscribes to, each carrying <see cref="_project"/>.</summary>
     public static IEnumerable<object[]> AllThreeEvents()
     {
         yield return new object[] { "Replaced" };
         yield return new object[] { "Patched" };
-        yield return new object[] { "Removed" };
+        yield return new object[] { "DeltaApplied" };
     }
 
     /// <summary>Dispatches to the correctly-typed <c>Handle</c> overload for <paramref name="eventName"/>, so the [Theory] tests below can share one call site across the three distinct method signatures.</summary>
@@ -60,7 +60,7 @@ public class CSharpDiagnosticsRegistryChangedHandlerTests : IDisposable
         {
             "Replaced" => sut.Handle(new BindingRegistryReplacedNotification(project), ct),
             "Patched" => sut.Handle(new BindingRegistryPatchedNotification(project), ct),
-            "Removed" => sut.Handle(new ProjectBindingFilesRemovedNotification(project, Array.Empty<string>()), ct),
+            "DeltaApplied" => sut.Handle(new ProjectMembershipDeltaAppliedNotification(project, Array.Empty<string>()), ct),
             _ => throw new ArgumentOutOfRangeException(nameof(eventName), eventName, null)
         };
 

@@ -18,8 +18,7 @@ namespace Reqnroll.IdeSupport.LSP.Server.Tests.Workspace;
 /// classification); these confirm the index's own bookkeeping (baseline/delta application,
 /// path-key normalisation, the deferred-rescan flag, and the exact shape of the published
 /// notifications (<see cref="BindingRegistryReplacedNotification"/>,
-/// <see cref="BindingRegistryPatchedNotification"/>,
-/// <see cref="ProjectBindingFilesRemovedNotification"/>) without those extra moving parts.
+/// <see cref="ProjectMembershipDeltaAppliedNotification"/>) without those extra moving parts.
 /// </para>
 /// </summary>
 public class MembershipIndexTests
@@ -68,12 +67,7 @@ public class MembershipIndexTests
     private Task WaitForPublishAsync(TimeSpan? timeout = null) => WaitForPublishAsync(atLeast: 1, timeout);
 
     /// <summary>
-    /// Overload for a delta that removes a binding-role file: that path
-    /// publishes <em>two</em> notifications in sequence within the same background continuation
-    /// (<see cref="ProjectBindingFilesRemovedNotification"/> then <see cref="BindingRegistryPatchedNotification"/>)
-    /// rather than one combined notification. Both land essentially back-to-back
-    /// since the substitute's <c>Publish</c> completes synchronously, but a poll landing in the
-    /// narrow window between them would otherwise see the first and return early.
+    /// Waits until at least <paramref name="atLeast"/> publishes have been received.
     /// </summary>
     private async Task WaitForPublishAsync(int atLeast, TimeSpan? timeout = null)
     {
@@ -465,8 +459,10 @@ public class MembershipIndexTests
         await WaitForPublishAsync();
 
         _ = _mediator.Received(1).Publish(
-            Arg.Is<BindingRegistryPatchedNotification>(n => n.Project == project),
+            Arg.Is<ProjectMembershipDeltaAppliedNotification>(n => n.Project == project),
             Arg.Any<CancellationToken>());
+        _ = _mediator.DidNotReceive().Publish(
+            Arg.Any<BindingRegistryPatchedNotification>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -515,14 +511,15 @@ public class MembershipIndexTests
             DeltaParams(project.ProjectFullName, project.TargetFrameworkMoniker,
                 (stepsFile, ProjectFileRole.Binding, false)),
             CancellationToken.None);
-        // This delta publishes ProjectBindingFilesRemovedNotification then BindingRegistryPatchedNotification
-        // in sequence -- wait for both before asserting on the first.
-        await WaitForPublishAsync(atLeast: 2);
+        await WaitForPublishAsync();
 
+        // One notification per delta: the purge and the reconcile it precedes are both done by its
+        // handler, so nothing depends on the order of two separate publishes.
         _ = _mediator.Received(1).Publish(
-            Arg.Is<ProjectBindingFilesRemovedNotification>(n =>
-                n.Project == project && n.Paths.Contains(stepsFile)),
+            Arg.Is<ProjectMembershipDeltaAppliedNotification>(n =>
+                n.Project == project && n.RemovedBindingPaths.Contains(stepsFile)),
             Arg.Any<CancellationToken>());
+        _ = _mediator.Received(1).Publish(Arg.Any<INotification>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -546,13 +543,11 @@ public class MembershipIndexTests
             CancellationToken.None);
         await WaitForPublishAsync();
 
-        // A feature-file (not binding-role) removal must not trigger the binding-files-removed
-        // signal at all (that notification is only published when there ARE
-        // removed binding paths), though the delta's Patched notification still fires.
-        _ = _mediator.DidNotReceive().Publish(
-            Arg.Any<ProjectBindingFilesRemovedNotification>(), Arg.Any<CancellationToken>());
+        // A feature-file (not binding-role) removal has no bindings to purge, but the delta is
+        // still announced so its open buffers are reconciled.
         _ = _mediator.Received(1).Publish(
-            Arg.Is<BindingRegistryPatchedNotification>(n => n.Project == project),
+            Arg.Is<ProjectMembershipDeltaAppliedNotification>(n =>
+                n.Project == project && n.RemovedBindingPaths.Count == 0),
             Arg.Any<CancellationToken>());
     }
 

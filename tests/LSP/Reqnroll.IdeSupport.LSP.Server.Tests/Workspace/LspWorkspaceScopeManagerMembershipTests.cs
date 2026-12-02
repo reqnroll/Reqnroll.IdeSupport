@@ -46,10 +46,7 @@ public class LspWorkspaceScopeManagerMembershipTests : IAsyncLifetime
     private Task WaitForPublishAsync(TimeSpan? timeout = null) => WaitForPublishAsync(atLeast: 1, timeout);
 
     /// <summary>
-    /// Overload for a delta that removes a binding-role file: that path publishes
-    /// two notifications in sequence (ProjectBindingFilesRemovedNotification then
-    /// BindingRegistryPatchedNotification) within the same background continuation, so a poll
-    /// landing between them would otherwise see only the first.
+    /// Waits until at least <paramref name="atLeast"/> publishes have been received.
     /// </summary>
     private async Task WaitForPublishAsync(int atLeast, TimeSpan? timeout = null)
     {
@@ -676,7 +673,7 @@ public class LspWorkspaceScopeManagerMembershipTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Delta_after_baseline_publishes_a_BindingRegistryPatchedNotification()
+    public async Task Delta_after_baseline_publishes_a_ProjectMembershipDeltaAppliedNotification()
     {
         // A Solution Explorer rename's delta typically arrives
         // just after the client's didClose/didOpen for the new URI, so the file's first
@@ -700,7 +697,7 @@ public class LspWorkspaceScopeManagerMembershipTests : IAsyncLifetime
         await WaitForPublishAsync();
 
         _ = _mediator.Received(1).Publish(
-            Arg.Any<BindingRegistryPatchedNotification>(),
+            Arg.Any<ProjectMembershipDeltaAppliedNotification>(),
             Arg.Any<CancellationToken>());
     }
 
@@ -724,12 +721,10 @@ public class LspWorkspaceScopeManagerMembershipTests : IAsyncLifetime
             DeltaParams(p.ProjectFile, p.TargetFrameworkMoniker,
                 (stepsFile, ProjectFileRole.Binding, false)),
             CancellationToken.None);
-        // This delta publishes ProjectBindingFilesRemovedNotification then
-        // BindingRegistryPatchedNotification in sequence.
-        await WaitForPublishAsync(atLeast: 2);
+        await WaitForPublishAsync();
 
         _ = _mediator.Received(1).Publish(
-            Arg.Is<ProjectBindingFilesRemovedNotification>(n => n.Paths.Contains(stepsFile)),
+            Arg.Is<ProjectMembershipDeltaAppliedNotification>(n => n.RemovedBindingPaths.Contains(stepsFile)),
             Arg.Any<CancellationToken>());
     }
 
@@ -755,12 +750,11 @@ public class LspWorkspaceScopeManagerMembershipTests : IAsyncLifetime
             CancellationToken.None);
         await WaitForPublishAsync();
 
-        // A feature-file (not binding-role) removal must not trigger the binding-files-removed
-        // signal at all, though the delta's Patched notification still fires.
-        _ = _mediator.DidNotReceive().Publish(
-            Arg.Any<ProjectBindingFilesRemovedNotification>(), Arg.Any<CancellationToken>());
+        // A feature-file (not binding-role) removal has no bindings to purge, but the delta is
+        // still announced so its open buffers are reconciled.
         _ = _mediator.Received(1).Publish(
-            Arg.Any<BindingRegistryPatchedNotification>(), Arg.Any<CancellationToken>());
+            Arg.Is<ProjectMembershipDeltaAppliedNotification>(n => n.RemovedBindingPaths.Count == 0),
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]

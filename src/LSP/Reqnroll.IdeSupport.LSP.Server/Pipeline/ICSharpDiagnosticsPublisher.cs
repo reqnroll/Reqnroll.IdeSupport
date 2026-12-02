@@ -7,9 +7,9 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// validation errors, reading the current binding registry via
 /// <see cref="Registry.IProjectBindingRegistryLookup"/>. The sole caller is
 /// <see cref="CSharpDiagnosticsRegistryChangedHandler"/>, on every registry-change event
-/// (<see cref="BindingRegistryReplacedNotification"/>,
-/// <see cref="BindingRegistryPatchedNotification"/>, or
-/// <see cref="ProjectBindingFilesRemovedNotification"/>) — which fires for both a live doc-sync edit
+/// (<see cref="BindingRegistryReplacedNotification"/> or
+/// <see cref="BindingRegistryPatchedNotification"/>) and on every applied membership delta
+/// (<see cref="ProjectMembershipDeltaAppliedNotification"/>) — which fires for both a live doc-sync edit
 /// (<c>ConnectorBindingRegistryProvider.ApplyRoslynFileUpdateAsync</c>'s notify-gate,
 /// <see cref="Bindings.ProjectBindingRegistry.HasExpressionChanges"/>/<c>HasHookChanges</c>,
 /// includes <c>Error</c> so a validity-only edit like removing <c>static</c> is covered even

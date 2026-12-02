@@ -66,8 +66,8 @@ internal sealed class MembershipIndex
             // A binding-role file removed from the project (e.g. the user deletes a .cs
             // step-definition file) must also have its stale entries purged from the project's
             // binding registry -- otherwise the step keeps showing as bound until the next full
-            // build. The membership index alone doesn't drive matching; the registry
-            // does, so BindingRegistryChangedHandler is handed the removed paths to reconcile.
+            // build. The membership index alone doesn't drive matching; the registry does, so the
+            // removed paths travel with the notification for its handler to purge.
             var removedBindingPaths = parameters.Files
                 .Where(entry => !entry.Added && entry.Role == ProjectFileRole.Binding)
                 .Select(entry => entry.Path)
@@ -88,27 +88,10 @@ internal sealed class MembershipIndex
                 // background continuation deliberately outlives. Forwarding it would let the
                 // publish get silently cancelled the moment the request completes -- before the
                 // backgrounded work even runs -- defeating the notification entirely.
-                //
-                // Two notifications, not one: a delta always needs the re-attribution
-                // reparse (BindingRegistryPatchedNotification) described above, and additionally
-                // needs the binding-file purge (ProjectBindingFilesRemovedNotification) only when
-                // this delta actually removed binding-role files. Awaited in this order within the
-                // one background continuation so the purge completes before the reparse it
-                // precedes.
                 FireAndForgetExtensions.FireAndForget(
-                    async () =>
-                    {
-                        if (removedBindingPaths.Count > 0)
-                        {
-                            await _mediator.Publish(
-                                new ProjectBindingFilesRemovedNotification(deltaProject, removedBindingPaths),
-                                CancellationToken.None).ConfigureAwait(false);
-                        }
-
-                        await _mediator.Publish(
-                            new BindingRegistryPatchedNotification(deltaProject),
-                            CancellationToken.None).ConfigureAwait(false);
-                    },
+                    () => _mediator.Publish(
+                        new ProjectMembershipDeltaAppliedNotification(deltaProject, removedBindingPaths),
+                        CancellationToken.None),
                     _logger, nameof(HandleProjectFilesAsync));
             }
             return;
