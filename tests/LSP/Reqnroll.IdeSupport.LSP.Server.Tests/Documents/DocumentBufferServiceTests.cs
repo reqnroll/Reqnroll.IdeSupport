@@ -187,6 +187,51 @@ public class DocumentBufferServiceTests
         sut.TryGet(upper, out _).Should().BeFalse();
     }
 
+    // ── One buffer per file, whatever the URI spelling ───────────────────────
+
+    [Theory]
+    [InlineData("file:///c%3A/workspace/test.feature", "file:///C:/workspace/test.feature")] // VS Code vs others
+    [InlineData("file:///c:/workspace/test.feature", "file:///C:/workspace/test.feature")]
+    [InlineData("file:///C:/workspace/sub/../test.feature", "file:///C:/workspace/test.feature")]
+    public void Different_spellings_of_one_file_uri_share_a_buffer(string first, string second)
+    {
+        var sut = CreateSut();
+        sut.Update(DocumentUri.From(first), 1, "Feature: X\n");
+
+        sut.TryGet(DocumentUri.From(second), out var buffer).Should().BeTrue();
+        buffer!.Text.Should().Be("Feature: X\n");
+
+        sut.Remove(DocumentUri.From(second));
+        sut.TryGet(DocumentUri.From(first), out _).Should().BeFalse();
+        sut.All.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Buffer_keeps_the_uri_of_the_latest_update()
+    {
+        // The key decides identity; the URI handed back to a client is the one a client last sent.
+        var sut = CreateSut();
+        var encoded = DocumentUri.From("file:///c%3A/workspace/test.feature");
+        var plain = DocumentUri.From("file:///C:/workspace/test.feature");
+
+        sut.Update(plain, 1, "old", generation: 1);
+        sut.Update(encoded, 2, "new", generation: 2);
+
+        sut.All.Should().ContainSingle().Which.Uri.Should().Be(encoded);
+    }
+
+    [Fact]
+    public void Untitled_document_does_not_share_a_buffer_with_a_file()
+    {
+        var sut = CreateSut();
+        sut.Update(DocumentUri.From("untitled:Untitled-1"), 1, "scratch");
+        sut.Update(DocumentUri.FromFileSystemPath(@"C:\workspace\Untitled-1"), 1, "file");
+
+        sut.All.Should().HaveCount(2);
+        sut.TryGet(DocumentUri.From("untitled:Untitled-1"), out var buffer).Should().BeTrue();
+        buffer!.Text.Should().Be("scratch");
+    }
+
     // ── DocumentBuffer identity ───────────────────────────────────────────────
 
     [Fact]
