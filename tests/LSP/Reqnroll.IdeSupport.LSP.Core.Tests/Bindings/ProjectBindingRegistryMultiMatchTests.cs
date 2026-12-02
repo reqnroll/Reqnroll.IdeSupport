@@ -79,6 +79,50 @@ public class ProjectBindingRegistryMultiMatchTests : ProjectBindingRegistryTests
         result.Items.All(r => r.Type == MatchResultType.Defined).Should().BeTrue();
     }
 
+    [Fact]
+    public void Merges_value_equal_implementations_matched_across_Background_contexts()
+    {
+        // Two distinct but value-equal implementation instances for the same method, as when
+        // separately discovered bindings (connector-imported and Roslyn-parsed) coexist. Each
+        // binding is scoped to one tag, so each background context matches exactly one of them.
+        _stepDefinitionBindings.Add(CreateBindingWithOwnImplementation("my step", "@scenariotag"));
+        _stepDefinitionBindings.Add(CreateBindingWithOwnImplementation("my step", "@outlinetag"));
+        _stepDefinitionBindings[0].Implementation.Should().NotBeSameAs(_stepDefinitionBindings[1].Implementation);
+        var sut = CreateSut();
+
+        var result = sut.MatchStep(CreateStep(text: "my step"),
+            CreateBackgroundContext(scenarioTags: new[] {"@scenariotag"}, scenarioOutlineTags: new[] {"@outlinetag"}));
+
+        result.Items.Should().ContainSingle()
+            .Which.Type.Should().Be(MatchResultType.Defined);
+    }
+
+    [Fact]
+    public void Merges_shared_implementation_matched_across_Background_contexts()
+    {
+        // Same shape as above, but the two bindings share one implementation instance, as a
+        // single discovery pass produces for a method with several step attributes.
+        _stepDefinitionBindings.Add(CreateStepDefinitionBinding("my step", scope: CreateTagScope("@scenariotag"),
+            methodName: "MyClass.MyMethod"));
+        _stepDefinitionBindings.Add(CreateStepDefinitionBinding("my step", scope: CreateTagScope("@outlinetag"),
+            methodName: "MyClass.MyMethod"));
+        var sut = CreateSut();
+
+        var result = sut.MatchStep(CreateStep(text: "my step"),
+            CreateBackgroundContext(scenarioTags: new[] {"@scenariotag"}, scenarioOutlineTags: new[] {"@outlinetag"}));
+
+        result.Items.Should().ContainSingle()
+            .Which.Type.Should().Be(MatchResultType.Defined);
+    }
+
+    private ProjectStepDefinitionBinding CreateBindingWithOwnImplementation(string regex, string scopeTag)
+    {
+        var implementation = new ProjectBindingImplementation("MyClass.MyMethod", null,
+            new SourceLocation("MyClass.cs", 2, 5));
+        return new ProjectStepDefinitionBinding(ScenarioBlock.Given, new Regex("^" + regex + "$"),
+            CreateTagScope(scopeTag), implementation, specifiedExpression: regex);
+    }
+
     // Some with binding/parameter errors => err,list
 
     [Fact]

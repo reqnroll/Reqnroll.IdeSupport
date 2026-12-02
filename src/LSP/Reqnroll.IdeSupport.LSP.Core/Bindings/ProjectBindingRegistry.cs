@@ -141,7 +141,10 @@ public record ProjectBindingRegistry
 
     private IEnumerable<MatchResultItem> MergeSingularMatchResults(IEnumerable<MatchResultItem> results)
     {
-        foreach (var implGroup in results.GroupBy(r => r.MatchedStepDefinition.Implementation))
+        // Value equality, matching HandleScopeOverloads: separately discovered bindings for one
+        // method carry distinct but equal implementation instances and must merge into one item.
+        foreach (var implGroup in results.GroupBy(r => r.MatchedStepDefinition.Implementation,
+                     _equalityComparerForProjectBindingImplementations))
             // yielding the first with error or just the first if there were no errors
             yield return implGroup.FirstOrDefault(mri => mri.HasErrors) ?? implGroup.First();
     }
