@@ -302,4 +302,5 @@ detecting it would mean resolving constants from source, which Roslyn discovery 
 | Parser, scope normalizer, importer, scope parity (`ScopeParityTests`) | `tests/LSP/Reqnroll.IdeSupport.LSP.Core.Tests/Bindings`, plus `…LSP.Connector.Tests` |
 | Discovery service, routing, gating, provider | `tests/LSP/Reqnroll.IdeSupport.LSP.Server.Tests/Discovery` |
 | Roslyn and reflection end to end through a simulated client | `tests/LSP/Reqnroll.IdeSupport.LSP.Server.Specs/Features/Discovery`, using `…Specs.BindingsFixture` |
+| Connector for each kind of target framework (net481, net8.0, net10.0), and a multi-targeted project announced with one framework and then another | `…Specs/Features/Discovery/TargetFrameworkDiscovery.feature`, using the fixture's build for each framework |
 | External binding assemblies (DLL by path, NuGet package) | `…Specs/Features/Navigation/ExternalBindingNavigation.feature`, using `…Specs.ExternalBindingsFixture` |

@@ -4,15 +4,28 @@
        specs.  It is built (with the solution) into a normal class library with its dependencies
        (Reqnroll.dll + deps.json) so the out-of-process connector can load and reflect it exactly
        as it would a user's test assembly. It is NOT referenced by the specs host as a dependency;
-       the specs locate its output by path. -->
+       the specs locate its output by path.
+       It targets a .NET Framework, an older .NET and the current .NET, so the specs can run
+       discovery against each output and against a project that targets several frameworks. -->
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFrameworks>net481;net8.0;net10.0</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
     <IsTestProject>false</IsTestProject>
     <!-- Keep the assembly name stable and discoverable. -->
     <AssemblyName>ReqnrollBindingsFixture</AssemblyName>
+  </PropertyGroup>
+
+  <!-- A .NET Framework test project gets binding redirects in <assembly>.dll.config from
+       Microsoft.NET.Test.Sdk, and the .NET Framework connector loads the assembly with that
+       config. Without them Reqnroll, compiled against System.Text.Json 8.0.0.0, cannot load the
+       newer System.Text.Json its package resolves to. TargetFramework is tested here because
+       TargetFrameworkIdentifier is not yet set when the project body is evaluated. -->
+  <PropertyGroup Condition="$(TargetFramework.StartsWith('net4'))">
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
   </PropertyGroup>
 
   <ItemGroup>
