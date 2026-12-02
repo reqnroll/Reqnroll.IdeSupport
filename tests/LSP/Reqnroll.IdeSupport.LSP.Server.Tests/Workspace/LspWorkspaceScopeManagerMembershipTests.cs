@@ -600,7 +600,7 @@ public class LspWorkspaceScopeManagerMembershipTests : IAsyncLifetime
     // ── MediatR publish ───────────────────────────────────────────────────────
 
     [Fact]
-    public async Task Baseline_publishes_BindingRegistryReplacedNotification_when_project_is_loaded()
+    public async Task Baseline_publishes_ProjectMembershipBaselineReceivedNotification_when_project_is_loaded()
     {
         var p = ProjectParams();
         await _sut.HandleProjectLoadedAsync(p, CancellationToken.None);
@@ -613,7 +613,7 @@ public class LspWorkspaceScopeManagerMembershipTests : IAsyncLifetime
         await WaitForPublishAsync();
 
         _ = _mediator.Received(1).Publish(
-            Arg.Any<BindingRegistryReplacedNotification>(),
+            Arg.Any<ProjectMembershipBaselineReceivedNotification>(),
             Arg.Any<CancellationToken>());
     }
 
@@ -654,7 +654,7 @@ public class LspWorkspaceScopeManagerMembershipTests : IAsyncLifetime
         await WaitForPublishAsync();
 
         _ = _mediator.Received(1).Publish(
-            Arg.Any<BindingRegistryReplacedNotification>(),
+            Arg.Any<ProjectMembershipBaselineReceivedNotification>(),
             Arg.Any<CancellationToken>());
     }
 

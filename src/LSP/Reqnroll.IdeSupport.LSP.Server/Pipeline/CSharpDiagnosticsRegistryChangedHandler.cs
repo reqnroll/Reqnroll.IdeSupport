@@ -7,7 +7,7 @@ using Reqnroll.IdeSupport.LSP.Core.Workspace;
 namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 
 /// <summary>
-/// Handles the binding-registry-change events and applied membership deltas by re-pushing binding-validation
+/// Handles the binding-registry-change events and membership baselines and deltas by re-pushing binding-validation
 /// diagnostics for every currently-open <c>.cs</c> file owned by the affected
 /// project. This is the sole trigger for <c>.cs</c> diagnostics — see
 /// <see cref="ICSharpDiagnosticsPublisher"/>'s remarks for the two cases folded into this one
@@ -36,6 +36,7 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// </remarks>
 public sealed class CSharpDiagnosticsRegistryChangedHandler :
     INotificationHandler<BindingRegistryReplacedNotification>,
+    INotificationHandler<ProjectMembershipBaselineReceivedNotification>,
     INotificationHandler<BindingRegistryPatchedNotification>,
     INotificationHandler<ProjectMembershipDeltaAppliedNotification>
 {
@@ -56,6 +57,10 @@ public sealed class CSharpDiagnosticsRegistryChangedHandler :
 
     /// <summary>Re-pushes diagnostics for every open .cs file owned by the affected project.</summary>
     public Task Handle(BindingRegistryReplacedNotification notification, CancellationToken cancellationToken)
+        => RepublishForProjectAsync(notification.Project, cancellationToken);
+
+    /// <summary>Re-pushes diagnostics for every open .cs file owned by the affected project.</summary>
+    public Task Handle(ProjectMembershipBaselineReceivedNotification notification, CancellationToken cancellationToken)
         => RepublishForProjectAsync(notification.Project, cancellationToken);
 
     /// <summary>Re-pushes diagnostics for every open .cs file owned by the affected project.</summary>

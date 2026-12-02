@@ -127,7 +127,7 @@ internal sealed class MembershipIndex
             $"[Membership] Baseline received for '{parameters.ProjectFile}' " +
             $"[{parameters.TargetFrameworkMoniker}]: {parameters.Files.Length} file(s).");
 
-        // Trigger a full re-scan for the project so diagnostics reflect the new index.
+        // Announce the baseline so everything derived with incomplete ownership is redone.
         var project = _findProjectByKey(key);
         if (project is not null)
         {
@@ -135,7 +135,7 @@ internal sealed class MembershipIndex
             // the Publish Task would not actually defer it off this call stack.
             // CancellationToken.None -- see the delta branch above for why.
             FireAndForgetExtensions.FireAndForget(
-                () => _mediator.Publish(new BindingRegistryReplacedNotification(project), CancellationToken.None),
+                () => _mediator.Publish(new ProjectMembershipBaselineReceivedNotification(project), CancellationToken.None),
                 _logger, nameof(HandleProjectFilesAsync));
         }
         else

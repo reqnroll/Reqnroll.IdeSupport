@@ -5,9 +5,8 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 
 /// <summary>
 /// Published when a project's <see cref="Reqnroll.IdeSupport.LSP.Core.Bindings.ProjectBindingRegistry"/>
-/// is replaced wholesale — a full connector discovery run (startup or post-build), a deferred
-/// full re-scan firing once a project's membership baseline and its <c>reqnroll/projectLoaded</c>
-/// registration have both arrived, or the membership index's own baseline arriving.
+/// is replaced wholesale by a full connector discovery run (startup or post-build). Published only by
+/// <see cref="Registry.BindingRegistryProviderRouter"/>.
 /// </summary>
 /// <remarks>
 /// <para>

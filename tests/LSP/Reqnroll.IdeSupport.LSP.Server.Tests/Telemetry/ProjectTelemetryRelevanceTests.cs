@@ -141,7 +141,7 @@ public class ProjectTelemetryRelevanceTests : IDisposable
 
         await SendBaselineAsync("Calculator.feature");
         // Stands in for ProjectTelemetryRelevanceHandler: the baseline publishes
-        // BindingRegistryReplacedNotification, which this test's substitute mediator swallows.
+        // ProjectMembershipBaselineReceivedNotification, which this test's substitute mediator swallows.
         _sut.Evaluate(project).Should().Be(ProjectTelemetryState.Yes);
 
         _telemetry.Received(1).SendEvent(

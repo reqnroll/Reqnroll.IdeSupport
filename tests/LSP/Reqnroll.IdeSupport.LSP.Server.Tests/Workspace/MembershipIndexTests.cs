@@ -17,7 +17,7 @@ namespace Reqnroll.IdeSupport.LSP.Server.Tests.Workspace;
 /// manager wires the index in correctly (folder-prefix fallback, workspace-scope Pending/Unowned
 /// classification); these confirm the index's own bookkeeping (baseline/delta application,
 /// path-key normalisation, the deferred-rescan flag, and the exact shape of the published
-/// notifications (<see cref="BindingRegistryReplacedNotification"/>,
+/// notifications (<see cref="ProjectMembershipBaselineReceivedNotification"/>,
 /// <see cref="ProjectMembershipDeltaAppliedNotification"/>) without those extra moving parts.
 /// </para>
 /// </summary>
@@ -434,7 +434,7 @@ public class MembershipIndexTests
         await WaitForPublishAsync();
 
         _ = _mediator.Received(1).Publish(
-            Arg.Is<BindingRegistryReplacedNotification>(n => n.Project == project),
+            Arg.Is<ProjectMembershipBaselineReceivedNotification>(n => n.Project == project),
             Arg.Any<CancellationToken>());
     }
 
