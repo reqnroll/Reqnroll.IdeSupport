@@ -4,7 +4,8 @@
   "description": "[Preview] Support for Reqnroll & Gherkin — syntax highlighting, navigation, completion, and more.",
   "version": "2026.3.99999",
   "publisher": "Reqnroll",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
+  "preview": true,
   "icon": "media/icon.png",
   "galleryBanner": {
     "color": "#c4d600",
