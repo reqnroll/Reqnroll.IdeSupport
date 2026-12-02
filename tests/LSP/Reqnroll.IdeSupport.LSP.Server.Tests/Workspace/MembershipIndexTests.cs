@@ -150,6 +150,25 @@ public class MembershipIndexTests
     }
 
     [Fact]
+    public async Task Project_path_or_tfm_with_different_casing_resolves_to_the_same_project_key()
+    {
+        var sut = CreateSut();
+        var project = MakeProject(@"C:\Proj\My.csproj");
+        Register(project);
+        var feature = @"C:\Proj\A.feature";
+
+        await sut.HandleProjectFilesAsync(
+            BaselineParams(@"c:\PROJ\my.CSPROJ", project.TargetFrameworkMoniker.ToUpperInvariant(),
+                (feature, ProjectFileRole.Feature)),
+            CancellationToken.None);
+
+        sut.HasBaselineForProject(project).Should().BeTrue();
+        sut.GetIndexedFeatureFiles(project).Should()
+            .ContainSingle().Which.Should().Be(MembershipIndex.NormaliseFilePath(feature));
+        sut.GetProjectsForUri(UriFor(feature)).Should().ContainSingle().Which.Should().BeSameAs(project);
+    }
+
+    [Fact]
     public void HasBaselineForProject_is_false_before_any_baseline()
     {
         var sut = CreateSut();

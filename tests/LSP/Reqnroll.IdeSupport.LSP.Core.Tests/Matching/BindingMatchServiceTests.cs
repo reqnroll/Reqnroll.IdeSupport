@@ -387,6 +387,86 @@ public class BindingMatchServiceTests
         sut.TryGet(new MatchSetKey(Uri,       OwnerB), out _).Should().BeTrue("OwnerB unaffected");
     }
 
+    // ── key casing: stores, lookups and sweeps agree ────────────────────────────
+
+    private static readonly ProjectOwner OwnerAOtherCase = new("c:/PROJ/a.CSPROJ", "NET8.0");
+    private const string UriOtherCase = "FILE:///C:/PROJ/FEATURE1.FEATURE";
+
+    [Fact]
+    public void TryGet_finds_a_set_stored_under_a_differently_cased_uri_and_owner()
+    {
+        var sut = new BindingMatchService(new DocumentGenerations(), Substitute.For<IIdeSupportLogger>());
+        var set = BuildSet(DefinedFeature, RegistryWith(GivenBinding("my step")), owner: OwnerA);
+        sut.Store(set);
+
+        sut.TryGet(new MatchSetKey(UriOtherCase, OwnerAOtherCase), out var found).Should().BeTrue();
+        found.Should().BeSameAs(set);
+    }
+
+    [Fact]
+    public void Store_under_a_different_casing_replaces_the_existing_entry_instead_of_adding_a_second()
+    {
+        var sut = new BindingMatchService(new DocumentGenerations(), Substitute.For<IIdeSupportLogger>());
+        var reg = RegistryWith(GivenBinding("my step", file: "Steps.cs", line: 5));
+        sut.Store(BuildSet(DefinedFeature, reg, docUri: Uri, owner: OwnerA));
+        var second = BuildSet(DefinedFeature, reg, docUri: UriOtherCase, owner: OwnerAOtherCase);
+
+        sut.Store(second).Should().Be(StoreOutcome.Accepted);
+
+        sut.GetAll().Should().ContainSingle().Which.Should().BeSameAs(second);
+        sut.FindUsages(new SourceLocation("Steps.cs", 5, 1)).Should().ContainSingle();
+        sut.AuditIndexConsistency().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Store_with_known_owner_evicts_an_Unknown_placeholder_stored_under_a_different_uri_casing()
+    {
+        var sut = new BindingMatchService(new DocumentGenerations(), Substitute.For<IIdeSupportLogger>());
+        var reg = RegistryWith(GivenBinding("my step"));
+        sut.Store(BuildSet(DefinedFeature, reg, docUri: Uri));
+
+        sut.Store(BuildSet(DefinedFeature, reg, docUri: UriOtherCase, owner: OwnerA));
+
+        sut.TryGet(MatchSetKey.ForUnknownProject(Uri), out _).Should().BeFalse();
+        sut.GetAll().Should().ContainSingle();
+    }
+
+    [Fact]
+    public void InvalidateAllForDocument_with_a_different_uri_casing_removes_the_stored_set()
+    {
+        var sut = new BindingMatchService(new DocumentGenerations(), Substitute.For<IIdeSupportLogger>());
+        sut.Store(BuildSet(DefinedFeature, RegistryWith(GivenBinding("my step")), owner: OwnerA));
+
+        sut.InvalidateAllForDocument(UriOtherCase);
+
+        sut.TryGet(new MatchSetKey(Uri, OwnerA), out _).Should().BeFalse();
+        sut.TryGet(new MatchSetKey(UriOtherCase, OwnerAOtherCase), out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void InvalidateAllForProject_with_a_different_owner_casing_removes_the_stored_set()
+    {
+        var sut = new BindingMatchService(new DocumentGenerations(), Substitute.For<IIdeSupportLogger>());
+        var reg = RegistryWith(GivenBinding("my step"));
+        sut.Store(BuildSet(DefinedFeature, reg, owner: OwnerA));
+        sut.Store(BuildSet(DefinedFeature, reg, owner: OwnerB));
+
+        sut.InvalidateAllForProject(OwnerAOtherCase);
+
+        sut.TryGet(new MatchSetKey(Uri, OwnerA), out _).Should().BeFalse();
+        sut.TryGet(new MatchSetKey(Uri, OwnerB), out _).Should().BeTrue("OwnerB unaffected");
+    }
+
+    [Fact]
+    public void FindUsages_project_filter_matches_an_owner_with_different_casing()
+    {
+        var sut = new BindingMatchService(new DocumentGenerations(), Substitute.For<IIdeSupportLogger>());
+        sut.Store(BuildSet(DefinedFeature, RegistryWith(GivenBinding("my step", file: "Steps.cs", line: 5)), owner: OwnerA));
+
+        sut.FindUsages(new SourceLocation("Steps.cs", 5, 1), new[] { OwnerAOtherCase }).Should().ContainSingle();
+        sut.FindUsages(new SourceLocation("Steps.cs", 5, 1), new[] { OwnerB }).Should().BeEmpty();
+    }
+
     // ── reverse index (FindUsages) ──────────────────────────────────────────────
 
     [Fact]
