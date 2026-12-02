@@ -117,7 +117,62 @@ Why the tiers differ, in one place:
 - **Custom messages** exist where no standard method expresses the feature (hooks, unused definitions) or the
   workflow needs more than the standard result (rename's ambiguous-binding picker, `findStepDefinitions`).
 
-## 7. Pitfalls and design decisions
+## 7. IDE-owned settings
+
+The server uses none of LSP's configuration messages: no `initializationOptions`, no `workspace/configuration`, no
+`workspace/didChangeConfiguration`. This is deliberate. No setting the server reads is one that a user changes in the
+IDE while the server is running. The decision is in [design-decisions.md](design-decisions.md), section 10.
+
+### 7.1 Where a setting belongs
+
+Decide the channel from what needs the value and when, not from where the user sets it.
+
+| Kind of setting | Channel | Today |
+|---|---|---|
+| Only the client acts on it | The IDE's own settings UI. The server never sees it | Telemetry consent, `reqnroll.testOutcomes.enabled`, inlay-hint and CodeVision toggles |
+| The server needs it before `initialize`, or before its services are built | Command-line flag or environment variable | `--ide`, `--client-session-id`, `--server-session-id`, `--log-level`, `--protocol-log-level`, `--trace`, `REQNROLLVS_DEBUG` |
+| It describes the editor at the time of a request | The request's own parameters | Tab size and insert-spaces in `FormattingOptions` |
+| The build or the Reqnroll runtime reads it too | A project file, read from disk by the server | `reqnroll.json` and the other configuration files, `.editorconfig` |
+| The server needs it, and the user changes it while the server runs | A `reqnroll` settings section (7.3) | None |
+
+The flags must stay flags. Logging and the OmniSharp logger's minimum level are fixed when the service container is
+built. That happens before the handshake, and Visual Studio pushes projects through its side channel before
+`initialize`. `--trace` is only the starting value, because `$/setTrace` already changes it at runtime. The other
+`REQNROLL_*` environment variables the server reads are developer and test hooks, not user settings, and are
+documented with the features that read them.
+
+Log verbosity is the only setting a user is expected to change, and each client exposes it in its own way: VS Code's
+`reqnroll.trace.server` and `reqnroll.protocolLogLevel` (read at launch; the descriptions tell the user to reload),
+`REQNROLLVS_DEBUG` in all three IDEs, and the build configuration in Visual Studio and the dev sandbox in Rider.
+
+### 7.2 What each client supports
+
+| | `initializationOptions` | `workspace/configuration` (server pulls) | `workspace/didChangeConfiguration` (client pushes) |
+|---|---|---|---|
+| VS Code | Supported: `LanguageClientOptions.initializationOptions` | Advertised (`configuration: true`) | Advertised with dynamic registration. Sent through `synchronize.configurationSection`, or as a manual notification |
+| Rider | Supported: override `createInitializationOptions()` | Advertised (`configuration: true`). Answered by overriding `getWorkspaceConfiguration(ConfigurationItem)` | Not advertised. The plugin can send it with `LspServer.sendNotification` |
+| Visual Studio | Supported: `LanguageServerOptions.InitializationOptions` (VS.Extensibility), unused today. An interceptor on `LspInterceptingPipe` can also add it to `initialize` | Not advertised. An interceptor can consume the server's request and answer it | Advertised with dynamic registration. VS was never seen sending one; an interceptor can inject it |
+
+Sources: the `initialize` requests in the Visual Studio and VS Code inspector logs (November 2026), and the bytecode of
+`intellij.platform.lsp.jar` in Rider 2026.3 (`LspClientDescriptor`, and the default client capabilities), and the
+VS.Extensibility 17.14 reference for `LanguageServerOptions`. Check them
+again before relying on them; client defaults change between releases.
+
+Visual Studio is not the limiting client. Every message passes through `LspInterceptingPipe`, so the extension can
+add, answer or inject any of these messages without VS's cooperation.
+
+### 7.3 If a runtime setting is needed
+
+Use one `reqnroll` section with the same schema in every client, each client mapping its own settings UI onto it. The
+client sends the section in `initializationOptions` and pushes the whole section again in the `settings` member of
+`workspace/didChangeConfiguration` when it changes. All three clients can do that today, Visual Studio through an
+interceptor. Do not make the server depend on `workspace/configuration`: Visual Studio would need an interceptor to
+answer it, and a push carries the same information without a round trip.
+
+Project configuration files stay out of this section. The Reqnroll generator and runtime read them from disk too, so
+each client parsing and pushing them would duplicate the loaders in three languages.
+
+## 8. Pitfalls and design decisions
 
 1. **Do not move IDE conditionals into handlers.** Put a client quirk in `IdeBehaviours`, so handlers branch on a
    named behaviour. See [server-protocol.md](server-protocol.md).
@@ -129,7 +184,7 @@ Why the tiers differ, in one place:
 4. **Keep a client's custom code to the minimum the platform forces.** Client-side logic is the hardest to test
    automatically; push behaviour into the server where it can be specified with `.feature` specs.
 
-## 8. Known limitations
+## 9. Known limitations
 
 - Visual Studio does not advertise rename change annotations, so renames apply silently where VS Code and Rider show a
   grouped preview.
@@ -137,7 +192,7 @@ Why the tiers differ, in one place:
 - Rider has no Debug action for scenarios and no native Unit Tests window presence.
 - VS Code has no run affordance of its own.
 
-## 9. Testing
+## 10. Testing
 
 | Layer | Where |
 |---|---|
