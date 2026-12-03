@@ -21,8 +21,9 @@
 # run, so repeated runs update the same pull request instead of opening new ones. Commits pushed to that
 # branch by hand are lost on the next run: make fixes here instead.
 #
-# Needs the REQNROLL_DOCS_TOKEN secret: a token with Contents and Pull requests read/write access to
-# reqnroll/Reqnroll. A dry run needs no token. See docs/site/README.md#publishing-to-docsreqnrollnet.
+# Needs the REQNROLL_DOCS_TOKEN secret: a personal access token with Contents and Pull requests read/write
+# access to reqnroll/Reqnroll. The commit is made as the token's owner, the same account that pushes it and
+# opens the pull request. A dry run needs no token. See docs/site/README.md#publishing-to-docsreqnrollnet.
 # ---------------------------------------------------------------------------
 name: Publish docs
 
@@ -51,15 +52,30 @@ jobs:
     name: Publish to reqnroll/Reqnroll
     runs-on: ubuntu-latest
     steps:
+      # Also sets the commit author and committer to the token's owner, so the commit, the push and the pull
+      # request all show the same account. The address is that account's GitHub no-reply email.
       - name: Check token
         if: ${{ !inputs.dry-run }}
         env:
-          TOKEN: ${{ secrets.REQNROLL_DOCS_TOKEN }}
+          GH_TOKEN: ${{ secrets.REQNROLL_DOCS_TOKEN }}
         run: |
-          if [ -z "$TOKEN" ]; then
-            echo "::error::The REQNROLL_DOCS_TOKEN secret is not set. Add a token with Contents and Pull requests read/write access to $TARGET_REPO, or run a dry run."
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::The REQNROLL_DOCS_TOKEN secret is not set. Add a personal access token with Contents and Pull requests read/write access to $TARGET_REPO, or run a dry run."
             exit 1
           fi
+          if ! OWNER=$(gh api user --jq '[.login, (.id | tostring), (.name // .login)] | join("\t")'); then
+            echo "::error::Could not read the account that owns REQNROLL_DOCS_TOKEN (GET /user failed). Use a personal access token, not a GitHub App installation token."
+            exit 1
+          fi
+          IFS=$'\t' read -r LOGIN ID NAME <<< "$OWNER"
+          EMAIL="$ID+$LOGIN@users.noreply.github.com"
+          echo "Commits will be made as $NAME <$EMAIL>"
+          {
+            echo "GIT_AUTHOR_NAME=$NAME"
+            echo "GIT_AUTHOR_EMAIL=$EMAIL"
+            echo "GIT_COMMITTER_NAME=$NAME"
+            echo "GIT_COMMITTER_EMAIL=$EMAIL"
+          } >> "$GITHUB_ENV"
 
       - name: Checkout docs source
         uses: actions/checkout@v7
@@ -116,8 +132,6 @@ jobs:
         run: |
           SOURCE_URL="$GITHUB_SERVER_URL/$SOURCE_REPO/tree/$GITHUB_SHA/docs/site/ide-support"
 
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -c "$SYNC_BRANCH"
           git commit -q -F - <<EOF
           Docs: update Reqnroll IDE Support section from $SOURCE_REPO

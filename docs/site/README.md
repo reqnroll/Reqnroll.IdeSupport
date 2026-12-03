@@ -88,9 +88,13 @@ Things to know:
   treats warnings as errors; a local `make html` does not. Check the local build's warnings (or
   run `sphinx-build -M html . _build --fail-on-warning`) before publishing.
 - **Token.** The workflow uses the `REQNROLL_DOCS_TOKEN` repository secret: a
-  token (fine-grained personal access token, or a GitHub App installation
-  token) with **Contents** and **Pull requests** read/write access to
-  `reqnroll/Reqnroll`. A dry run does not need it.
+  personal access token (fine-grained is best) with **Contents** and **Pull
+  requests** read/write access to `reqnroll/Reqnroll`. The sync commit is
+  made as the token's owner, with that account's GitHub no-reply email, so
+  the commit, the push and the pull request all show the same account. A
+  GitHub App installation token does not work: it cannot be stored as a
+  secret (it expires after an hour) and has no user to commit as. A dry run
+  does not need a token.
 
 ## Media (screenshots / gifs)
 
