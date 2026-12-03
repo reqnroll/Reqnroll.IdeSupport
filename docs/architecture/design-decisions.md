@@ -153,7 +153,7 @@ The rules:
   `ProjectStepDefinitionBinding` and `StepBindingMatch`. Sets, `Distinct` and the reverse indexes rely on reference
   equality for these; a record would silently merge distinct instances that happen to be equal.
 - **Domain-specific equality:** a class whose `Equals(object)` and `GetHashCode` (and `IEquatable<T>`, if it has
-  one) are written together. For example, `SourceLocation` compares paths case-insensitively after normalizing them,
+  one) are written together. For example, `SourceLocation` compares its file by `FileKey`,
   and `GherkinRange` compares its snapshot by reference. Seal such classes, so a subclass cannot break symmetry.
 - **No mutable state in a record.** A record that holds a mutable collection or a settable member is a class in
   disguise: `with` shares the mutable parts between the copy and the original.
