@@ -12,6 +12,13 @@
            release), with issue numbers turned into links and the contributors of each version listed
            at its end. Writes to -OutputPath, or to the output when left out.
 
+    Release
+           Rolls the changelog for a release, as the first step of a release run of ci.yml: [Unreleased]
+           becomes [-Version] - -Date (today in UTC when left out) under a new empty [Unreleased], and the
+           links compare the previous tag with -Tag. Fails, writing nothing, when [Unreleased] is empty,
+           when -Version is already listed or when the file breaks the format. Writes to -OutputPath, or
+           over -Path when left out.
+
     Works in Windows PowerShell 5.1 and in PowerShell 7.
 
 .EXAMPLE
@@ -22,11 +29,14 @@
 
 .EXAMPLE
     ./tools/Changelog.ps1 Export -Ide Rider -Version Latest
+
+.EXAMPLE
+    ./tools/Changelog.ps1 Release -Version 2026.3 -Tag v2026.3.1910 -OutputPath release/CHANGELOG.md
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('Test', 'Export')]
+    [ValidateSet('Test', 'Export', 'Release')]
     [string] $Command,
 
     [string] $Path,
@@ -36,6 +46,10 @@ param(
 
     [string] $Version,
 
+    [string] $Tag,
+
+    [string] $Date,
+
     [string] $OutputPath
 )
 
@@ -43,6 +57,15 @@ $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 does not set $PSScriptRoot yet while it binds parameter defaults.
 if (-not $Path) { $Path = Join-Path (Split-Path -Parent $PSScriptRoot) 'CHANGELOG.md' }
 Import-Module (Join-Path $PSScriptRoot 'Changelog/Changelog.psm1') -Force
+
+function Write-Utf8File([string] $Target, [string] $Content) {
+    $full = $Target
+    if (-not [System.IO.Path]::IsPathRooted($full)) { $full = Join-Path (Get-Location).ProviderPath $full }
+    $full = [System.IO.Path]::GetFullPath($full)
+    $folder = Split-Path -Parent $full
+    if (-not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder | Out-Null }
+    [System.IO.File]::WriteAllText($full, $Content, (New-Object System.Text.UTF8Encoding $false))
+}
 
 switch ($Command) {
     'Test' {
@@ -68,16 +91,18 @@ switch ($Command) {
         if ($Ide) { $exportArgs.Ide = $Ide }
         if ($Version) { $exportArgs.Version = $Version }
         $notes = Export-Changelog @exportArgs
-        if ($OutputPath) {
-            $full = $OutputPath
-            if (-not [System.IO.Path]::IsPathRooted($full)) { $full = Join-Path (Get-Location).ProviderPath $full }
-            $full = [System.IO.Path]::GetFullPath($full)
-            $folder = Split-Path -Parent $full
-            if (-not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder | Out-Null }
-            [System.IO.File]::WriteAllText($full, $notes, (New-Object System.Text.UTF8Encoding $false))
-        }
-        else {
-            $notes
-        }
+        if ($OutputPath) { Write-Utf8File $OutputPath $notes }
+        else { $notes }
+    }
+    'Release' {
+        if (-not $Version) { throw 'Release needs -Version, such as 2026.3.' }
+        if (-not $Tag) { throw 'Release needs -Tag, such as v2026.3.1910.' }
+        if (-not $Date) { $Date = [DateTime]::UtcNow.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture) }
+        $text = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).ProviderPath, [System.Text.Encoding]::UTF8)
+        $rolled = Update-ChangelogForRelease -Text $text -Version $Version -Tag $Tag -Date $Date
+        $target = $OutputPath
+        if (-not $target) { $target = $Path }
+        Write-Utf8File $target $rolled
+        Write-Host "Rolled [Unreleased] into [$Version] - $Date (tag $Tag): $target"
     }
 }

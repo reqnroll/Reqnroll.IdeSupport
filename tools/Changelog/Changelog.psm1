@@ -280,4 +280,73 @@ function Export-Changelog {
     $out.ToString()
 }
 
-Export-ModuleMember -Function ConvertFrom-Changelog, Test-Changelog, Export-Changelog
+function Update-ChangelogForRelease {
+    <#
+    .SYNOPSIS
+    Rolls the changelog for a release: [Unreleased] becomes [<Version>] - <Date>, under a new empty [Unreleased].
+    .DESCRIPTION
+    The [Unreleased] link must compare the previous release tag with HEAD (".../compare/<previous tag>...HEAD").
+    It is rewritten to compare <Tag> with HEAD, and [<Version>] gets a link comparing the previous tag with <Tag>.
+    Fails, changing nothing, when the changelog breaks the format, when [Unreleased] has no entries, when
+    [<Version>] is already listed, or when the result would break the format (for example, a version that is
+    not newer than the last release).
+    .PARAMETER Text
+    The changelog text.
+    .PARAMETER Version
+    The release's <year>.<number> version, such as 2026.3.
+    .PARAMETER Tag
+    The release's git tag: v<Version>.<build number>, such as v2026.3.1910.
+    .PARAMETER Date
+    The release date, YYYY-MM-DD.
+    .OUTPUTS
+    The rolled changelog text, with the line endings of the input.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $Text,
+        [Parameter(Mandatory)][string] $Version,
+        [Parameter(Mandatory)][string] $Tag,
+        [Parameter(Mandatory)][string] $Date
+    )
+
+    if ($Version -notmatch '^\d{4}\.\d+$') { throw "Version '$Version' must be <year>.<number>, for example 2026.3." }
+    if ($Tag -notmatch ('^v' + [regex]::Escape($Version) + '\.\d+$')) { throw "Tag '$Tag' must be v$Version.<build number>." }
+    if ($Date -notmatch '^\d{4}-\d{2}-\d{2}$') { throw "Date '$Date' must be YYYY-MM-DD." }
+
+    $changelog = ConvertFrom-Changelog -Text $Text
+    if ($changelog.Problems.Count -gt 0) {
+        $first = $changelog.Problems[0]
+        throw "The changelog is not valid ($($changelog.Problems.Count) problem(s)); line $($first.Line): $($first.Message) Run tools/Changelog.ps1 Test for the full list."
+    }
+    foreach ($v in $changelog.Versions) {
+        if ($v.Name -ceq $Version) { throw "Version [$Version] is already in the changelog." }
+    }
+    $unreleased = $changelog.Versions[0]
+    if ($unreleased.Sections.Count -eq 0 -and $unreleased.Intro.Count -eq 0) {
+        throw '[Unreleased] has no entries: there is nothing to release.'
+    }
+    $link = $changelog.LinkDefinitions['Unreleased']
+    if ($link.Url -notmatch '^(?<base>.+)/compare/(?<previous>[^/]+)\.\.\.HEAD$') {
+        throw "The [Unreleased] link must compare the previous release tag with HEAD (<repository>/compare/<tag>...HEAD), but is '$($link.Url)'."
+    }
+    $base = $Matches['base']; $previous = $Matches['previous']
+
+    $newline = "`n"
+    if ($Text.Contains("`r`n")) { $newline = "`r`n" }
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.AddRange([string[]]($Text -split '\r?\n'))
+    # Line numbers are 1-based. The link comes after the heading, so change it first: the heading's index stays put.
+    $lines[$link.Line - 1] = "[Unreleased]: $base/compare/$Tag...HEAD"
+    $lines.Insert($link.Line, "[$Version]: $base/compare/$previous...$Tag")
+    $lines.Insert($unreleased.Line, "## [$Version] - $Date")
+    $lines.Insert($unreleased.Line, '')
+
+    $result = $lines -join $newline
+    $problems = @((ConvertFrom-Changelog -Text $result).Problems)
+    if ($problems.Count -gt 0) {
+        throw "The rolled changelog would not be valid; line $($problems[0].Line): $($problems[0].Message)"
+    }
+    $result
+}
+
+Export-ModuleMember -Function ConvertFrom-Changelog, Test-Changelog, Export-Changelog, Update-ChangelogForRelease
