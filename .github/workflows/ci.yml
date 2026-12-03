@@ -233,7 +233,9 @@ jobs:
           REPOSITORY_VERSION: ${{ steps.repo.outputs.main_version }}
           RELEASE: ${{ steps.release.outputs.release }}
         run: |
-          ./tools/Versioning/Versioning.Tests.ps1
+          # A child process, so the tests' exit code is the one checked (a script run in-process sets it
+          # only when it calls exit, which the tests do only on failure).
+          pwsh -NoProfile -File ./tools/Versioning/Versioning.Tests.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Import-Module ./tools/Versioning/Versioning.psm1
           $today = [DateTime]::UtcNow.Date
