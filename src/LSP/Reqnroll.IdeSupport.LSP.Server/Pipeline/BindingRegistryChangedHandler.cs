@@ -157,18 +157,27 @@ public class BindingRegistryChangedHandler :
     /// <summary>
     /// Handles an applied membership delta: purges the bindings of the binding files it removed, then
     /// reconciles the project's feature files as for a patch, because the delta may have re-attributed an
-    /// already-open buffer to this project.
+    /// already-open buffer to this project. Projects that consumed the removed files' bindings are
+    /// purged too and reconciled the same way.
     /// </summary>
+    /// <remarks>
+    /// Each affected project is reconciled exactly once per delta, however many files it removed:
+    /// the purge raises no registry-change event of its own. Visual Studio never sends
+    /// <c>workspace/didChangeWatchedFiles</c> for a deleted binding file, so this is the removal
+    /// path VS relies on; <see cref="WatchedFilesHandler"/>'s deletion path covers the other clients.
+    /// </remarks>
     public async Task Handle(
         ProjectMembershipDeltaAppliedNotification notification,
         CancellationToken cancellationToken)
     {
+        IReadOnlyList<LspReqnrollProject> consumers = [];
         if (notification.RemovedBindingPaths.Count > 0)
         {
             var startTimestamp = Stopwatch.GetTimestamp();
             try
             {
-                await RemoveBindingFilesAsync(notification.Project, notification.RemovedBindingPaths, cancellationToken)
+                consumers = await _csharpDiscoveryService
+                    .RemoveFilesFromProjectAsync(notification.Project, notification.RemovedBindingPaths, cancellationToken)
                     .ConfigureAwait(false);
             }
             finally
@@ -176,48 +185,18 @@ public class BindingRegistryChangedHandler :
                 _recorder.Record(
                     InternalLspMethodNames.InternalBindingRegistryReconcile,
                     Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds,
-                    detail: $"removedFiles={notification.RemovedBindingPaths.Count}");
+                    detail: $"removedFiles={notification.RemovedBindingPaths.Count} consumers={consumers.Count}");
             }
         }
 
         await _featureFileReconciler.ReconcileIncrementallyAsync(notification.Project, cancellationToken)
             .ConfigureAwait(false);
-    }
 
-    /// <summary>
-    /// Purges the given binding-role <c>.cs</c> files from <paramref name="project"/>'s registry.
-    /// Called for files removed via a <c>reqnroll/projectFiles</c> delta -- e.g. the
-    /// user deletes a step-definition file in the IDE. Visual Studio never sends
-    /// <c>workspace/didChangeWatchedFiles</c> for this, so <see cref="WatchedFilesHandler"/>'s
-    /// deletion path (the one other place removal is wired up) never fires for it; this
-    /// project-files-driven removal is what actually reaches VS. Uses
-    /// <see cref="ICSharpBindingDiscoveryService.UpdateFromSourceForProjectAsync"/> (not
-    /// <c>RemoveFileAsync</c>) because the membership index has already dropped the file by the
-    /// time this runs, so owner-resolution would find nothing to remove; parsing empty text
-    /// against the already-known project replaces the file's stale entries with none.
-    /// </summary>
-    private async Task RemoveBindingFilesAsync(
-        LspReqnrollProject project,
-        IReadOnlyCollection<string> filePaths,
-        CancellationToken cancellationToken)
-    {
-        foreach (var filePath in filePaths)
+        foreach (var consumer in consumers)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                await _csharpDiscoveryService
-                    .UpdateFromSourceForProjectAsync(project, filePath, string.Empty, cancellationToken)
-                    .ConfigureAwait(false);
-                _logger.LogInfo(
-                    $"[Roslyn] Removed bindings for deleted file '{Path.GetFileName(filePath)}' " +
-                    $"from project '{project.ProjectName}'.");
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogWarning(
-                    $"RemoveBindingFilesAsync: failed to remove bindings for '{filePath}': {ex.Message}");
-            }
+            await _featureFileReconciler.ReconcileIncrementallyAsync(consumer, cancellationToken)
+                .ConfigureAwait(false);
         }
     }
 

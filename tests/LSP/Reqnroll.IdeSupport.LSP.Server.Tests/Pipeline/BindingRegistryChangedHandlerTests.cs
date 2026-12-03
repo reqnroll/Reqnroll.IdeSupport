@@ -70,6 +70,12 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             .Returns(Task.CompletedTask);
         // ParseAsync: NSubstitute returns Task.FromResult(null) by default — that is fine
         // since the handler discards the return value.
+
+        // Default: a binding-file purge affects no consuming project.
+        _csharpDiscovery
+            .RemoveFilesFromProjectAsync(
+                Arg.Any<LspReqnrollProject>(), Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<LspReqnrollProject>>([]));
     }
 
     public void Dispose()
@@ -702,10 +708,9 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             new ProjectMembershipDeltaAppliedNotification(_project, new[] { deletedPath }),
             CancellationToken.None);
 
-        await _csharpDiscovery.Received(1).UpdateFromSourceForProjectAsync(
+        await _csharpDiscovery.Received(1).RemoveFilesFromProjectAsync(
             _project,
-            Arg.Is<string>(p => PathEq(p, deletedPath)),
-            string.Empty,
+            Arg.Is<IReadOnlyCollection<string>>(paths => paths.Count == 1 && PathEq(paths.First(), deletedPath)),
             Arg.Any<CancellationToken>());
     }
 
@@ -719,28 +724,56 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             CancellationToken.None);
 
         await act.Should().NotThrowAsync();
-        await _csharpDiscovery.DidNotReceive().UpdateFromSourceForProjectAsync(
-            Arg.Any<LspReqnrollProject>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _csharpDiscovery.DidNotReceive().RemoveFilesFromProjectAsync(
+            Arg.Any<LspReqnrollProject>(), Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task Handle_continues_when_removal_throws_for_one_file()
+    public async Task Delta_removing_several_binding_files_reparses_each_open_feature_file_once()
     {
-        var badPath  = Path.Combine(_projectFolder, "Bad.cs");
-        var goodPath = Path.Combine(_projectFolder, "Good.cs");
+        // All removed files are purged in one call, then the project is reconciled once.
+        var paths   = new[] { "A.cs", "B.cs", "C.cs" }.Select(f => Path.Combine(_projectFolder, f)).ToArray();
+        var openUri = DocumentUri.FromFileSystemPath(Path.Combine(_projectFolder, "Open.feature"));
+        _bufferService.All.Returns(new[] { new DocumentBuffer(openUri, 1, "Feature: Open\n") });
         _scopeManager.HasBaselineForProject(_project).Returns(true);
+        _scopeManager.GetProjectsForUri(openUri).Returns(new[] { _project });
         _scopeManager.GetIndexedFeatureFiles(_project).Returns(Array.Empty<string>());
 
+        await CreateSut().Handle(
+            new ProjectMembershipDeltaAppliedNotification(_project, paths),
+            CancellationToken.None);
+        await _parseCoordinator.WaitForReadyAsync(openUri, CancellationToken.None);
+
+        await _csharpDiscovery.Received(1).RemoveFilesFromProjectAsync(
+            _project, Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>());
+        await _reparser.Received(1).ReparseIfOpenAsync(openUri, Arg.Any<CancellationToken>());
+        _rescanDebouncer.Received(1).ScheduleRescan(_project, Arg.Any<Func<CancellationToken, Task>>());
+    }
+
+    [Fact]
+    public async Task Delta_reconciles_the_open_feature_files_of_a_project_that_consumed_a_removed_binding_file()
+    {
+        // A test project that consumes a library's bindings holds them in its own registry, so it
+        // must reparse after the library's binding file is removed.
+        var deletedPath = Path.Combine(_projectFolder, "Steps.cs");
+        var consumer    = DiscoveryTestSupport.MakeProject(_ideScope, _externalFolder);
+        var consumerUri = DocumentUri.FromFileSystemPath(Path.Combine(_externalFolder, "Consumer.feature"));
+        _bufferService.All.Returns(new[] { new DocumentBuffer(consumerUri, 1, "Feature: Consumer\n") });
+        _scopeManager.HasBaselineForProject(Arg.Any<LspReqnrollProject>()).Returns(true);
+        _scopeManager.GetProjectsForUri(consumerUri).Returns(new[] { consumer });
+        _scopeManager.GetIndexedFeatureFiles(Arg.Any<LspReqnrollProject>()).Returns(Array.Empty<string>());
         _csharpDiscovery
-            .UpdateFromSourceForProjectAsync(_project, badPath, string.Empty, Arg.Any<CancellationToken>())
-            .Returns<Task>(_ => throw new InvalidOperationException("boom"));
+            .RemoveFilesFromProjectAsync(_project, Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
+            .Returns(new[] { consumer });
 
         await CreateSut().Handle(
-            new ProjectMembershipDeltaAppliedNotification(_project, new[] { badPath, goodPath }),
+            new ProjectMembershipDeltaAppliedNotification(_project, new[] { deletedPath }),
             CancellationToken.None);
+        await _parseCoordinator.WaitForReadyAsync(consumerUri, CancellationToken.None);
 
-        await _csharpDiscovery.Received(1).UpdateFromSourceForProjectAsync(
-            _project, goodPath, string.Empty, Arg.Any<CancellationToken>());
+        await _reparser.Received(1).ReparseIfOpenAsync(consumerUri, Arg.Any<CancellationToken>());
+        _rescanDebouncer.Received(1).ScheduleRescan(consumer, Arg.Any<Func<CancellationToken, Task>>());
+        consumer.Dispose();
     }
 
     [Fact]
@@ -758,8 +791,8 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         var purged = false;
         var purgedBeforeReparse = false;
         _csharpDiscovery
-            .UpdateFromSourceForProjectAsync(_project, deletedPath, string.Empty, Arg.Any<CancellationToken>())
-            .Returns(_ => { purged = true; return Task.CompletedTask; });
+            .RemoveFilesFromProjectAsync(_project, Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => { purged = true; return Task.FromResult<IReadOnlyList<LspReqnrollProject>>([]); });
         _reparser
             .ReparseIfOpenAsync(openUri, Arg.Any<CancellationToken>())
             .Returns(_ => { purgedBeforeReparse = purged; return Task.CompletedTask; });

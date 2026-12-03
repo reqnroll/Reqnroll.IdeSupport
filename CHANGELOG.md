@@ -35,6 +35,7 @@ an entry.
 - **All IDEs:** Navigation and CodeLens now go to the right method when a binding is on an overloaded method, or in a class that shares its name with a class in another namespace. (#1402 by @clrudolphi)
 - **All IDEs:** Run results for a Scenario Outline no longer list an example row that has since been edited away. (#1431 by @clrudolphi)
 - **All IDEs:** Editing step definitions in a class library now updates the test projects that use it straight away, including after Rename Step. (#1413 by @clrudolphi)
+- **Visual Studio:** Deleting a step definition file from a class library now also removes its steps from the test projects that use the library, instead of leaving them bound to the deleted file until the next build. (#1454 by @clrudolphi)
 - **All IDEs:** Rename Step is refused, with the reason shown, for a step definition in a referenced assembly whose source is not part of the solution, instead of leaving the steps undefined. (#1386 by @clrudolphi)
 - **All IDEs:** Step definitions are found in a test project that uses an assembly from a shared framework such as ASP.NET Core. (#1297 by @clrudolphi)
 - **All IDEs:** Step definitions are found in a test project that targets a .NET version newer than .NET 10, such as .NET 11. (#1411 by @clrudolphi)

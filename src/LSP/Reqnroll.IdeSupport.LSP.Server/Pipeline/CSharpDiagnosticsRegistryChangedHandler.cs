@@ -28,9 +28,10 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// separately: this handler wants "anything about the registry or a file's owner changed", not the
 /// finer distinctions the separate events exist to expose to other consumers. A membership delta is
 /// included because it can re-attribute an open <c>.cs</c> file to a different project. A delta that
-/// removes binding files is handled before or after the purge those removals cause; the purge's own
-/// <see cref="BindingRegistryPatchedNotification"/> re-pushes again afterwards, so the final state
-/// reflects the purge either way. Handling is idempotent by construction.
+/// removes binding files purges them without a registry-change event, and this handler may run before
+/// that purge. That is safe: a file's diagnostics come only from the bindings declared in that file,
+/// so purging a removed file cannot change any other file's diagnostics. Handling is idempotent by
+/// construction.
 /// </para>
 /// </remarks>
 public sealed class CSharpDiagnosticsRegistryChangedHandler :

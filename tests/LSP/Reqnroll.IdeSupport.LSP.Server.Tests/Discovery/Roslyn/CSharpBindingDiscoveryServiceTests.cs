@@ -823,4 +823,89 @@ namespace Lib
         library.Dispose();
         specs.Dispose();
     }
+
+    [Fact]
+    public async Task RemoveFilesFromProjectAsync_also_purges_a_consuming_project_and_returns_it()
+    {
+        // The membership index has already dropped the file, so no owner resolution is set up:
+        // the owner is given, and the consumer is found through its registry.
+        var (library, libraryProvider) = MakeProjectWithProvider(_root1);
+        var (specs, specsProvider) = MakeProjectWithProvider(_root2);
+        var libraryFile = Path.Combine(_root1, "Steps.cs");
+        var sut = CreateSut();
+        await sut.UpdateFromSourceForProjectAsync(library, libraryFile, StepSource("a step"), CancellationToken.None);
+        await sut.UpdateFromSourceForProjectAsync(specs, libraryFile, StepSource("a step"), CancellationToken.None);
+        _scopeManager.GetAllProjects().Returns(new[] { library, specs });
+
+        var consumers = await sut.RemoveFilesFromProjectAsync(library, new[] { libraryFile }, CancellationToken.None);
+
+        consumers.Should().ContainSingle().Which.Should().BeSameAs(specs);
+        libraryProvider.Current.StepDefinitions.Should().BeEmpty();
+        specsProvider.Current.StepDefinitions.Should().BeEmpty();
+
+        libraryProvider.Dispose();
+        specsProvider.Dispose();
+        library.Dispose();
+        specs.Dispose();
+    }
+
+    [Fact]
+    public async Task RemoveFilesFromProjectAsync_raises_no_registry_change_and_returns_each_consumer_once()
+    {
+        // The caller reconciles each project once per delta, so purging several files must not
+        // raise one registry change per file and project.
+        var (library, libraryProvider) = MakeProjectWithProvider(_root1);
+        var (specs, specsProvider) = MakeProjectWithProvider(_root2);
+        var firstFile = Path.Combine(_root1, "FirstSteps.cs");
+        var secondFile = Path.Combine(_root1, "SecondSteps.cs");
+        var sut = CreateSut();
+        foreach (var file in new[] { firstFile, secondFile })
+        {
+            var expression = Path.GetFileNameWithoutExtension(file);
+            await sut.UpdateFromSourceForProjectAsync(library, file, StepSource(expression), CancellationToken.None);
+            await sut.UpdateFromSourceForProjectAsync(specs, file, StepSource(expression), CancellationToken.None);
+        }
+        _scopeManager.GetAllProjects().Returns(new[] { library, specs });
+
+        var changes = 0;
+        libraryProvider.BindingRegistryChanged += (_, _) => changes++;
+        specsProvider.BindingRegistryChanged += (_, _) => changes++;
+
+        var consumers = await sut.RemoveFilesFromProjectAsync(
+            library, new[] { firstFile, secondFile }, CancellationToken.None);
+
+        changes.Should().Be(0);
+        consumers.Should().ContainSingle().Which.Should().BeSameAs(specs);
+        libraryProvider.Current.StepDefinitions.Should().BeEmpty();
+        specsProvider.Current.StepDefinitions.Should().BeEmpty();
+
+        libraryProvider.Dispose();
+        specsProvider.Dispose();
+        library.Dispose();
+        specs.Dispose();
+    }
+
+    [Fact]
+    public async Task RemoveFilesFromProjectAsync_leaves_a_project_with_its_own_copy_of_the_file_untouched()
+    {
+        var (owner, ownerProvider) = MakeProjectWithProvider(_root1);
+        var (sibling, siblingProvider) = MakeProjectWithProvider(_root2);
+        var ownerFile = Path.Combine(_root1, "Steps.cs");
+        var siblingFile = Path.Combine(_root2, "Steps.cs");
+        var sut = CreateSut();
+        await sut.UpdateFromSourceForProjectAsync(owner, ownerFile, StepSource("a step"), CancellationToken.None);
+        await sut.UpdateFromSourceForProjectAsync(sibling, siblingFile, StepSource("a step"), CancellationToken.None);
+        _scopeManager.GetAllProjects().Returns(new[] { owner, sibling });
+
+        var consumers = await sut.RemoveFilesFromProjectAsync(owner, new[] { ownerFile }, CancellationToken.None);
+
+        consumers.Should().BeEmpty();
+        ownerProvider.Current.StepDefinitions.Should().BeEmpty();
+        siblingProvider.Current.StepDefinitions.Should().ContainSingle();
+
+        ownerProvider.Dispose();
+        siblingProvider.Dispose();
+        owner.Dispose();
+        sibling.Dispose();
+    }
 }
