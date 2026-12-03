@@ -7,22 +7,21 @@ import com.intellij.openapi.actionSystem.CommonDataKeys
 import net.reqnroll.idesupport.rider.lsp.localPathToLspUri
 
 /**
- * Rename Step, `.feature`-file side — the Rider-side surface for the
- * `reqnroll/renameTargets` disambiguation + standard `textDocument/rename` flow. Bound to
- * Shift+F6: nothing else claims that shortcut for `.feature` files (no PSI language is
- * registered for Gherkin in this plugin — see [net.reqnroll.idesupport.rider.commenting.ReqnrollCommentByLineCommentAction]'s doc comment for
- * the same fact), unlike `.cs` files where Rider's native rename already owns it (see
- * [RenameCSharpStepAction]). The actual request/disambiguation/apply logic lives in
- * [RenameStepRunner].
+ * Rename Step, `.feature`-file side: the *Reqnroll: Rename Step...* context-menu entry for the
+ * `reqnroll/renameTargets` disambiguation + standard `textDocument/rename` flow. It has no shortcut
+ * of its own: the platform's Rename (`RenameElement`, Shift+F6 and every other keymap's Rename
+ * shortcut) runs the same flow in `.feature` editors through [FeatureStepRenameElementAction].
+ * The actual request/disambiguation/apply logic lives in [RenameStepRunner].
  */
 class RenameFeatureStepAction : AnAction() {
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
     override fun update(e: AnActionEvent) {
         val file = e.getData(CommonDataKeys.VIRTUAL_FILE)
-        e.presentation.isEnabledAndVisible =
-            e.project != null && e.getData(CommonDataKeys.EDITOR) != null &&
-                file != null && file.extension.equals("feature", ignoreCase = true)
+        e.presentation.isEnabledAndVisible = FeatureStepRenameElementAction.appliesTo(
+            hasProject = e.project != null,
+            hasEditor = e.getData(CommonDataKeys.EDITOR) != null,
+            extension = file?.extension)
     }
 
     override fun actionPerformed(e: AnActionEvent) {
