@@ -307,6 +307,18 @@ public class BindingMatchServiceTests
         sut.TryGet(MatchSetKey.ForUnknownProject(Uri), out _).Should().BeFalse();
     }
 
+    [Fact]
+    public void InvalidateAllForDocument_matches_any_spelling_of_the_document_uri()
+    {
+        var sut = new BindingMatchService(new DocumentGenerations(), Substitute.For<IIdeSupportLogger>());
+        var reg = RegistryWith(GivenBinding("my step"));
+        sut.Store(BuildSet(DefinedFeature, reg, owner: OwnerA));
+
+        sut.InvalidateAllForDocument("file:///C%3A/proj/sub/../feature1.feature");
+
+        sut.TryGet(new MatchSetKey(Uri, OwnerA), out _).Should().BeFalse();
+    }
+
     // ── Per-project keying (Q18 2B) ────────────────────────────────────────────
 
     [Fact]
