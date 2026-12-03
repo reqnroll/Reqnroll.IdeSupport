@@ -224,7 +224,7 @@ jobs:
       # than the installed one, so each CI build must carry its run number (issue #746).
       #
       # The main version is the repository's, except on a release run in a year after the repository
-      # version's: that release is the new year's first, <year>.1 (tools/Release/Release.psm1). The date is
+      # version's: that release is the new year's first, <year>.1 (tools/Versioning/Versioning.psm1). The date is
       # the release date the changelog roll uses too.
       - name: Compute build version
         id: version
@@ -233,9 +233,9 @@ jobs:
           REPOSITORY_VERSION: ${{ steps.repo.outputs.main_version }}
           RELEASE: ${{ steps.release.outputs.release }}
         run: |
-          ./tools/Release/Release.Tests.ps1
+          ./tools/Versioning/Versioning.Tests.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Import-Module ./tools/Release/Release.psm1
+          Import-Module ./tools/Versioning/Versioning.psm1
           $today = [DateTime]::UtcNow.Date
           $main = $env:REPOSITORY_VERSION
           if ($env:RELEASE -eq 'true') {
@@ -1357,7 +1357,7 @@ jobs:
         # The next version follows the released one, which is the new year's first when the release was the
         # first of a year: after 2027.1, 2027.2, whatever build/Version.props held before.
         run: |
-          next=$(pwsh -NoProfile -Command "Import-Module ./tools/Release/Release.psm1; Get-NextMainVersion -ReleasedVersion '$MAIN_VERSION'")
+          next=$(pwsh -NoProfile -Command "Import-Module ./tools/Versioning/Versioning.psm1; Get-NextMainVersion -ReleasedVersion '$MAIN_VERSION'")
           cp release-changelog/CHANGELOG.md CHANGELOG.md
           sed -i "s:<ReqnrollIdeSupportMainVersion>[0-9.]*</ReqnrollIdeSupportMainVersion>:<ReqnrollIdeSupportMainVersion>$next</ReqnrollIdeSupportMainVersion>:" build/Version.props
           grep -q "<ReqnrollIdeSupportMainVersion>$next</ReqnrollIdeSupportMainVersion>" build/Version.props

@@ -145,7 +145,7 @@ A release is a manual run of `ci.yml` on `main` with `deploy_packages` and `is_p
 reqnroll/Reqnroll uses). One input without the other, or a branch other than `main`, fails the run at once: the Visual
 Studio Marketplace has no pre-release channel. A release run:
 
-1. **Picks the version** in the `changes` job (`tools/Release/Release.psm1`): `ReqnrollIdeSupportMainVersion` from
+1. **Picks the version** in the `changes` job (`tools/Versioning/Versioning.psm1`): `ReqnrollIdeSupportMainVersion` from
    `build/Version.props`, unless the release is made in a later year than that version's, which makes it the new
    year's first release, `<year>.1` (for example `2027.1` in January 2027 after `2026.3` was released). Every package,
    and the server they bundle, carries `<that version>.<run number>`; the .NET builds get it through
