@@ -32,7 +32,7 @@ pairs a regular expression for the tag name with a URL template:
 * Each project uses its own `reqnroll.json`, so a shared `.feature` file uses the patterns of its
   home project (see [Troubleshooting](../troubleshooting.md#a-shared-feature-file-shows-hooks-diagnostics-or-highlighting-from-the-wrong-project)).
 
-See the [`traceability` section reference](../settings.md#traceability-section) for the full schema.
+See the [`traceability` section reference](#traceability-section) for the full schema.
 
 ### SpecSync projects
 

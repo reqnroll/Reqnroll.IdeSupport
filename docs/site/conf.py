@@ -1,18 +1,17 @@
 # Configuration file for the Sphinx documentation builder.
 #
 # This is a LOCAL PREVIEW configuration only. The content under ide-support/
-# is written to be synced into reqnroll/Reqnroll's docs/ide-integrations/
-# tree (which has its own conf.py, theme, and Google Analytics wiring) — this
+# is synced into reqnroll/Reqnroll's docs/ide-support/ by the Publish docs
+# workflow (that repo has its own conf.py, theme, and Google Analytics wiring) — this
 # file exists so contributors can build and preview the pages from this repo
 # without checking out reqnroll/Reqnroll. Keep MyST settings here in sync
 # with reqnroll/Reqnroll's docs/conf.py so preview rendering matches production.
 #
-# NOTE: 'sphinx_design' below is not currently in reqnroll/Reqnroll's own
-# conf.py/requirements.txt. It's needed for the per-IDE tabbed screenshots/
-# gifs used throughout ide-support/ (see tab-set usage, e.g.
-# ide-support/editing-features/syntax-highlighting.md) — add it there too
-# as part of the sync, or the tabs will fail to render / raise an unknown
-# directive error on that build.
+# NOTE: the workflow copies content only. Any extension added here (such as
+# 'sphinx_design', needed for the per-IDE tab sets, e.g. in
+# ide-support/editing-features/syntax-highlighting.md) must also be in
+# reqnroll/Reqnroll's own conf.py/requirements.txt, added there by hand, or
+# that build fails with an unknown-directive error.
 
 project = 'Reqnroll IDE Support'
 copyright = '2024-2026, Reqnroll'

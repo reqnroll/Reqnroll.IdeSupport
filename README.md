@@ -69,11 +69,11 @@ reference — each doc's own status banner says whether it's active or archived-
 
 Drafted end-user documentation (installation, editing features, navigation features) lives in
 [docs/site/ide-support/](docs/site/ide-support/), authored in MyST/Sphinx alongside the code that
-implements the features it describes. It isn't published yet — see
-[docs/site/README.md](docs/site/README.md) for the plan to sync it into
-[reqnroll/Reqnroll](https://github.com/reqnroll/Reqnroll)'s `docs/ide-integrations/ide-support/`
-and publish it to docs.reqnroll.net, and issue [#63](https://github.com/reqnroll/Reqnroll.IdeSupport/issues/63)
-for the content outline.
+implements the features it describes. It is published to docs.reqnroll.net by copying it into
+[reqnroll/Reqnroll](https://github.com/reqnroll/Reqnroll)'s `docs/ide-support/` with the manually
+run [Publish docs](.github/workflows/publish-docs.yml) workflow — see
+[docs/site/README.md](docs/site/README.md#publishing-to-docsreqnrollnet) for how — and issue
+[#63](https://github.com/reqnroll/Reqnroll.IdeSupport/issues/63) for the content outline.
 
 ## Building
 

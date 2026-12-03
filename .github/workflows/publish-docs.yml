@@ -1,0 +1,148 @@
+# ---------------------------------------------------------------------------
+# publish-docs.yml — publishes the end-user documentation to docs.reqnroll.net.
+#
+# The docs are authored here in docs/site/ide-support/, but docs.reqnroll.net is built by Read the Docs
+# from reqnroll/Reqnroll. This workflow copies the content into that repository and opens (or updates) a
+# pull request there; merging it is what publishes the docs.
+#
+# Run it by hand (Actions > Publish docs > Run workflow), for example after a release. It does not run on
+# push, so a doc change for an unreleased feature does not open a pull request in reqnroll/Reqnroll; the
+# branch picked in "Use workflow from" is the content that is published.
+#
+#   docs/site/ide-support/      -> docs/ide-support/       (mirrored: files removed here are removed there)
+#   docs/site/_static/lightbox.js  -> docs/_static/lightbox.js
+#   docs/site/_static/lightbox.css -> docs/_static/css/lightbox.css
+#   docs/site/_static/tables.css   -> docs/_static/css/tables.css
+#
+# Everything else in docs/site/ (conf.py, requirements.txt, index.md) is the local preview scaffold and is
+# not copied. A change that needs reqnroll/Reqnroll's own conf.py or requirements.txt is made there by hand.
+#
+# The pull request always comes from the one branch below, recreated from reqnroll/Reqnroll's main on every
+# run, so repeated runs update the same pull request instead of opening new ones. Commits pushed to that
+# branch by hand are lost on the next run: make fixes here instead.
+#
+# Needs the REQNROLL_DOCS_TOKEN secret: a token with Contents and Pull requests read/write access to
+# reqnroll/Reqnroll. A dry run needs no token. See docs/site/README.md#publishing-to-docsreqnrollnet.
+# ---------------------------------------------------------------------------
+name: Publish docs
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: 'Dry run: show what would change in reqnroll/Reqnroll without pushing or opening a pull request.'
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TARGET_REPO: reqnroll/Reqnroll
+  TARGET_BASE: main
+  SYNC_BRANCH: docs/ide-support-sync
+
+jobs:
+  publish:
+    name: Publish to reqnroll/Reqnroll
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check token
+        if: ${{ !inputs.dry-run }}
+        env:
+          TOKEN: ${{ secrets.REQNROLL_DOCS_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::The REQNROLL_DOCS_TOKEN secret is not set. Add a token with Contents and Pull requests read/write access to $TARGET_REPO, or run a dry run."
+            exit 1
+          fi
+
+      - name: Checkout docs source
+        uses: actions/checkout@v7
+        with:
+          path: source
+          persist-credentials: false
+          sparse-checkout: docs/site
+
+      - name: Checkout ${{ env.TARGET_REPO }}
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.TARGET_REPO }}
+          ref: ${{ env.TARGET_BASE }}
+          path: target
+          token: ${{ inputs.dry-run && github.token || secrets.REQNROLL_DOCS_TOKEN }}
+          persist-credentials: ${{ !inputs.dry-run }}
+          sparse-checkout: docs
+
+      - name: Copy the docs
+        run: |
+          rsync -a --delete source/docs/site/ide-support/ target/docs/ide-support/
+          mkdir -p target/docs/_static/css
+          cp source/docs/site/_static/lightbox.js  target/docs/_static/lightbox.js
+          cp source/docs/site/_static/lightbox.css target/docs/_static/css/lightbox.css
+          cp source/docs/site/_static/tables.css   target/docs/_static/css/tables.css
+
+      - name: Detect changes
+        id: changes
+        working-directory: target
+        run: |
+          git add -A docs/ide-support docs/_static
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No changes: $TARGET_REPO@$TARGET_BASE already has the docs from $GITHUB_REF_NAME (${GITHUB_SHA::8})." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --cached --stat=200 > "$RUNNER_TEMP/diffstat.txt"
+            {
+              echo "### Changes to $TARGET_REPO@$TARGET_BASE from $GITHUB_REF_NAME (${GITHUB_SHA::8})"
+              echo
+              echo '```'
+              cat "$RUNNER_TEMP/diffstat.txt"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Push and open the pull request
+        if: ${{ steps.changes.outputs.changed == 'true' && !inputs.dry-run }}
+        working-directory: target
+        env:
+          GH_TOKEN: ${{ secrets.REQNROLL_DOCS_TOKEN }}
+          SOURCE_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          SOURCE_URL="$GITHUB_SERVER_URL/$SOURCE_REPO/tree/$GITHUB_SHA/docs/site/ide-support"
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$SYNC_BRANCH"
+          git commit -q -F - <<EOF
+          Docs: update Reqnroll IDE Support section from $SOURCE_REPO
+
+          Copied from $SOURCE_REPO@${GITHUB_SHA::8} ($GITHUB_REF_NAME), docs/site/ide-support.
+          EOF
+          git push --force origin "HEAD:refs/heads/$SYNC_BRANCH"
+
+          BODY=$(cat <<EOF
+          Updates the **Reqnroll IDE Support** section (\`docs/ide-support/\`) and its static files from [$SOURCE_REPO@${GITHUB_SHA::8}]($SOURCE_URL) (\`$GITHUB_REF_NAME\`).
+
+          The content is authored in $SOURCE_REPO and copied here by its [Publish docs]($RUN_URL) workflow. Please make content fixes in $SOURCE_REPO: this branch is recreated from \`$TARGET_BASE\` on every run, so commits added to it are lost.
+
+          \`\`\`
+          $(cat "$RUNNER_TEMP/diffstat.txt")
+          \`\`\`
+          EOF
+          )
+
+          PR=$(gh pr list --repo "$TARGET_REPO" --head "$SYNC_BRANCH" --base "$TARGET_BASE" --state open --json url --jq '.[0].url')
+          if [ -n "$PR" ]; then
+            gh pr edit "$PR" --repo "$TARGET_REPO" --body "$BODY"
+            echo "Updated $PR" >> "$GITHUB_STEP_SUMMARY"
+          else
+            PR=$(gh pr create --repo "$TARGET_REPO" --base "$TARGET_BASE" --head "$SYNC_BRANCH" \
+              --title "Docs: update Reqnroll IDE Support section" --body "$BODY")
+            echo "Opened $PR" >> "$GITHUB_STEP_SUMMARY"
+          fi
