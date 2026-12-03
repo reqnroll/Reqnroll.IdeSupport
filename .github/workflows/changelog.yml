@@ -23,8 +23,12 @@ on:
       - 'tools/Changelog/**'
       - '.github/workflows/changelog.yml'
 
+# Pushes to main share one group, so a newer push cancels an older run. Each pull request run gets a
+# group of its own: one action often fires several events at once (opening a pull request with a label
+# fires opened and labeled), and a run that another cancels shows on the pull request as a failed check.
+# The jobs take seconds, and Entry reads the labels when it runs, so every run reports the current state.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('run-{0}', github.run_id) || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -62,9 +66,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          HAS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, env.NO_ENTRY_LABEL) }}
+        # The labels are read now rather than from the event, which holds them as they were when it fired.
         run: |
-          if [ "$HAS_LABEL" = "true" ]; then
+          labels=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.labels[].name')
+          if grep -qxF "$NO_ENTRY_LABEL" <<< "$labels"; then
             echo "The '$NO_ENTRY_LABEL' label is set: no changelog entry needed."
             exit 0
           fi
