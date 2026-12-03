@@ -32,4 +32,12 @@
     <PackageReference Include="Reqnroll" Version="3.2.0" />
   </ItemGroup>
 
+  <!-- Inside Visual Studio a referencing project asks its references for GetTargetPath rather
+       than building them. The specs reference this project without choosing a framework, so the
+       call lands on the outer, multi-targeting build, which has no GetTargetPath of its own and
+       fails with MSB4057. The specs do not consume this project's output through the reference,
+       so an empty result is correct. Each per-framework build imports the SDK's GetTargetPath
+       after this project body, so that definition replaces this one there. -->
+  <Target Name="GetTargetPath" Returns="" />
+
 </Project>

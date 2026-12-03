@@ -70,7 +70,7 @@ public class WelcomeDialogViewModelTests
     public void DialogTitle_is_set()
     {
         var vm = new WelcomeDialogViewModel();
-        vm.DialogTitle.Should().NotBeNullOrEmpty();
+        vm.DialogTitle.Should().Be("Welcome to Reqnroll for Visual Studio");
     }
 
     [Fact]
