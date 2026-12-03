@@ -30,6 +30,7 @@ an entry.
 
 ### Fixed
 
+- **Visual Studio:** The dialog shown after an update lists what changed since the version you had installed, and its title now says "Reqnroll for Visual Studio" rather than "Reqnroll". (#1202 by @clrudolphi)
 - **All IDEs:** A step definition, `[Scope]` or hook whose attribute argument is not a string literal (a constant, `nameof`, an interpolated string) is no longer misread before the project is built. (#1324 by @clrudolphi)
 - **All IDEs:** Navigation and CodeLens now go to the right method when a binding is on an overloaded method, or in a class that shares its name with a class in another namespace. (#1402 by @clrudolphi)
 - **All IDEs:** Run results for a Scenario Outline no longer list an example row that has since been edited away. (#1431 by @clrudolphi)
