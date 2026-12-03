@@ -78,7 +78,7 @@ sequenceDiagram
 | `ReqnrollFeatureInlayHintsController`, `ReqnrollFeatureFoldingController`, `ReqnrollFeatureTagLinkController` | `editorFactoryListener`s that call the standard requests directly and render with `Editor.inlayModel`, `foldingModel` and tag links. |
 | `ReqnrollFeatureOnTypeFormattingHandler`, `ReqnrollFeatureCompletionAutoPopupHandler` | `typedHandler`s: `\|`-triggered table realignment; auto-popup completion. |
 | `FindStepUsagesAction`, `FindUnusedStepDefinitionsAction`, `GoToHooksAction`, `ReqnrollResultPopup` | Tools-menu and editor-context actions with a shared chooser popup. |
-| `RenameFeatureStepAction`, `RenameCSharpStepAction`, `RenameStepRunner`, `RenameWorkspaceEditApplier` | Step rename (`.feature` bound to Shift+F6; `.cs` context-menu only). |
+| `RenameFeatureStepAction`, `RenameCSharpStepAction`, `FeatureStepRenameElementAction`, `RenameStepRunner`, `RenameWorkspaceEditApplier` | Step rename (`.feature`: context menu, and the platform Rename via `FeatureStepRenameElementAction`, which wraps `RenameElement`; `.cs` context-menu only). |
 | `ReqnrollCommentByLineCommentAction` | Overrides the platform's `CommentByLineComment` action by ID. |
 | `ReqnrollGoToDefinitionAction`, `ReqnrollGoToDefinitionPromoter` | Make F12 / Ctrl+B / Ctrl+click reach the server on Rider 2026.2+. |
 | `RunTestRunner`, `DotnetTestModeDetector`, `DotnetTestModeStrategy`, `RunOutcomeCollector`, `RunLensSupport`, `FailedStepGutterMarks` | Run lens and execution: orchestration, `dotnet test` mode detection, per-mode command line and result, server/TRX outcome collection; see [../Test-Runner-Integration-Design.md](../Test-Runner-Integration-Design.md). |

@@ -112,6 +112,12 @@ for what is available in each IDE.</p>
          which runs to the step definition from a .feature line and is Rider's Step Into everywhere else. -->
     <postStartupActivity implementation="net.reqnroll.idesupport.rider.debugger.StepIntoStepDefinitionInstaller" />
 
+    <!-- Rider's own Rename in a .feature file shows a rename box but never runs the Step Rename flow, so
+         nothing is renamed. FeatureStepRenameElementInstaller wraps the registered Rename (Refactor menu,
+         context menu, Refactor This and every keymap) in FeatureStepRenameElementAction, which runs Step
+         Rename in .feature editors and is Rider's Rename everywhere else. -->
+    <postStartupActivity implementation="net.reqnroll.idesupport.rider.actions.FeatureStepRenameElementInstaller" />
+
     <!-- Rider's generic LSP client has no rendering-side consumer for textDocument/codeLens or
          textDocument/inlayHint at all (confirmed by decompiling — only capability-name
          bookkeeping exists in com.intellij.platform.lsp.impl.LspDynamicCapabilities). Both
@@ -199,6 +205,9 @@ for what is available in each IDE.</p>
     <!-- Puts Rider's own Step Into back before the plugin is unloaded (see StepIntoStepDefinitionInstaller). -->
     <listener class="net.reqnroll.idesupport.rider.debugger.StepIntoStepDefinitionUnloadListener"
               topic="com.intellij.ide.plugins.DynamicPluginListener" />
+    <!-- Puts Rider's own Rename back before the plugin is unloaded (see FeatureStepRenameElementInstaller). -->
+    <listener class="net.reqnroll.idesupport.rider.actions.FeatureStepRenameElementUnloadListener"
+              topic="com.intellij.ide.plugins.DynamicPluginListener" />
   </applicationListeners>
 
   <actions>
@@ -259,15 +268,13 @@ for what is available in each IDE.</p>
       <mouse-shortcut keymap="Visual Studio 2022" keystroke="ctrl button1" />
     </action>
 
-    <!-- Rename Step (issue #160), .feature side. Safe to claim Shift+F6 outright: no PSI
-         language is registered for Gherkin in this plugin, so nothing else (native or
-         otherwise) is bound to that shortcut for .feature files. -->
+    <!-- Rename Step (issue #160), .feature side. Context-menu only: the platform's Rename
+         (RenameElement) already owns Shift+F6 and every other keymap's Rename shortcut, and
+         FeatureStepRenameElementAction makes it run this same flow in .feature editors. -->
     <action id="Reqnroll.RenameFeatureStep"
         class="net.reqnroll.idesupport.rider.actions.RenameFeatureStepAction"
         text="Reqnroll: Rename Step..."
-        description="Renames a step's expression across the feature file and its C# binding">
-      <keyboard-shortcut keymap="$default" first-keystroke="shift F6" />
-    </action>
+        description="Renames a step's expression across the feature file and its C# binding" />
 
     <!-- Rename Step (issue #160), .cs side. Deliberately no keyboard shortcut: Rider's native
          Shift+F6 rename already owns that shortcut for ordinary C# symbols, and this action's

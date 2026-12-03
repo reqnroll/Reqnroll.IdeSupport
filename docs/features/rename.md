@@ -184,7 +184,7 @@ committing the rename.
 | `StepRenameValidator`, `RenameSessionManager`, `FeatureStepTextBuilder`, `StepExpressionParameters` | `…LSP.Core/Rename` | Validation rules, sessions, feature text building. |
 | `RenameStepCommand`, `RenameStepService`, `RenameStepState` | `src/VisualStudio/…Extension/RenameStep` | Visual Studio command. |
 | `renameStep.ts` | `src/VSCode/src/commands` | VS Code command with targets, picker and selection. |
-| `RenameFeatureStepAction`, `RenameCSharpStepAction`, `RenameStepRunner`, `RenameWorkspaceEditApplier` | `src/Rider/…/actions` | Rider. |
+| `RenameFeatureStepAction`, `RenameCSharpStepAction`, `FeatureStepRenameElementAction`, `RenameStepRunner`, `RenameWorkspaceEditApplier` | `src/Rider/…/actions` | Rider. |
 
 ## 6. Behaviour and contracts
 
@@ -243,8 +243,11 @@ versions are always null (`OptionalVersionedTextDocumentIdentifier` without a ve
   value, so the server sends the real edit with `workspace/applyEdit` (unannotated `DocumentChanges`) and returns an empty
   edit in the response (behaviour `AppliesRenameResponseEditNatively`).
 - **Rider.** No native rename bridge exists for LSP, so `RenameStepRunner` runs disambiguate → prompt → `textDocument/rename`
-  and `RenameWorkspaceEditApplier` applies the returned edit locally inside one write command. `.feature` rename is bound to
-  Shift+F6; the `.cs` side is context-menu only.
+  and `RenameWorkspaceEditApplier` applies the returned edit locally inside one write command. In `.feature` editors the
+  platform's own Rename (`RenameElement`: Refactor menu, context menu, Refactor This and every keymap's Rename shortcut)
+  runs this flow too: `FeatureStepRenameElementAction` wraps the registered `RenameElement` after start-up, as Step Into is
+  wrapped. Without it, Rider's Rename shows a rename box but its request names no picked binding, so nothing is renamed.
+  The `.cs` side is context-menu only, leaving Rider's C# Rename alone.
 
 **Post-apply.** `RenamePostApplyCoordinator` pushes the edit for Visual Studio only; only when its `ApplyWorkspaceEditResponse`
 comes back `Applied = true` does cache work proceed. A reported failure, such as a locked file, or a push that fails
