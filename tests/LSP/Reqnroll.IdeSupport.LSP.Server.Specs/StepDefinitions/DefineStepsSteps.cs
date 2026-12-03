@@ -47,6 +47,16 @@ public sealed class DefineStepsSteps
             $"a code action titled '{title}' should not be offered when there is nothing to define");
     }
 
+    [Then(@"no code action with a title starting with ""(.*)"" is available")]
+    public void ThenNoCodeActionWithATitleStartingWithIsAvailable(string titlePrefix)
+    {
+        // A "Define step(s)" title carries a "→ <target>" suffix, so an exact-title check would
+        // pass even when the action is offered.
+        (_ctx.LastCodeActions ?? []).Should().NotContain(
+            ca => ca.IsCodeAction && ca.CodeAction!.Title.StartsWith(titlePrefix, StringComparison.Ordinal),
+            $"no code action titled '{titlePrefix}…' should be offered when there is nothing to define");
+    }
+
     [Then("the code action edit creates a new C# file")]
     public void ThenTheCodeActionEditCreatesANewCSharpFile()
     {

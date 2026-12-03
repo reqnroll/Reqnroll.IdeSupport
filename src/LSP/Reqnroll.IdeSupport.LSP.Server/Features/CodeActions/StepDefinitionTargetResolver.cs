@@ -13,7 +13,8 @@ namespace Reqnroll.IdeSupport.LSP.Server.Features.CodeActions;
 /// <summary>
 /// Where a "Define step(s)" code action's generated code should go: the snippet style, the
 /// class/namespace/target-path a brand-new file would use, and the existing binding files
-/// ranked as append candidates instead.
+/// ranked as append candidates instead. <see cref="TargetDisplayPath"/> is <see cref="TargetPath"/>
+/// relative to the project folder with <c>/</c> separators, for showing in the action title.
 /// </summary>
 internal sealed record StepDefinitionTarget(
     SnippetExpressionStyle Style,
@@ -21,6 +22,7 @@ internal sealed record StepDefinitionTarget(
     string ClassName,
     string Namespace,
     string TargetPath,
+    string TargetDisplayPath,
     IReadOnlyList<string> AppendCandidates,
     string Indent,
     string NewLine);
@@ -89,12 +91,12 @@ internal sealed class StepDefinitionTargetResolver
             .ToList();
 
         // The new-file fallback's folder: alongside the top-ranked candidate (even when that
-        // specific file is later declined for append), or the project-wide folder-frequency
-        // heuristic only when the feature has no ranked candidates at all (e.g. a brand-new
+        // specific file is later declined for append), or FindBestTargetFolder's project-wide
+        // fallback only when the feature has no ranked candidates at all (e.g. a brand-new
         // feature with no bindings anywhere yet).
         var newFileFolder = appendCandidates.Count > 0
             ? Path.GetDirectoryName(appendCandidates[0]) is { Length: > 0 } dir ? dir : projectFolder
-            : FindBestTargetFolder(_fileSystem, bindingPaths, featurePath);
+            : FindBestTargetFolder(_fileSystem, projectFolder, bindingPaths, featurePath);
 
         var targetPath = Path.Combine(newFileFolder, className + ".cs");
         if (_fileSystem.File.Exists(targetPath))
@@ -113,7 +115,7 @@ internal sealed class StepDefinitionTargetResolver
         var csharpConfig = ReadCSharpConfig(targetPath);
 
         return new StepDefinitionTarget(
-            style, csharpConfig, className, @namespace, targetPath, appendCandidates, "    ", Environment.NewLine);
+            style, csharpConfig, className, @namespace, targetPath, ToDisplayPath(projectFolder, targetPath), appendCandidates, "    ", Environment.NewLine);
     }
 
     /// <summary>
@@ -138,16 +140,49 @@ internal sealed class StepDefinitionTargetResolver
     }
 
     /// <summary>
-    /// Picks the best target directory for a new step-definition file.
-    /// Prefers the folder that already holds the most binding files (so the generated file
-    /// lands alongside the user's existing step definitions), then falls back to a sibling
-    /// StepDefinitions/ folder or the feature file's own directory.
+    /// <paramref name="targetPath"/> relative to <paramref name="projectFolder"/>, with <c>/</c>
+    /// separators on every OS so the title reads the same in each IDE. A target outside the
+    /// project folder keeps its full path, so the title never hides where the file goes.
+    /// </summary>
+    internal static string ToDisplayPath(string projectFolder, string targetPath)
+    {
+        if (projectFolder.Length == 0)
+            return targetPath;
+
+        var relative = Path.GetRelativePath(projectFolder, targetPath);
+        var outsideProject = Path.IsPathRooted(relative)
+            || relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0] == "..";
+        if (outsideProject)
+            return targetPath;
+
+        return relative.Replace(Path.DirectorySeparatorChar, '/');
+    }
+
+    /// <summary>
+    /// Picks the target directory for a new step-definition file when no existing binding file
+    /// is a candidate. In order:
+    /// <list type="number">
+    /// <item><c>StepDefinitions/</c> in the project folder, if it exists (where the legacy
+    /// Visual Studio extension put new files);</item>
+    /// <item>the folder that already holds the most binding files, so the generated file lands
+    /// alongside the user's existing step definitions;</item>
+    /// <item>a <c>StepDefinitions/</c> folder next to the feature file, if it exists;</item>
+    /// <item>the feature file's own folder.</item>
+    /// </list>
     /// </summary>
     private static string FindBestTargetFolder(
         IFileSystemForIDE fileSystem,
+        string projectFolder,
         IReadOnlyCollection<string> bindingFiles,
         string featureFilePath)
     {
+        if (projectFolder.Length > 0)
+        {
+            var projectStepDefs = Path.Combine(projectFolder, "StepDefinitions");
+            if (fileSystem.Directory.Exists(projectStepDefs))
+                return projectStepDefs;
+        }
+
         if (bindingFiles.Count > 0)
         {
             var best = bindingFiles

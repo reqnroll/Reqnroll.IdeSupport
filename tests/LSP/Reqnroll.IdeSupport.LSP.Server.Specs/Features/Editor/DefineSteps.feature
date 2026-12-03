@@ -25,7 +25,7 @@ Scenario: A code action is offered when the cursor is on an undefined step
             When this step has no binding
         """
     And code actions are requested for "Undefined.feature" at line 2
-    Then a code action titled "Define missing step" is available
+    Then a code action titled "Define missing step → new file UndefinedStepDefinitions.cs" is available
 
 # ── Workspace edit shape ──────────────────────────────────────────────────────
 
@@ -43,7 +43,7 @@ Scenario: The code action workspace edit creates and populates a step definition
             When this step needs scaffolding
         """
     And code actions are requested for "Scaffold.feature" at line 2
-    Then a code action titled "Define missing step" is available
+    Then a code action titled "Define missing step → new file ScaffoldStepDefinitions.cs" is available
     And the code action edit creates a new C# file
     And the code action edit inserts step definition C# code
 
@@ -63,7 +63,7 @@ Scenario: The code action includes a defineStepsTriggered command for the new fi
             When this step should open the editor
         """
     And code actions are requested for "Open.feature" at line 2
-    Then a code action titled "Define missing step" is available
+    Then a code action titled "Define missing step → new file OpenStepDefinitions.cs" is available
     And the code action has a "reqnroll.defineStepsTriggered" command to open the new file
 
 # ── Copy to clipboard ─────────────────────────────────────────────────────────
@@ -104,7 +104,7 @@ Scenario: A bulk action is offered when there are multiple undefined steps
             And second step has no binding
         """
     And code actions are requested for "Multi.feature" at line 2
-    Then a code action titled "Define all missing steps in file" is available
+    Then a code action titled "Define all missing steps in file → new file MultiStepDefinitions.cs" is available
 
 # ── Append to an existing binding file ──────────────────────────────────────────
 
@@ -131,7 +131,7 @@ Scenario: The code action offers to append to an existing binding file that alre
         """
     And code actions are requested for "AppendCandidate.feature" at line 3
     Then a code action titled "Define missing step → CalculatorSteps.cs" is available
-    And a code action titled "Define missing step → new file" is available
+    And a code action titled "Define missing step → new file AppendCandidateStepDefinitions.cs" is available
     And the code action titled "Define missing step → CalculatorSteps.cs" appends to the existing C# file
 
 # ── No-op when nothing to define ────────────────────────────────────────────────
@@ -153,8 +153,8 @@ Scenario: No code action is offered when all steps are already bound
             When this step is bound
         """
     And code actions are requested for "AllBound.feature" at line 2
-    Then no code action titled "Define missing step" is available
-    And no code action titled "Define all missing steps in file" is available
+    Then no code action with a title starting with "Define missing step" is available
+    And no code action with a title starting with "Define all missing steps in file" is available
 
 # ── Blank step text (issue #622) ────────────────────────────────────────────────
 
@@ -172,4 +172,4 @@ Scenario: No code action is offered for a step consisting of only a keyword
             When
         """
     And code actions are requested for "Blank.feature" at line 2
-    Then no code action titled "Define missing step" is available
+    Then no code action with a title starting with "Define missing step" is available

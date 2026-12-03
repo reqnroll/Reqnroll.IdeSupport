@@ -212,4 +212,67 @@ public class StepDefinitionTargetResolverTests : IDisposable
         Path.GetDirectoryName(target.TargetPath).Should().Be(busyFolder);
         project.Dispose();
     }
+
+    [Fact]
+    public void Resolve_prefers_the_project_StepDefinitions_folder_over_the_folder_with_the_most_binding_files()
+    {
+        // The Quickstart layout: the feature lives under Features/, the project-root
+        // StepDefinitions/ folder exists but is empty, and the only binding file left is elsewhere.
+        var project = DiscoveryTestSupport.MakeProject(_ideScope, _projectFolder);
+        var stepDefsFolder = Path.Combine(_projectFolder, "StepDefinitions");
+        var otherFolder = Path.Combine(_projectFolder, "A folder with spaces");
+        var featuresFolder = Path.Combine(_projectFolder, "Features");
+        Directory.CreateDirectory(stepDefsFolder);
+        Directory.CreateDirectory(otherFolder);
+        Directory.CreateDirectory(featuresFolder);
+        _scopeManager.GetBindingFilePathsForProject(project).Returns(new[]
+        {
+            Path.Combine(otherFolder, "A Class File With Spaces.cs"),
+        });
+        var featurePath = Path.Combine(featuresFolder, "PriceCalculation.feature");
+
+        var target = CreateSut().Resolve(DocumentUri.FromFileSystemPath(featurePath), featurePath, primaryOwner: project, matchSet: null);
+
+        target.TargetPath.Should().Be(Path.Combine(stepDefsFolder, "PriceCalculationStepDefinitions.cs"));
+        target.TargetDisplayPath.Should().Be("StepDefinitions/PriceCalculationStepDefinitions.cs");
+        target.Namespace.Should().EndWith(".StepDefinitions");
+        project.Dispose();
+    }
+
+    [Fact]
+    public void Resolve_without_a_project_StepDefinitions_folder_falls_back_to_a_StepDefinitions_folder_next_to_the_feature()
+    {
+        var project = DiscoveryTestSupport.MakeProject(_ideScope, _projectFolder);
+        var featuresFolder = Path.Combine(_projectFolder, "Features");
+        var siblingStepDefs = Path.Combine(featuresFolder, "StepDefinitions");
+        Directory.CreateDirectory(siblingStepDefs);
+        _scopeManager.GetBindingFilePathsForProject(project).Returns(Array.Empty<string>());
+        var featurePath = Path.Combine(featuresFolder, "PriceCalculation.feature");
+
+        var target = CreateSut().Resolve(DocumentUri.FromFileSystemPath(featurePath), featurePath, primaryOwner: project, matchSet: null);
+
+        Path.GetDirectoryName(target.TargetPath).Should().Be(siblingStepDefs);
+        target.TargetDisplayPath.Should().Be("Features/StepDefinitions/PriceCalculationStepDefinitions.cs");
+        project.Dispose();
+    }
+
+    [Fact]
+    public void Resolve_display_path_includes_the_numeric_suffix()
+    {
+        var stepDefsFolder = Path.Combine(_projectFolder, "StepDefinitions");
+        Directory.CreateDirectory(stepDefsFolder);
+        File.WriteAllText(Path.Combine(stepDefsFolder, "CalculatorStepsStepDefinitions.cs"), "// existing");
+
+        var target = CreateSut().Resolve(FeatureUri, FeaturePath(), primaryOwner: null, matchSet: null);
+
+        target.TargetDisplayPath.Should().Be("StepDefinitions/CalculatorStepsStepDefinitions2.cs");
+    }
+
+    [Fact]
+    public void ToDisplayPath_keeps_the_full_path_of_a_target_outside_the_project_folder()
+    {
+        var outside = Path.Combine(Path.GetDirectoryName(_projectFolder)!, "Shared", "Steps.cs");
+
+        StepDefinitionTargetResolver.ToDisplayPath(_projectFolder, outside).Should().Be(outside);
+    }
 }

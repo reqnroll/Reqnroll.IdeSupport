@@ -42,12 +42,16 @@ public class DefineStepsActionBuilderTests : IDisposable
     private DefineStepsActionBuilder CreateSut() => new(_scaffoldService, _fileSystem, _csharpFileTextCache);
 
     private static StepDefinitionTarget MakeTarget(string targetPath, params string[] appendCandidates) =>
+        MakeTargetShownAs(targetPath, displayPath: null, appendCandidates);
+
+    private static StepDefinitionTarget MakeTargetShownAs(string targetPath, string? displayPath, params string[] appendCandidates) =>
         new(
             SnippetExpressionStyle.CucumberExpression,
             new CSharpCodeGenerationConfiguration(),
             ClassName: Path.GetFileNameWithoutExtension(targetPath),
             Namespace: "MyProject",
             TargetPath: targetPath,
+            TargetDisplayPath: displayPath ?? Path.GetFileName(targetPath),
             AppendCandidates: appendCandidates,
             Indent: "    ",
             NewLine: "\n");
@@ -68,15 +72,15 @@ public class DefineStepsActionBuilderTests : IDisposable
     }
 
     [Fact]
-    public void Build_returns_a_single_unadorned_new_file_action_when_there_are_no_append_candidates()
+    public void Build_returns_a_single_new_file_action_titled_with_its_target_path_when_there_are_no_append_candidates()
     {
-        var target = MakeTarget(Path.Combine(_projectFolder, "MySteps.cs"));
+        var target = MakeTargetShownAs(Path.Combine(_projectFolder, "StepDefinitions", "MySteps.cs"), "StepDefinitions/MySteps.cs");
 
         var actions = CreateSut().Build(target, "Define missing step", new[] { UndefinedMatch("I press add") });
 
         actions.Should().ContainSingle();
         var action = actions[0].CodeAction!;
-        action.Title.Should().Be("Define missing step");
+        action.Title.Should().Be("Define missing step → new file StepDefinitions/MySteps.cs");
         action.IsPreferred.Should().BeTrue();
     }
 
@@ -116,7 +120,7 @@ public class DefineStepsActionBuilderTests : IDisposable
         var actions = CreateSut().Build(target, "Define missing step", new[] { UndefinedMatch("I press add") });
 
         actions.Should().ContainSingle();
-        actions[0].CodeAction!.Title.Should().Be("Define missing step");
+        actions[0].CodeAction!.Title.Should().Be("Define missing step → new file MySteps.cs");
     }
 
     [Fact]
@@ -132,23 +136,22 @@ public class DefineStepsActionBuilderTests : IDisposable
         actions.Should().HaveCount(2);
         var titles = actions.Select(a => a.CodeAction!.Title).ToList();
         titles.Should().Contain("Define missing step → ExistingSteps.cs");
-        titles.Should().Contain("Define missing step → new file");
+        titles.Should().Contain("Define missing step → new file MySteps.cs");
 
         // Exactly one action per group is preferred -- the append candidate, since it's ranked
         // first -- not zero, not both.
         actions.Count(a => a.CodeAction!.IsPreferred == true).Should().Be(1);
         actions.Single(a => a.CodeAction!.Title.EndsWith("ExistingSteps.cs"))
                .CodeAction!.IsPreferred.Should().BeTrue();
-        actions.Single(a => a.CodeAction!.Title.EndsWith("new file"))
+        actions.Single(a => a.CodeAction!.Title.Contains("→ new file "))
                .CodeAction!.IsPreferred.Should().BeFalse();
     }
 
     [Fact]
-    public void Build_falls_back_to_the_unadorned_title_when_the_only_candidate_cannot_be_appended_to()
+    public void Build_offers_only_the_new_file_action_when_the_only_candidate_cannot_be_appended_to()
     {
         // A candidate with no locatable class body (AppendToFile returns null) must not count
-        // toward "multiTarget" -- the new-file action should keep its plain title, since there is
-        // in fact no real choice being offered to the user.
+        // toward "multiTarget": only the new-file action is offered, and it is preferred.
         var candidatePath = Path.Combine(_projectFolder, "Unparseable.cs");
         File.WriteAllText(candidatePath, "not valid C# at all {{{");
         var target = MakeTarget(Path.Combine(_projectFolder, "MySteps.cs"), candidatePath);
@@ -156,7 +159,7 @@ public class DefineStepsActionBuilderTests : IDisposable
         var actions = CreateSut().Build(target, "Define missing step", new[] { UndefinedMatch("I press add") });
 
         actions.Should().ContainSingle();
-        actions[0].CodeAction!.Title.Should().Be("Define missing step");
+        actions[0].CodeAction!.Title.Should().Be("Define missing step → new file MySteps.cs");
         actions[0].CodeAction!.IsPreferred.Should().BeTrue();
     }
 

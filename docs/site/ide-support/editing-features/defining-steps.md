@@ -12,12 +12,23 @@ the step text.
 If any existing step definition file in the project already has bindings
 matched to steps in the same feature, that's offered as the default
 target — the new method is **appended** to that file. When more than one
-existing file already covers steps in the feature (or none do), each
-option is offered as a separate action, with the target file named in the
-action title (e.g. *"Define missing step → CalculatorSteps.cs"*), plus a
-*"→ new file"* option that scaffolds a fresh `<FeatureName>StepDefinitions.cs`
-alongside the best-matching existing file (or next to the feature file
-itself, if nothing else in the project has any bindings for it yet).
+existing file already covers steps in the feature, each option is offered
+as a separate action, with the target file named in the action title
+(e.g. *"Define missing step → CalculatorSteps.cs"*).
+
+There is always also a *"→ new file"* option that creates a fresh
+`<FeatureName>StepDefinitions.cs`. Its title shows where the file will be
+created, relative to the project (e.g. *"Define missing step → new file
+StepDefinitions/PriceCalculationStepDefinitions.cs"*). The folder is:
+
+1. the folder of the best-matching existing file, if there is one;
+2. otherwise the project's `StepDefinitions/` folder, if it exists;
+3. otherwise the folder that already holds the most step definition files;
+4. otherwise a `StepDefinitions/` folder next to the feature file, if it
+   exists, or the feature file's own folder.
+
+If a file with that name already exists, a number is added (`…StepDefinitions2.cs`).
+The namespace follows the folder.
 
 ## Copying the step definition to the clipboard
 
