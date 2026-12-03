@@ -124,7 +124,7 @@ public class CodeActionHandlerTests
         var actions = result!.ToList();
         actions.Should().HaveCount(2, "the define action plus its copy-to-clipboard companion");
         var action = actions[0].CodeAction!;
-        action.Title.Should().Be("Define missing step");
+        action.Title.Should().Be("Define missing step → new file TestStepDefinitions.cs");
         action.Kind.Should().Be(CodeActionKind.QuickFix);
         actions[1].CodeAction!.Title.Should().Be("Copy missing step definition to clipboard");
     }
@@ -273,9 +273,9 @@ public class CodeActionHandlerTests
         var wire = ToWire(await CreateSut(TitleSortingClient()).Handle(RequestAt(FeatureUri), CancellationToken.None));
 
         wire.Select(a => ((string)a["title"]!, a["_vs_priority"]?.Type, (int?)a["_vs_priority"])).Should().Equal(
-            ("Define step: I press add", JTokenType.Integer, (int)VsCodeActionPriority.Normal),
+            ("Define step: I press add → new file TestStepDefinitions.cs", JTokenType.Integer, (int)VsCodeActionPriority.Normal),
             ("Copy step definition to clipboard: I press add", JTokenType.Integer, (int)VsCodeActionPriority.Low),
-            ("Define all missing steps in file", JTokenType.Integer, (int)VsCodeActionPriority.Normal),
+            ("Define all missing steps in file → new file TestStepDefinitions.cs", JTokenType.Integer, (int)VsCodeActionPriority.Normal),
             ("Copy all missing step definitions to clipboard", JTokenType.Integer, (int)VsCodeActionPriority.Low));
         wire[1]["command"]!["command"]!.Value<string>().Should().Be(CopyStepDefinitionsHandler.CommandName,
             "the prioritized copy keeps its command");
@@ -302,7 +302,7 @@ public class CodeActionHandlerTests
 
             wire.Select(a => ((string)a["title"]!, (int?)a["_vs_priority"])).Should().Equal(
                 ("Define missing step → CandidateSteps.cs", (int)VsCodeActionPriority.Normal),
-                ("Define missing step → new file", (int?)null),
+                ("Define missing step → new file CalculatorStepDefinitions.cs", (int?)null),
                 ("Copy missing step definition to clipboard", (int)VsCodeActionPriority.Low));
         }
         finally
@@ -333,9 +333,9 @@ public class CodeActionHandlerTests
 
         var actions = result!.Select(a => a.CodeAction!).ToList();
         actions.Select(a => a.Title).Should().Equal(
-            "Define step: I press add",
+            "Define step: I press add → new file TestStepDefinitions.cs",
             "Copy step definition to clipboard: I press add",
-            "Define all missing steps in file",
+            "Define all missing steps in file → new file TestStepDefinitions.cs",
             "Copy all missing step definitions to clipboard");
 
         var stepText = actions[1].Command!.Arguments!.Single().ToObject<string>()!;
@@ -494,6 +494,38 @@ public class CodeActionHandlerTests
         "using System;\r\nusing Reqnroll;\r\n\r\nnamespace Test;\r\n\r\n[Binding]\r\npublic class CandidateSteps\r\n{\r\n}\r\n";
 
     [Fact]
+    public async Task New_file_goes_into_the_project_StepDefinitions_folder_even_when_a_candidate_is_elsewhere()
+    {
+        // No owning project, so the feature's folder stands in for the project folder.
+        var tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        var otherFolder = Path.Combine(tempDir, "A folder with spaces");
+        Directory.CreateDirectory(otherFolder);
+        Directory.CreateDirectory(Path.Combine(tempDir, "StepDefinitions"));
+        try
+        {
+            var featureUri    = DocumentUri.FromFileSystemPath(Path.Combine(tempDir, "calculator.feature"));
+            var candidatePath = Path.Combine(otherFolder, "CandidateSteps.cs");
+            File.WriteAllText(candidatePath, ValidBindingClass);
+
+            _scopeManager.GetConfigurationProviderForUri(featureUri).Returns(_configProvider);
+            _scopeManager.ResolvePrimaryOwner(featureUri).Returns((LspReqnrollProject?)null);
+            SeedMatchServiceFor(featureUri,
+                DefinedMatch("a step", ScenarioBlock.Given, featureUri, candidatePath, lineOffset: 23),
+                UndefinedMatch("I press add", ScenarioBlock.When, featureUri, lineOffset: 41));
+
+            var result = await CreateSut().Handle(RequestAt(featureUri, line: 3), CancellationToken.None);
+
+            var titles = result!.Select(a => a.CodeAction!.Title).ToList();
+            titles.Should().Contain("Define missing step → CandidateSteps.cs");
+            titles.Should().Contain("Define missing step → new file StepDefinitions/CalculatorStepDefinitions.cs");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Offers_append_action_alongside_new_file_when_a_candidate_exists()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
@@ -517,7 +549,7 @@ public class CodeActionHandlerTests
             actions.Should().HaveCount(2);
 
             var appendAction = actions.Should().ContainSingle(a => a.Title.EndsWith("CandidateSteps.cs")).Subject;
-            var newFileAction = actions.Should().ContainSingle(a => a.Title.EndsWith("new file")).Subject;
+            var newFileAction = actions.Should().ContainSingle(a => a.Title == "Define missing step → new file CalculatorStepDefinitions.cs").Subject;
 
             // Append action: no CreateFile op, targets the existing candidate file, keeps its content.
             var appendChanges = appendAction.Edit!.DocumentChanges!.ToList();
@@ -542,7 +574,7 @@ public class CodeActionHandlerTests
     }
 
     [Fact]
-    public async Task Falls_back_to_plain_new_file_action_when_the_only_candidate_cannot_be_parsed()
+    public async Task Offers_only_the_new_file_action_when_the_only_candidate_cannot_be_parsed()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
         Directory.CreateDirectory(tempDir);
@@ -564,7 +596,7 @@ public class CodeActionHandlerTests
 
             var actions = result!.Select(a => a.CodeAction!).Where(a => a.Edit is not null).ToList();
             actions.Should().HaveCount(1);
-            actions[0].Title.Should().Be("Define missing step"); // plain title: only one target ever resolved
+            actions[0].Title.Should().Be("Define missing step → new file CalculatorStepDefinitions.cs");
             actions[0].Edit!.DocumentChanges!.Should().Contain(c => c.IsCreateFile);
             actions[0].IsPreferred.Should().BeTrue(); // sole surviving action must still be preferred
         }

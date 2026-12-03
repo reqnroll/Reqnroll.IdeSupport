@@ -40,9 +40,10 @@ internal sealed class DefineStepsActionBuilder
     /// <summary>
     /// Builds one <see cref="CodeAction"/> per plausible target (append to an existing candidate
     /// file, or create the new file) for <paramref name="baseTitle"/>/<paramref name="steps"/>.
-    /// Titles only gain a "→ &lt;target&gt;" suffix when more than one target actually resolved —
-    /// the common case (no existing candidate) keeps the original unadorned title so most users
-    /// never see a change.
+    /// Append titles gain a "→ &lt;file&gt;" suffix only when more than one target actually
+    /// resolved. The new-file title always names the project-relative path of the file it
+    /// creates ("→ new file StepDefinitions/XStepDefinitions.cs"), because the folder is chosen
+    /// by a heuristic the user cannot otherwise see before applying the action.
     /// When <paramref name="copyTitle"/> is given, the group ends with one more action, titled
     /// <paramref name="copyTitle"/>, that copies the same method(s) to the clipboard instead of
     /// editing a file (see <see cref="BuildCopyCodeAction"/>).
@@ -109,7 +110,7 @@ internal sealed class DefineStepsActionBuilder
             isFirst = false;
         }
 
-        var newFileTitle = multiTarget ? $"{baseTitle} → new file" : baseTitle;
+        var newFileTitle = $"{baseTitle} → new file {target.TargetDisplayPath}";
         actionsForTitle.Add(BuildCreateCodeAction(newFileTitle, newFileContent, target.TargetPath, diagnostics, isPreferred: isFirst));
 
         if (copyTitle is not null)
