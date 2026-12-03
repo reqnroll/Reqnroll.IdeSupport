@@ -30,6 +30,7 @@ an entry.
 
 ### Fixed
 
+- **All IDEs:** Step definitions are found in a test project for .NET Framework 4.8 or earlier on a machine that has .NET Framework 4.8 but not 4.8.1. They are now loaded with the project's own .NET Framework version, so they behave as they do when the tests run. (#1497 by @clrudolphi)
 - **Rider:** Rider's own Rename (Shift+F6, the Refactor menu or the context menu) on a step in a `.feature` file now renames the step and its step definition, the same as "Reqnroll: Rename Step...". It used to show a rename box and then fail with "No step definition found at this position". (#1196 by @clrudolphi)
 - **All IDEs:** When "Define step(s)" creates a new step-definition file, it puts it in the project's `StepDefinitions/` folder when there is one, as the earlier Visual Studio extension did. The quick fix title now shows where the new file will go, for example "Define missing step → new file StepDefinitions/PriceCalculationStepDefinitions.cs". (#1493 by @clrudolphi)
 - **Rider:** Ctrl+click, Ctrl+B and F12 on a step in a `.feature` file go to its step definition on Rider 2026.3, instead of saying "Cannot find declaration to go to". (#1487 by @clrudolphi)

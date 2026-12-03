@@ -14,7 +14,16 @@ public class NetFxTestAssemblyContext : ITestAssemblyContext, IDisposable
     private const string BRIDGEASSEMBLYNAME = "Reqnroll.IdeSupport.ReqnrollConnector.Generic.NetFX.Bridge";
     private const string PROXYINTERFACEASSEMBLYNAME = "Reqnroll.IdeSupport.ReqnrollConnector.Generic.NetFX.Interfaces";
     private string _bridgeTargetDir = string.Empty;
-    public NetFxTestAssemblyContext(string assemblyPath, ILogger log)
+    /// <summary>
+    /// Creates an AppDomain for the test assembly at <paramref name="assemblyPath"/> and loads it there.
+    /// </summary>
+    /// <param name="assemblyPath">The test assembly.</param>
+    /// <param name="targetFrameworkName">
+    /// The test assembly's <c>TargetFrameworkAttribute</c> value (for example <c>.NETFramework,Version=v4.8</c>), or
+    /// <see langword="null"/> when it has none.
+    /// </param>
+    /// <param name="log">The connector log.</param>
+    public NetFxTestAssemblyContext(string assemblyPath, string? targetFrameworkName, ILogger log)
     {
         _log = log;
         _log.Info($"Creating AppDomain for test assembly: {assemblyPath}");
@@ -38,6 +47,11 @@ public class NetFxTestAssemblyContext : ITestAssemblyContext, IDisposable
             ApplicationBase = _bridgeTargetDir,
             ConfigurationFile = assemblyPath + ".config",
         };
+        // .NET Framework chooses some behaviour (TLS defaults, path handling, AppContext switch
+        // defaults) by the framework version a domain targets. Without this the domain would take
+        // the connector's version (net462), not the test project's.
+        if (!string.IsNullOrEmpty(targetFrameworkName))
+            setup.TargetFrameworkName = targetFrameworkName;
 
         _appDomain = AppDomain.CreateDomain(
             $"TestAssemblyDomain[{Path.GetFileName(assemblyPath)}]",
@@ -52,6 +66,7 @@ public class NetFxTestAssemblyContext : ITestAssemblyContext, IDisposable
 
         _proxy.Initialize(assemblyPath);
         _log.Info($"Proxy initialized for {assemblyPath}");
+        _log.Info($"{Runner.TestDomainTargetFrameworkLogPrefix}{_proxy.DomainTargetFrameworkName}");
     }
 
     public string TestAssemblyImageRuntimeVersion => _proxy.ImageRuntimeVersion;

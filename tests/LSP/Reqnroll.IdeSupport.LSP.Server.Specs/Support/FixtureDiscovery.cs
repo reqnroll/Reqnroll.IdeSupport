@@ -67,12 +67,12 @@ public static class FixtureDiscovery
 
     /// <summary>
     /// True when the connector the server picks for <paramref name="targetFramework"/> was deployed:
-    /// the matching .NET Framework connector, or the single net6.0 connector for any modern .NET.
+    /// the single net462 connector for any .NET Framework, or the single net6.0 connector for any modern .NET.
     /// </summary>
     private static bool IsConnectorAvailableFor(string targetFramework) =>
         Directory.Exists(Path.Combine(ConnectorsFolder,
             targetFramework.StartsWith("net4", StringComparison.Ordinal)
-                ? $"Reqnroll-Generic-{targetFramework}"
+                ? "Reqnroll-Generic-net462"
                 : "Reqnroll-Generic-net6.0"));
 
     /// <summary>True when the connector binaries and the external-bindings fixture were both deployed.</summary>

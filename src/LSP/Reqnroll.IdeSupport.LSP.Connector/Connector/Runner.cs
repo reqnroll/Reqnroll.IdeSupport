@@ -63,6 +63,9 @@ public class Runner
             Debugger.Launch();
     }
 
+    /// <summary>Prefix of the log line that reports the target framework the .NET Framework test AppDomain runs with.</summary>
+    public const string TestDomainTargetFrameworkLogPrefix = "Test AppDomain target framework: ";
+
     /// <summary>Prefix of the log line that reports the runtime version the connector runs on.</summary>
     public const string RuntimeVersionLogPrefix = "Connector runtime version: ";
 

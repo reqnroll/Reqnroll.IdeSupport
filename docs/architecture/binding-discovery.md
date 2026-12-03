@@ -141,9 +141,9 @@ operates degraded until the next successful run.
 
 Ported from the legacy `Reqnroll.VisualStudio` connector. The server launches the executable per request with the
 assembly path as an argument and reads the JSON discovery result from stdout and the exit code; there is no
-persistent pipe or port. It ships .NET Framework variants (net462, net472, net481) that use `AppDomain` isolation,
+persistent pipe or port. It ships one .NET Framework build (net462) that uses `AppDomain` isolation,
 because the cross-platform server cannot load a .NET Framework assembly into an `AssemblyLoadContext`. The server
-picks the variant by the target project's TFM. The Connector's own log file is buffered and written only on a
+picks the .NET Framework or the .NET build by the target project's TFM. The Connector's own log file is buffered and written only on a
 discovery error or at `Info`/`Verbose` level.
 
 ### 6.6 Error parity

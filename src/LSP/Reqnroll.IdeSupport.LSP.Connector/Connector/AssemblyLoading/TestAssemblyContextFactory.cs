@@ -13,7 +13,7 @@ public class TestAssemblyContextFactory : ITestAssemblyContextFactory
         log.Log(new Logging.Log(Logging.LogLevel.Info, $"Determined target framework moniker for assembly '{assemblyPath}' is '{tfm ?? "null"}'."));
 #if NETFRAMEWORK
         if (tfm != null && tfm.StartsWith(".NETFramework", StringComparison.OrdinalIgnoreCase))
-            return new netFx.NetFxTestAssemblyContext(assemblyPath, log);
+            return new netFx.NetFxTestAssemblyContext(assemblyPath, tfm, log);
         throw new PlatformNotSupportedException($"The test assembly targets {tfm ?? "null"}, but the connector is running on .NET Framework.");
 #else
         if (tfm != null && tfm.StartsWith(".NETFramework", StringComparison.OrdinalIgnoreCase))

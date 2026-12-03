@@ -7,9 +7,11 @@
          for net6.0) makes the host run it on the newest installed .NET runtime, which is at
          least the test assembly's own target framework whenever its tests can run on this
          machine. net6.0 is the oldest runtime a
-         machine needs to start the connector at all. The .NET Framework builds stay per
-         version because they are launched directly, not through the dotnet host. -->
-    <TargetFrameworks>net6.0;net481;net462;net472</TargetFrameworks>
+         machine needs to start the connector at all. Likewise one .NET Framework build
+         (net462) serves every .NET Framework project: .NET Framework is an in-place runtime,
+         so a net462 executable runs on whichever 4.x is installed, and the test AppDomain is
+         given the test assembly's own target framework (see NetFxTestAssemblyContext). -->
+    <TargetFrameworks>net6.0;net462</TargetFrameworks>
     <RuntimeIdentifiers>win-x64;linux-x64;osx-x64;osx-arm64</RuntimeIdentifiers>
     <LangVersion>latest</LangVersion>
     <Nullable>annotations</Nullable>
@@ -35,13 +37,13 @@
     <!--
     NETSDK1138: The target framework 'netXX.0' is out of support
     NETSDK1233: Targeting .NET 10.0 or higher in Visual Studio 2022 17.14 is not supported.
-    MSB3277: Expected assembly version conflicts when building multi-TFM (net10.0, net481, etc.)
+    MSB3277: Expected assembly version conflicts when building multi-TFM (net6.0, net462)
     SuppressTfmSupportBuildWarnings: NuGet packages (System.Text.Json, System.IO.Pipelines, etc.) at v9.x
       emit codeless MSBuild warnings for the EOL net6.0 TFM; intentional, net6.0 is the declared runtime floor.
     -->
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(TargetFramework)' == 'net462' Or '$(TargetFramework)' == 'net472' Or '$(TargetFramework)' == 'net481'">
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net462'">
     <IsNetFramework>true</IsNetFramework>
   </PropertyGroup>
   <PropertyGroup Condition="'$(IsNetFramework)' == ''">
@@ -93,6 +95,9 @@
     <Message Text="Copying: @(_FilesToCopy)-&gt;'$(_OutputCopyLocation)\%(RecursiveDir)%(Filename)%(Extension)'" Importance="high" />
 
     <RemoveDir Directories="$(_OutputCopyLocation)" />
+    <!-- Folders of the per-version .NET Framework builds that are no longer produced. The VSIX
+         globs the Connectors folder, so a leftover from an older local build would be shipped. -->
+    <RemoveDir Directories="$(_OutputCopyLocation)\..\Reqnroll-Generic-net472;$(_OutputCopyLocation)\..\Reqnroll-Generic-net481" />
 
     <Copy SourceFiles="@(_FilesToCopy)" DestinationFiles="$(_OutputCopyLocation)\%(RecursiveDir)%(Filename)%(Extension)" />
   </Target>
