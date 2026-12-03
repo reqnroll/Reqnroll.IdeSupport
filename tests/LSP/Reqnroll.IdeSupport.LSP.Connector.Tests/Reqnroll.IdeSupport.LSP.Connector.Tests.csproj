@@ -28,9 +28,12 @@
     <ProjectReference Include="../../../src/LSP/Reqnroll.IdeSupport.LSP.Connector/Connector/Connector.csproj" />
     <ProjectReference Include="../../../src/LSP/Reqnroll.IdeSupport.LSP.Connector/Reqnroll.IdeSupport.LSP.Connector.Models/Reqnroll.IdeSupport.LSP.Connector.Models.csproj" />
     <!-- Built first but not loaded: ConnectorRollForwardTests runs the real connector process
-         against it, as a test assembly targeting a newer .NET than the connector's net6.0. -->
+         against its net10.0 build, as a test assembly targeting a newer .NET than the connector's
+         net6.0, and NetFxConnectorTests against its net481 build. SkipGetTargetFrameworkProperties
+         builds every framework the fixture targets, not only the one nearest to net10.0. -->
     <ProjectReference Include="../Reqnroll.IdeSupport.LSP.Server.Specs.BindingsFixture/Reqnroll.IdeSupport.LSP.Server.Specs.BindingsFixture.csproj"
                       ReferenceOutputAssembly="false"
+                      SkipGetTargetFrameworkProperties="true"
                       Private="false" />
   </ItemGroup>
 
@@ -42,8 +45,24 @@
       <_Parameter2>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../../src/LSP/Reqnroll.IdeSupport.LSP.Connector/Connector/bin/$(Configuration)/net6.0/'))</_Parameter2>
     </AssemblyAttribute>
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>ConnectorNetFxOutputFolder</_Parameter1>
+      <_Parameter2>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../../src/LSP/Reqnroll.IdeSupport.LSP.Connector/Connector/bin/$(Configuration)/net462/'))</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>BindingsFixtureNetFxOutputFolder</_Parameter1>
+      <_Parameter2>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../Reqnroll.IdeSupport.LSP.Server.Specs.BindingsFixture/bin/$(Configuration)/net481/'))</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>BindingsFixtureOutputFolder</_Parameter1>
       <_Parameter2>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../Reqnroll.IdeSupport.LSP.Server.Specs.BindingsFixture/bin/$(Configuration)/net10.0/'))</_Parameter2>
     </AssemblyAttribute>
   </ItemGroup>
+
+  <!-- The project reference above builds only the connector's net6.0 output. NetFxConnectorTests
+       runs its net462 build, so build that one as well. -->
+  <Target Name="BuildNetFxConnector" BeforeTargets="Build">
+    <MSBuild Projects="../../../src/LSP/Reqnroll.IdeSupport.LSP.Connector/Connector/Connector.csproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration);TargetFramework=net462" />
+  </Target>
 </Project>

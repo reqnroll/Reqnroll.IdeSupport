@@ -187,6 +187,10 @@ public class NetFxAssemblyProxy : MarshalByRefObject, INetFxAssemblyProxy
         }
     }
 
+    /// <summary>Gets the target framework this AppDomain was created with, which sets the .NET Framework compatibility behaviour it runs with.</summary>
+    public string DomainTargetFrameworkName =>
+        AppDomain.CurrentDomain.SetupInformation.TargetFrameworkName ?? string.Empty;
+
     /// <summary>Gets or sets the test assembly location.</summary>
     public string TestAssemblyLocation => _testAssembly.Location;
     /// <summary>Gets or sets the test assembly full name.</summary>

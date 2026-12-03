@@ -39,18 +39,25 @@ public class GenericOutProcReqnrollConnectorTests
         return (path, args);
     }
 
-    // ── .NET Framework: returns the .exe path directly, no "exec" arguments ────
+    // ── .NET Framework: one net462 connector, launched directly ────────────────
+    // .NET Framework is an in-place runtime, so the net462 build runs on whichever 4.x is
+    // installed; a 4.8 project must not be sent to a build that requires 4.8.1.
+
+    private const string NetFxConnector = "Reqnroll-Generic-net462/reqnroll-ide-connector.exe";
 
     [Theory]
-    [InlineData(".NETFramework,Version=v4.6.2", "Reqnroll-Generic-net462/reqnroll-ide-connector.exe")]
-    [InlineData(".NETFramework,Version=v4.7.2", "Reqnroll-Generic-net472/reqnroll-ide-connector.exe")]
-    [InlineData(".NETFramework,Version=v4.8.1", "Reqnroll-Generic-net481/reqnroll-ide-connector.exe")]
-    public void GetConnectorPath_for_netfx_returns_exe_for_the_matching_minor_version(
-        string tfm, string expectedRelative)
+    [InlineData(".NETFramework,Version=v4.0")]
+    [InlineData(".NETFramework,Version=v4.5")]
+    [InlineData(".NETFramework,Version=v4.6.1")]
+    [InlineData(".NETFramework,Version=v4.6.2")]
+    [InlineData(".NETFramework,Version=v4.7.2")]
+    [InlineData(".NETFramework,Version=v4.8")]
+    [InlineData(".NETFramework,Version=v4.8.1")]
+    public void GetConnectorPath_for_netfx_returns_the_single_netfx_connector_exe(string tfm)
     {
         var (path, args) = Resolve(tfm);
 
-        path.Should().Be(Path.Combine(_extensionFolder, expectedRelative));
+        path.Should().Be(Path.Combine(_extensionFolder, NetFxConnector));
         args.Should().BeEmpty("netfx connectors are launched directly, not via 'dotnet exec'");
     }
 

@@ -7,10 +7,10 @@ namespace ReqnrollConnector.Logging;
 /// <remarks>
 /// This deliberately duplicates <c>Reqnroll.IdeSupport.Common.Logging.ReqnrollLogPaths</c> rather
 /// than referencing that assembly: the Connector is a short-lived, per-discovery-run executable
-/// multi-targeting eight frameworks from net462 through net10.0 (see <c>Connector.csproj</c>'s
+/// built for net6.0 and net462 (see <c>Connector.csproj</c>'s
 /// comments on why), and Common pulls in Newtonsoft.Json, System.IO.Abstractions, and several
 /// Microsoft.Extensions.* packages that this project has otherwise never needed - not a footprint
-/// worth adding to every one of those eight builds just to share ~15 lines of directory logic.
+/// worth adding to both builds just to share ~15 lines of directory logic.
 /// Keep this in sync by hand with <c>ReqnrollLogPaths</c> if that per-OS convention ever changes.
 /// The Connector writes only log files, never persisted state, so unlike the .NET host side there
 /// is no equivalent of <c>ReqnrollLogPaths.ResolveApplicationDirectory</c> to keep here.
@@ -31,13 +31,13 @@ internal static class ConnectorLogPaths
     {
 #if NET6_0_OR_GREATER
         // RuntimeInformation.OSDescription needs .NET Framework 4.7.1+ - unavailable on this
-        // project's net462/net472 targets - so the per-OS branch only compiles for modern .NET.
+        // project's net462 target - so the per-OS branch only compiles for modern .NET.
         return ResolveLogDirectory(
             System.Runtime.InteropServices.RuntimeInformation.OSDescription,
             Environment.GetEnvironmentVariable("LOCALAPPDATA"),
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
 #else
-        // The net462/net472/net481 builds only ever run on Windows, so LocalApplicationData
+        // The net462 build only ever runs on Windows, so LocalApplicationData
         // (which .NET only mismaps on macOS - see ReqnrollLogPaths' remarks) is correct as-is here.
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Reqnroll", "logs");
 #endif

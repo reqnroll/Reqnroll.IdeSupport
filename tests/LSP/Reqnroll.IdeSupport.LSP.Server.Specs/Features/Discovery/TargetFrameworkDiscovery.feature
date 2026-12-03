@@ -1,9 +1,10 @@
 @discovery
 Feature: Discovery across target frameworks
 
-The server picks the connector from the project's target framework: a .NET Framework project
-gets the .NET Framework connector for its version, and every modern .NET project gets the single
-.NET connector, which rolls forward to the project's runtime. The bindings fixture is built for
+The server picks the connector from the project's target framework: every .NET Framework project
+gets the single net462 .NET Framework connector, which runs on the installed 4.x and gives the test
+AppDomain the project's own target framework, and every modern .NET project gets the single .NET
+connector, which rolls forward to the project's runtime. The bindings fixture is built for
 net481, net8.0 and net10.0, and each build defines one step the others do not, so a scenario can
 tell which output discovery actually loaded.
 

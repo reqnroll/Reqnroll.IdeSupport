@@ -16,9 +16,10 @@ public class GenericOutProcReqnrollConnector : OutProcReqnrollConnector
     // (confirmed via a real Rider/Linux devcontainer run: "dotnet exec .../net8.0\reqnroll-ide-
     // connector.dll" — note the literal backslash — failed to launch). "/" is accepted as a path
     // separator on Windows too, so it works cross-platform without needing Path.Combine here.
-    private const string ConnectorNet462 = "Reqnroll-Generic-net462/reqnroll-ide-connector.exe";
-    private const string ConnectorNet472 = "Reqnroll-Generic-net472/reqnroll-ide-connector.exe";
-    private const string ConnectorNet481 = "Reqnroll-Generic-net481/reqnroll-ide-connector.exe";
+    // One .NET Framework connector serves every .NET Framework project: it is built for net462,
+    // and .NET Framework is an in-place runtime, so it runs on whichever 4.x is installed. The
+    // connector gives the test AppDomain the test assembly's own target framework.
+    private const string ConnectorNetFx = "Reqnroll-Generic-net462/reqnroll-ide-connector.exe";
     // One .NET connector serves every .NET project: it is built for net6.0 with
     // "rollForward": "LatestMajor" in its runtimeconfig.json, so the dotnet host runs it on the
     // newest installed runtime, which can load a test assembly built for any older or equal .NET.
@@ -48,15 +49,7 @@ public class GenericOutProcReqnrollConnector : OutProcReqnrollConnector
     protected override string GetConnectorPath(List<string> arguments)
     {
         if (_targetFrameworkMoniker.IsNetFramework && _targetFrameworkMoniker.HasVersion)
-        {
-            var netFxConnector = _targetFrameworkMoniker.Version.Minor switch
-            {
-                6 => ConnectorNet462,
-                7 => ConnectorNet472,
-                _ => ConnectorNet481,
-            };
-            return Path.Combine(GetConnectorsFolder(), netFxConnector);
-        }
+            return Path.Combine(GetConnectorsFolder(), ConnectorNetFx);
 
         return GetDotNetExecCommand(arguments, GetConnectorsFolder(), ConnectorNet);
     }
