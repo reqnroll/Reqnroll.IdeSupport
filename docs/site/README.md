@@ -16,11 +16,12 @@ without checking out `reqnroll/Reqnroll`.
 ```
 docs/site/
 ├── .devcontainer/        local dev container for building/previewing docs
+├── _static/              lightbox.js, lightbox.css, tables.css (synced)
 ├── conf.py, Makefile,    local-preview-only Sphinx scaffold (not synced)
-│   make.cmd, index.md
+│   make.cmd, index.md,
+│   requirements.txt
 └── ide-support/          <-- the actual content that ships; sync target is
-                              docs/ide-integrations/ide-support/ in
-                              reqnroll/Reqnroll
+                              docs/ide-support/ in reqnroll/Reqnroll
 ```
 
 `ide-support/` mirrors the MyST/`{toctree}` conventions already used by
@@ -47,13 +48,53 @@ A one-shot build is `make html` (or `make.cmd html` on Windows without `make`).
 
 ## Publishing to docs.reqnroll.net
 
-Not yet automated. Per the plan in issue #63, the intent is a GitHub Actions
-workflow, triggered on push to `main` and path-filtered to `docs/site/**`,
-that copies `ide-support/` into `reqnroll/Reqnroll`'s
-`docs/ide-integrations/ide-support/` and opens a PR there via a cross-repo
-token — reviewed and merged like any other change to that repo, which
-triggers its existing `build-docs` CI/ReadTheDocs deploy unmodified. Until
-that workflow exists, publishing is a manual copy.
+docs.reqnroll.net is built by Read the Docs from `reqnroll/Reqnroll`, so the
+content is copied there and published by merging a pull request in that
+repository. The [Publish docs](../../.github/workflows/publish-docs.yml)
+workflow does the copy; nothing needs to be copied by hand.
+
+1. In this repository, open **Actions > Publish docs > Run workflow**, pick
+   the branch to publish in "Use workflow from" (normally `main`), and run
+   it. Tick **Dry run** first if you only want to see what would change: the
+   run summary lists the changed files and nothing is pushed.
+2. The workflow mirrors `ide-support/` into `docs/ide-support/` in
+   `reqnroll/Reqnroll` (pages deleted here are deleted there too), copies
+   `_static/lightbox.js` to `docs/_static/` and `_static/lightbox.css` and
+   `_static/tables.css` to `docs/_static/css/`, and opens a pull request from
+   the `docs/ide-support-sync` branch. If that pull request is still open
+   from an earlier run, it is updated instead of opening another one. If
+   nothing changed, the run says so and does nothing.
+3. A Reqnroll maintainer reviews and merges the pull request, which builds
+   and deploys the site as for any other docs change there.
+
+The workflow is started by hand rather than on every push to `main`, so a
+doc change for a feature that has not been released yet does not reach the
+site (or open a pull request in another repository) before the release that
+ships it. Run it after a release, or whenever a doc-only fix should go out
+without waiting for one.
+
+Things to know:
+
+- **Make fixes here, not in the pull request.** The sync branch is recreated
+  from `reqnroll/Reqnroll`'s `main` on every run, so commits added to it by
+  hand are lost on the next run, and a fix made only in `reqnroll/Reqnroll`
+  is overwritten by the next sync.
+- **The preview scaffold is not copied.** `conf.py`, `requirements.txt` and
+  `index.md` here only drive the local preview. A change that needs a new
+  Sphinx extension, setting or static file registration in
+  `reqnroll/Reqnroll`'s own `docs/conf.py` or `docs/requirements.txt` has to
+  be made there by hand, in its own pull request merged first.
+- **Build strictness differs.** `reqnroll/Reqnroll`'s `build-docs` CI job
+  treats warnings as errors; a local `make html` does not. Check the local build's warnings (or
+  run `sphinx-build -M html . _build --fail-on-warning`) before publishing.
+- **Token.** The workflow uses the `REQNROLL_DOCS_TOKEN` repository secret: a
+  personal access token (fine-grained is best) with **Contents** and **Pull
+  requests** read/write access to `reqnroll/Reqnroll`. The sync commit is
+  made as the token's owner, with that account's GitHub no-reply email, so
+  the commit, the push and the pull request all show the same account. A
+  GitHub App installation token does not work: it cannot be stored as a
+  secret (it expires after an hour) and has no user to commit as. A dry run
+  does not need a token.
 
 ## Media (screenshots / gifs)
 
