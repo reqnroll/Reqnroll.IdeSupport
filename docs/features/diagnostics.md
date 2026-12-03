@@ -166,7 +166,8 @@ every 7 to 15 seconds and VS Code occasionally, and with no handler every poll f
 6. **Path identity can fake an ambiguity.** If a compiled DLL was built with source paths that differ from what the client
    reports for the same files (built in a devcontainer, opened natively), the path-based file identity check in
    `ReplaceBindings` never recognises them as one file and every binding is registered twice, so steps report ambiguous.
-   Compare paths only through `PathUtils.NormalizeForComparison`.
+   Compare paths only through `FileKey` or `PathUtils.IsSamePath`, which agree, both built on
+   `PathUtils.NormalizeForComparison`.
 7. **Diagnostics ownership is split.** The server publishes for `.feature` and for binding shape in `.cs`; IDEs merge these
    with the native C# server's diagnostics with no special handling in any client.
 
