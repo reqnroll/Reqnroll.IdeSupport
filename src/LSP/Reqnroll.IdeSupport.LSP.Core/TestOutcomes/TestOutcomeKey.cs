@@ -15,12 +15,25 @@ namespace Reqnroll.IdeSupport.LSP.Core.TestOutcomes;
 /// (<c>So23(System.String,…)</c>), a CodeLens lookup doesn't, and Reqnroll never generates overloaded
 /// scenario methods in one feature class, so the name alone is unambiguous.
 /// </summary>
+/// <remarks>
+/// <see cref="Comparer"/> compares the container by <see cref="SourceKey"/>, so a key built with
+/// the constructor directly (as persistence does, from a path saved by an earlier version) still
+/// matches one built through <see cref="From"/> or <see cref="ForLookup"/>.
+/// </remarks>
 public sealed record TestOutcomeKey(string Source, string TypeFullName, string MethodName)
 {
+    /// <summary>The container path, as supplied.</summary>
+    /// <remarks>Get-only, so a <c>with</c> expression cannot change it out from under <see cref="SourceKey"/>.</remarks>
+    public string Source { get; } = Source;
+
+    /// <summary>The <see cref="FileKey"/> of <see cref="Source"/>, built once at construction.</summary>
+    public FileKey SourceKey { get; } = FileKey.FromPath(Source);
+
     /// <summary>
     /// Builds a key from a result's identity fields, preferring vstest's row-invariant
     /// <c>ManagedType</c>/<c>ManagedMethod</c> properties and falling back to splitting the FQN for
-    /// adapters that don't set them. The source path is normalized once here (every path comparison in the extension must go through the same routine).
+    /// adapters that don't set them. The source path is normalized here so <see cref="Source"/> is
+    /// stored and persisted in one spelling; identity itself is <see cref="SourceKey"/>.
     /// </summary>
     public static TestOutcomeKey? From(string? source, string? managedType, string? managedMethod, string? fullyQualifiedName)
     {
@@ -53,8 +66,7 @@ public sealed record TestOutcomeKey(string Source, string TypeFullName, string M
     }
 
     /// <summary>
-    /// Source paths compare case-insensitively (Windows file system; <see cref="PathUtils.NormalizeForComparison"/>
-    /// deliberately doesn't fold case), type and method names compare ordinally.
+    /// Containers compare by <see cref="SourceKey"/>; type and method names compare ordinally.
     /// </summary>
     public static IEqualityComparer<TestOutcomeKey> Comparer { get; } = new KeyComparer();
 
@@ -64,7 +76,7 @@ public sealed record TestOutcomeKey(string Source, string TypeFullName, string M
         {
             if (ReferenceEquals(x, y)) return true;
             if (x is null || y is null) return false;
-            return string.Equals(x.Source, y.Source, StringComparison.OrdinalIgnoreCase)
+            return x.SourceKey.Equals(y.SourceKey)
                    && string.Equals(x.TypeFullName, y.TypeFullName, StringComparison.Ordinal)
                    && string.Equals(x.MethodName, y.MethodName, StringComparison.Ordinal);
         }
@@ -73,7 +85,7 @@ public sealed record TestOutcomeKey(string Source, string TypeFullName, string M
         {
             unchecked
             {
-                var hash = StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Source);
+                var hash = obj.SourceKey.GetHashCode();
                 hash = hash * 31 + StringComparer.Ordinal.GetHashCode(obj.TypeFullName);
                 hash = hash * 31 + StringComparer.Ordinal.GetHashCode(obj.MethodName);
                 return hash;
