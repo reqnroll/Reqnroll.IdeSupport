@@ -1,3 +1,4 @@
+using Reqnroll.IdeSupport.Common.Configuration.EditorConfig;
 ﻿using Gherkin;
 using OmniSharp.Extensions.LanguageServer.Protocol;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
@@ -68,7 +69,7 @@ public class CodeActionHandlerTests
     private CodeActionHandler CreateSut(ClientIdeContext? clientIde = null) =>
         new(_matchService, _scaffoldService, _scopeManager, _bufferService, _logger, _fileSystem,
             _csharpFileTextCache, _completionService, _errorTelemetryService,
-            _telemetryService, clientIde: clientIde);
+            new FileSystemEditorConfigOptionsProvider(_fileSystem), _telemetryService, clientIde: clientIde);
 
     private static ClientIdeContext TitleSortingClient() =>
         new("visualstudio", new IdeBehaviours { SortsCodeActionsByPriorityThenTitle = true });

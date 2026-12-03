@@ -1,4 +1,5 @@
 using Reqnroll.IdeSupport.Common;
+using Reqnroll.IdeSupport.Common.Configuration.EditorConfig;
 using Reqnroll.IdeSupport.Common.Configuration.Model;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.ProjectSystem.Configuration;
@@ -39,9 +40,76 @@ public class StepDefinitionTargetResolverTests : IDisposable
         try { if (Directory.Exists(_projectFolder)) Directory.Delete(_projectFolder, recursive: true); } catch { /* best-effort */ }
     }
 
-    private StepDefinitionTargetResolver CreateSut() => new(_scopeManager, _fileSystem);
+    private StepDefinitionTargetResolver CreateSut() =>
+        CreateSut(new FileSystemEditorConfigOptionsProvider(_fileSystem));
+
+    private StepDefinitionTargetResolver CreateSut(IEditorConfigOptionsProvider editorConfigOptionsProvider) =>
+        new(_scopeManager, _fileSystem, editorConfigOptionsProvider, _ideLogger);
 
     private string FeaturePath(string name = "CalculatorSteps.feature") => Path.Combine(_projectFolder, name);
+
+    private void WriteEditorConfig(string content) =>
+        File.WriteAllText(Path.Combine(_projectFolder, ".editorconfig"), "root = true\n" + content);
+
+    [Theory]
+    [InlineData("file_scoped")]
+    [InlineData("file_scoped:suggestion")]
+    public void Resolve_uses_file_scoped_namespaces_when_editorconfig_requests_them(string value)
+    {
+        WriteEditorConfig($"[*.cs]\ncsharp_style_namespace_declarations = {value}\n");
+
+        var target = CreateSut().Resolve(FeatureUri, FeaturePath(), primaryOwner: null, matchSet: null);
+
+        target.CSharpConfig.UseFileScopedNamespaces.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Resolve_uses_block_scoped_namespaces_when_editorconfig_does_not_set_the_style()
+    {
+        WriteEditorConfig("[*.cs]\nindent_style = space\n");
+
+        var target = CreateSut().Resolve(FeatureUri, FeaturePath(), primaryOwner: null, matchSet: null);
+
+        target.CSharpConfig.UseFileScopedNamespaces.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Resolve_reads_the_namespace_style_for_the_new_cs_file_not_the_feature_file()
+    {
+        // A setting scoped to .feature files must not leak into the generated .cs file.
+        WriteEditorConfig("[*.feature]\ncsharp_style_namespace_declarations = file_scoped\n");
+
+        var target = CreateSut().Resolve(FeatureUri, FeaturePath(), primaryOwner: null, matchSet: null);
+
+        target.CSharpConfig.UseFileScopedNamespaces.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Resolve_picks_up_an_editorconfig_change_between_requests()
+    {
+        var sut = CreateSut();
+        WriteEditorConfig("[*.cs]\ncsharp_style_namespace_declarations = block_scoped\n");
+        sut.Resolve(FeatureUri, FeaturePath(), primaryOwner: null, matchSet: null)
+           .CSharpConfig.UseFileScopedNamespaces.Should().BeFalse();
+
+        WriteEditorConfig("[*.cs]\ncsharp_style_namespace_declarations = file_scoped\n");
+        File.SetLastWriteTimeUtc(Path.Combine(_projectFolder, ".editorconfig"), DateTime.UtcNow.AddMinutes(1));
+
+        sut.Resolve(FeatureUri, FeaturePath(), primaryOwner: null, matchSet: null)
+           .CSharpConfig.UseFileScopedNamespaces.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Resolve_falls_back_to_block_scoped_namespaces_when_the_editorconfig_cannot_be_read()
+    {
+        var provider = Substitute.For<IEditorConfigOptionsProvider>();
+        provider.GetEditorConfigOptionsByPath(Arg.Any<string>()).Returns(_ => throw new IOException("locked"));
+
+        var target = CreateSut(provider).Resolve(FeatureUri, FeaturePath(), primaryOwner: null, matchSet: null);
+
+        target.CSharpConfig.UseFileScopedNamespaces.Should().BeFalse();
+        target.TargetPath.Should().EndWith("CalculatorStepsStepDefinitions.cs");
+    }
 
     [Fact]
     public void Resolve_with_no_candidates_falls_back_to_a_sibling_StepDefinitions_folder_if_it_exists()

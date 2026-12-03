@@ -3,6 +3,7 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
 using OmniSharp.Extensions.LanguageServer.Protocol.Document;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 using Reqnroll.IdeSupport.Common;
+using Reqnroll.IdeSupport.Common.Configuration.EditorConfig;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.Lsp;
 using Reqnroll.IdeSupport.Common.Telemetry;
@@ -68,6 +69,7 @@ public sealed class CodeActionHandler : ICodeActionHandler
         ICSharpFileTextCache      csharpFileTextCache,
         ICompletionService        completionService,
         IErrorTelemetryService    errorTelemetryService,
+        IEditorConfigOptionsProvider editorConfigOptionsProvider,
         ILspTelemetryService?     telemetryService = null,
         IOperationDurationRecorder? recorder = null,
         ClientIdeContext?         clientIde = null)
@@ -78,7 +80,7 @@ public sealed class CodeActionHandler : ICodeActionHandler
         _logger          = logger;
         _telemetryService = telemetryService;
         _recorder        = recorder ?? NullOperationDurationRecorder.Instance;
-        _targetResolver  = new StepDefinitionTargetResolver(scopeManager, fileSystem);
+        _targetResolver  = new StepDefinitionTargetResolver(scopeManager, fileSystem, editorConfigOptionsProvider, logger);
         _actionBuilder   = new DefineStepsActionBuilder(scaffoldService, fileSystem, csharpFileTextCache, logger);
         _parserErrorActionBuilder = new ParserErrorActionBuilder(completionService, errorTelemetryService);
         _clientIde       = clientIde;

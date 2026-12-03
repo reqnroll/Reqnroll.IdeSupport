@@ -1,6 +1,8 @@
 using OmniSharp.Extensions.LanguageServer.Protocol;
 using Reqnroll.IdeSupport.Common;
+using Reqnroll.IdeSupport.Common.Configuration.EditorConfig;
 using Reqnroll.IdeSupport.Common.Configuration.Model;
+using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.LSP.Core.Matching;
 using Reqnroll.IdeSupport.LSP.Core.Scaffolding;
 using Reqnroll.IdeSupport.LSP.Server.Workspace;
@@ -39,12 +41,20 @@ internal sealed class StepDefinitionTargetResolver
 
     private readonly ILspWorkspaceScopeManager _scopeManager;
     private readonly IFileSystemForIDE _fileSystem;
+    private readonly IEditorConfigOptionsProvider _editorConfigOptionsProvider;
+    private readonly IIdeSupportLogger _logger;
 
     /// <summary>Initializes a new instance of the <see cref="StepDefinitionTargetResolver"/> class.</summary>
-    public StepDefinitionTargetResolver(ILspWorkspaceScopeManager scopeManager, IFileSystemForIDE fileSystem)
+    public StepDefinitionTargetResolver(
+        ILspWorkspaceScopeManager scopeManager,
+        IFileSystemForIDE fileSystem,
+        IEditorConfigOptionsProvider editorConfigOptionsProvider,
+        IIdeSupportLogger logger)
     {
         _scopeManager = scopeManager;
         _fileSystem = fileSystem;
+        _editorConfigOptionsProvider = editorConfigOptionsProvider;
+        _logger = logger;
     }
 
     /// <summary>Resolves the target for a "Define Steps" action on <paramref name="featurePath"/>.</summary>
@@ -58,7 +68,6 @@ internal sealed class StepDefinitionTargetResolver
         var configProvider = _scopeManager.GetConfigurationProviderForUri(uri);
         var config = configProvider.GetConfiguration();
         var style  = config?.SnippetExpressionStyle ?? SnippetExpressionStyle.CucumberExpression;
-        var csharpConfig = new CSharpCodeGenerationConfiguration();
 
         // Determine target file metadata.
         var className     = StepDefinitionFileBuilder.ClassNameFromFeaturePath(featurePath);
@@ -98,8 +107,34 @@ internal sealed class StepDefinitionTargetResolver
         className = Path.GetFileNameWithoutExtension(targetPath);
         var @namespace = StepDefinitionFileBuilder.DeriveNamespace(projectFolder, defaultNs, targetPath);
 
+        // C# code-style settings come from the .editorconfig that applies to the file being
+        // created: [*.cs] sections do not match the .feature path. The provider re-checks each
+        // .editorconfig's last-write time on lookup, so edits apply without a watched-file event.
+        var csharpConfig = ReadCSharpConfig(targetPath);
+
         return new StepDefinitionTarget(
             style, csharpConfig, className, @namespace, targetPath, appendCandidates, "    ", Environment.NewLine);
+    }
+
+    /// <summary>
+    /// Reads the C# code-generation settings for <paramref name="targetPath"/> from
+    /// <c>.editorconfig</c>. An <c>.editorconfig</c> that cannot be read (locked while being
+    /// saved, no access) leaves the defaults in place rather than failing the whole
+    /// code-action request.
+    /// </summary>
+    private CSharpCodeGenerationConfiguration ReadCSharpConfig(string targetPath)
+    {
+        var csharpConfig = new CSharpCodeGenerationConfiguration();
+        try
+        {
+            _editorConfigOptionsProvider.GetEditorConfigOptionsByPath(targetPath).UpdateFromEditorConfig(csharpConfig);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning($"StepDefinitionTargetResolver: could not read .editorconfig for {targetPath}, using default C# code style: {ex.Message}");
+            return new CSharpCodeGenerationConfiguration();
+        }
+        return csharpConfig;
     }
 
     /// <summary>
