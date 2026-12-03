@@ -1,4 +1,5 @@
 using OmniSharp.Extensions.LanguageServer.Protocol;
+using Reqnroll.IdeSupport.Common.ProjectSystem;
 using Reqnroll.IdeSupport.LSP.Core.Matching;
 using Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin;
 
@@ -97,11 +98,19 @@ public interface IDocumentBufferService
     IEnumerable<DocumentBuffer> All { get; }
 }
 
-/// <summary>Default in-memory implementation of <see cref="IDocumentBufferService"/> backed by a concurrent dictionary keyed on URI.</summary>
+/// <summary>Default in-memory implementation of <see cref="IDocumentBufferService"/> backed by a concurrent dictionary keyed on the document's <see cref="FileKey"/>.</summary>
+/// <remarks>
+/// Keying on <see cref="FileKey"/> rather than the URI text gives the buffer map the same idea of
+/// "same file" as every other file-keyed map in the server. <see cref="DocumentUri"/> already renders
+/// <c>file:///c%3A/repo/a.feature</c> and <c>file:///C:/repo/a.feature</c> alike; the key also folds
+/// drive-letter case and <c>.</c>/<c>..</c> segments. Each buffer keeps the URI of the update that
+/// created it, so the spelling handed back to a client is the one a client last sent.
+/// </remarks>
 public class DocumentBufferService : IDocumentBufferService
 {
-    private readonly ConcurrentDictionary<string, DocumentBuffer> _buffers =
-        new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<FileKey, DocumentBuffer> _buffers = new();
+
+    private static FileKey KeyOf(DocumentUri uri) => FileKey.FromUri(uri.ToString());
 
     /// <inheritdoc/>
     public void Update(DocumentUri uri, int? version, string text, long generation = 0)
@@ -110,7 +119,7 @@ public class DocumentBufferService : IDocumentBufferService
         // to one document can reach here out of order, and the older text must not replace the newer.
         var buffer = new DocumentBuffer(uri, version, text, generation: generation);
         _buffers.AddOrUpdate(
-            uri.ToString(),
+            KeyOf(uri),
             buffer,
             (_, existing) => existing.Generation > generation ? existing : buffer);
     }
@@ -125,7 +134,7 @@ public class DocumentBufferService : IDocumentBufferService
         // Update/UpdateTags replaced it, and give up once Remove has taken it away.
         // Likewise, tags computed from an older generation must not be attached to a newer
         // buffer: Update replaced the text (and cleared the tags) while the parse ran.
-        var key = uri.ToString();
+        var key = KeyOf(uri);
         while (_buffers.TryGetValue(key, out var existing))
         {
             if (existing.Generation != stamp.ContentGeneration)
@@ -138,11 +147,11 @@ public class DocumentBufferService : IDocumentBufferService
 
     /// <inheritdoc/>
     public bool TryGet(DocumentUri uri, out DocumentBuffer? buffer)
-        => _buffers.TryGetValue(uri.ToString(), out buffer);
+        => _buffers.TryGetValue(KeyOf(uri), out buffer);
 
     /// <inheritdoc/>
     public void Remove(DocumentUri uri)
-        => _buffers.TryRemove(uri.ToString(), out _);
+        => _buffers.TryRemove(KeyOf(uri), out _);
 
     /// <inheritdoc/>
     public IEnumerable<DocumentBuffer> All => _buffers.Values;
