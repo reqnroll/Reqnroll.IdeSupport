@@ -43,6 +43,12 @@ on:
         type: boolean
         required: false
         default: false
+      main-version:
+        description: >-
+          ReqnrollIdeSupportMainVersion for this run (<year>.<number>), as ci.yml's changes job picked it: the
+          one in build/Version.props, or the new year's first version on a release run.
+        type: string
+        required: true
 
 env:
   DOTNET_VERSION: '10.0.x'
@@ -56,7 +62,8 @@ env:
   # AssemblyInformationalVersion / ServerInfo.Version (see Program.GetServerVersion). The
   # GitHub Actions run number is monotonically increasing and never reused, so it sorts
   # consistently across builds — see reqnroll/Reqnroll.VisualStudio's ci.yml for the pattern.
-  BUILD_NUMBER_ARG: -p:ReqnrollIdeSupportBuildNumber=${{ github.run_number }}
+  # The main version comes from the caller, so the server carries the same version as the packages.
+  BUILD_NUMBER_ARG: -p:ReqnrollIdeSupportBuildNumber=${{ github.run_number }} -p:ReqnrollIdeSupportMainVersion=${{ inputs.main-version }}
   CONNECTOR_PROJECT: src/LSP/Reqnroll.IdeSupport.LSP.Connector/Connector/Connector.csproj
   LSP_CORE_PROJECT: src/LSP/Reqnroll.IdeSupport.LSP.Core/Reqnroll.IdeSupport.LSP.Core.csproj
   LSP_SERVER_PROJECT: src/LSP/Reqnroll.IdeSupport.LSP.Server/Reqnroll.IdeSupport.LSP.Server.csproj

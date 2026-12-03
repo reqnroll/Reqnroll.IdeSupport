@@ -145,14 +145,19 @@ A release is a manual run of `ci.yml` on `main` with `deploy_packages` and `is_p
 reqnroll/Reqnroll uses). One input without the other, or a branch other than `main`, fails the run at once: the Visual
 Studio Marketplace has no pre-release channel. A release run:
 
-1. **Rolls the changelog** in the `changes` job (`tools/Changelog.ps1 Release`): `## [Unreleased]` becomes
+1. **Picks the version** in the `changes` job (`tools/Release/Release.psm1`): `ReqnrollIdeSupportMainVersion` from
+   `build/Version.props`, unless the release is made in a later year than that version's, which makes it the new
+   year's first release, `<year>.1` (for example `2027.1` in January 2027 after `2026.3` was released). Every package,
+   and the server they bundle, carries `<that version>.<run number>`; the .NET builds get it through
+   `-p:ReqnrollIdeSupportMainVersion`.
+2. **Rolls the changelog** in the `changes` job (`tools/Changelog.ps1 Release`): `## [Unreleased]` becomes
    `## [<main version>] - <date>` under a new empty `[Unreleased]`, with a compare link to the tag
    `v<main version>.<run number>`. It fails when `[Unreleased]` is empty, when the version is already listed or when
    the file breaks the format. The result is the `release-changelog` artifact; the repository is not changed yet.
-2. **Builds and tests every client** with `prod` telemetry. Each build job copies the rolled changelog over
+3. **Builds and tests every client** with `prod` telemetry. Each build job copies the rolled changelog over
    `CHANGELOG.md` first, so the VSIX `CHANGELOG.txt`, the VS Code `CHANGELOG.md` and Rider's change notes carry the
    release's heading.
-3. **Publishes** in three parallel jobs, which wait in the `production_environment` environment for a release
+4. **Publishes** in three parallel jobs, which wait in the `production_environment` environment for a release
    manager's approval (one approval releases all three):
    - `release-vs`: `VsixPublisher.exe publish -oidc` with the extension's `publishManifest.json`.
    - `release-vscode`: `vsce publish --oidc --skip-duplicate`, with the `vsce` from `src/VSCode`'s lockfile.
@@ -164,10 +169,11 @@ Studio Marketplace has no pre-release channel. A release run:
    then waits up to 30 minutes for the Marketplace to list the new version (`tools/Test-MarketplaceVersion.ps1`).
    JetBrains reviews an update before it is public and its API does not list one under review, so `release-rider`
    checks only the upload's response.
-4. **Finishes** in `release-finish`, once all three succeeded (it asks for approval too, since it uses an environment
+5. **Finishes** in `release-finish`, once all three succeeded (it asks for approval too, since it uses an environment
    secret): tags `v<build version>` on the commit the run built, creates the GitHub release with the three packages and
-   the version's changelog section, and pushes one commit to `main` with the rolled `CHANGELOG.md` and the next
-   `ReqnrollIdeSupportMainVersion` (minor + 1, in `build/Version.props` and `src/VSCode/package.json`/`package-lock.json`).
+   the version's changelog section, and pushes one commit to `main` with the rolled `CHANGELOG.md` and the version
+   after the released one (`2026.3` → `2026.4`, `2027.1` → `2027.2`) in `build/Version.props` and
+   `src/VSCode/package.json`/`package-lock.json`.
    The push uses `RELEASE_GIT_SSH_KEY`, a deploy key `main`'s protection lets through. It is not forced: when `main`
    moved during the run, it is refused, and the roll and bump are made by hand. Don't merge pull requests during a
    release run.
@@ -178,8 +184,8 @@ team, prevent self-review on, admin bypass allowed, deployment branches `main` o
 Visual Studio Marketplace publisher (repository owner `reqnroll`, repository `Reqnroll.IdeSupport`, workflow
 `ci.yml`, environment `production_environment`).
 
-A new year's first version (for example `2027.1`) is set by hand in `build/Version.props` and `src/VSCode/package.json`
-after the release; the automatic bump only raises the minor number.
+A version left in `build/Version.props` from the year before (`2026.4` after the last 2026 release) is never released
+under that number: the year's first release replaces it with `<year>.1`.
 
 ## 7. Pitfalls and design decisions
 

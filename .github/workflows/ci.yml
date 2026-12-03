@@ -146,7 +146,8 @@ env:
   VSCODE_DIR: src/VSCode
   # See test-lsp.yml for what this feeds (VersionPrefix -> AssemblyInformationalVersion ->
   # ServerInfo.Version). Applied to every project built here so the whole run carries the
-  # same build number.
+  # same build number. The VS jobs add -p:ReqnrollIdeSupportMainVersion from the changes job,
+  # which a workflow-level variable cannot read.
   BUILD_NUMBER_ARG: -p:ReqnrollIdeSupportBuildNumber=${{ github.run_number }}
   EXTENSION_PROJECT: src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/Reqnroll.IdeSupport.VisualStudio.Extension.csproj
   TESTS_PROJECT: tests/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Tests/Reqnroll.IdeSupport.VisualStudio.Tests.csproj
@@ -197,13 +198,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # <ReqnrollIdeSupportMainVersion>.<run number> — the same version build/Version.props gives the .NET
-      # projects via BUILD_NUMBER_ARG, computed once here so the VS Code and Rider packages (which
-      # don't go through MSBuild) carry it too. Every IDE installs a package as an upgrade only when
-      # its version is higher than the installed one, so each CI build must carry its run number
-      # (issue #746).
-      - name: Compute build version
-        id: version
+      # The repository's ReqnrollIdeSupportMainVersion, checked against the VS Code package.json.
+      - name: Read the repository version
+        id: repo
         run: |
           main_version=$(sed -n 's:.*<ReqnrollIdeSupportMainVersion>\(.*\)</ReqnrollIdeSupportMainVersion>.*:\1:p' build/Version.props)
           # Numeric major.minor only: the VSIX manifest needs a plain System.Version (no suffix), and
@@ -220,16 +217,47 @@ jobs:
             exit 1
           fi
           echo "main_version=$main_version" >> "$GITHUB_OUTPUT"
-          echo "build_version=$main_version.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
-      # The release's notes: [Unreleased] becomes [<main version>] - <today>, linked to the tag v<build version>.
+      # <main version>.<run number>, the version every package of this run carries: computed once here and
+      # passed to every build (-p:ReqnrollIdeSupportMainVersion for the .NET projects, npm version for VS Code,
+      # -PpluginVersion for Rider). Every IDE installs a package as an upgrade only when its version is higher
+      # than the installed one, so each CI build must carry its run number (issue #746).
+      #
+      # The main version is the repository's, except on a release run in a year after the repository
+      # version's: that release is the new year's first, <year>.1 (tools/Release/Release.psm1). The date is
+      # the release date the changelog roll uses too.
+      - name: Compute build version
+        id: version
+        shell: pwsh
+        env:
+          REPOSITORY_VERSION: ${{ steps.repo.outputs.main_version }}
+          RELEASE: ${{ steps.release.outputs.release }}
+        run: |
+          ./tools/Release/Release.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Import-Module ./tools/Release/Release.psm1
+          $today = [DateTime]::UtcNow.Date
+          $main = $env:REPOSITORY_VERSION
+          if ($env:RELEASE -eq 'true') {
+            $main = Get-ReleaseMainVersion -RepositoryVersion $env:REPOSITORY_VERSION -Date $today
+            if ($main -ne $env:REPOSITORY_VERSION) {
+              Write-Host "::notice::First release of $($today.Year): released as $main, not $($env:REPOSITORY_VERSION) (build/Version.props)."
+            }
+          }
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value @(
+            "main_version=$main"
+            "build_version=$main.${{ github.run_number }}"
+            "release_date=$($today.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture))"
+          )
+
+      # The release's notes: [Unreleased] becomes [<main version>] - <release date>, linked to the tag v<build version>.
       # Fails the run when [Unreleased] is empty, when the version is already in the file or when the file
       # breaks the format. Only the artifact changes here; release-finish commits it to main after publishing.
       - name: Roll the changelog for the release
         if: steps.release.outputs.release == 'true'
         shell: pwsh
         run: |
-          ./tools/Changelog.ps1 Release -Version '${{ steps.version.outputs.main_version }}' -Tag 'v${{ steps.version.outputs.build_version }}' -OutputPath release-changelog/CHANGELOG.md
+          ./tools/Changelog.ps1 Release -Version '${{ steps.version.outputs.main_version }}' -Tag 'v${{ steps.version.outputs.build_version }}' -Date '${{ steps.version.outputs.release_date }}' -OutputPath release-changelog/CHANGELOG.md
           # The GitHub release's description: this version's entries for every IDE, without the file title.
           $notes = ./tools/Changelog.ps1 Export -Path release-changelog/CHANGELOG.md -Version '${{ steps.version.outputs.main_version }}'
           $body = ($notes -split '\r?\n' | Select-Object -Skip 1) -join "`n"
@@ -308,6 +336,7 @@ jobs:
     uses: ./.github/workflows/test-lsp.yml
     with:
       skip-tests: ${{ needs.changes.outputs.core_lsp != 'true' }}
+      main-version: ${{ needs.changes.outputs.main_version }}
 
   # ===========================================================================
   # Visual Studio extension
@@ -374,7 +403,7 @@ jobs:
         run: dotnet restore ${{ env.EXTENSION_PROJECT }} -p:UseExternalLspServerBuild=true "-p:LspServerBuildDir=${{ github.workspace }}\lsp-server-win-x64\"
 
       - name: Build VSIX (${{ env.CONFIGURATION }})
-        run: dotnet build ${{ env.EXTENSION_PROJECT }} --no-restore --configuration ${{ env.CONFIGURATION }} -p:UseExternalLspServerBuild=true "-p:LspServerBuildDir=${{ github.workspace }}\lsp-server-win-x64\" ${{ env.BUILD_NUMBER_ARG }}
+        run: dotnet build ${{ env.EXTENSION_PROJECT }} --no-restore --configuration ${{ env.CONFIGURATION }} -p:UseExternalLspServerBuild=true "-p:LspServerBuildDir=${{ github.workspace }}\lsp-server-win-x64\" ${{ env.BUILD_NUMBER_ARG }} -p:ReqnrollIdeSupportMainVersion=${{ needs.changes.outputs.main_version }}
 
       # VS installs a VSIX as an upgrade only when its manifest Identity Version is higher than the
       # installed one (issue #746). The version comes from a GetVsixVersion token that silently
@@ -419,7 +448,7 @@ jobs:
   # ---------------------------------------------------------------------------
   test-vs-extension:
     name: VS / Test (Extension)
-    needs: [build-vs-extension]
+    needs: [changes, build-vs-extension]
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -456,7 +485,7 @@ jobs:
         run: dotnet restore ${{ env.TESTS_PROJECT }} -p:UseExternalLspServerBuild=true "-p:LspServerBuildDir=${{ github.workspace }}\lsp-server-win-x64\"
 
       - name: Test
-        run: dotnet test ${{ env.TESTS_PROJECT }} --no-restore --configuration ${{ env.CONFIGURATION }} --logger trx --logger "GitHubActions;summary-include-passed=false" --results-directory TestResults -p:UseExternalLspServerBuild=true "-p:LspServerBuildDir=${{ github.workspace }}\lsp-server-win-x64\" ${{ env.BUILD_NUMBER_ARG }}
+        run: dotnet test ${{ env.TESTS_PROJECT }} --no-restore --configuration ${{ env.CONFIGURATION }} --logger trx --logger "GitHubActions;summary-include-passed=false" --results-directory TestResults -p:UseExternalLspServerBuild=true "-p:LspServerBuildDir=${{ github.workspace }}\lsp-server-win-x64\" ${{ env.BUILD_NUMBER_ARG }} -p:ReqnrollIdeSupportMainVersion=${{ needs.changes.outputs.main_version }}
 
       - name: Upload Test Result TRX Files
         uses: actions/upload-artifact@v7
@@ -1258,8 +1287,8 @@ jobs:
   #  1. Tag v<build version> on the commit this run built and create the GitHub
   #     release, with the three packages and the release's changelog section.
   #  2. Push one commit to main: the rolled CHANGELOG.md (exactly what the
-  #     packages carry) and the next ReqnrollIdeSupportMainVersion, in
-  #     build/Version.props and src/VSCode/package.json together.
+  #     packages carry) and the version after the released one (Get-NextMainVersion),
+  #     in build/Version.props and src/VSCode/package.json together.
   # The commit is made on top of the commit this run built. If main has moved
   # since, the push is refused rather than overwriting a newer CHANGELOG.md;
   # make the roll and the bump by hand then. Pushing to main needs
@@ -1325,12 +1354,12 @@ jobs:
           fi
 
       - name: Push the changelog roll and the version bump to main
+        # The next version follows the released one, which is the new year's first when the release was the
+        # first of a year: after 2027.1, 2027.2, whatever build/Version.props held before.
         run: |
-          major=${MAIN_VERSION%%.*}
-          minor=${MAIN_VERSION#*.}
-          next="$major.$((minor + 1))"
+          next=$(pwsh -NoProfile -Command "Import-Module ./tools/Release/Release.psm1; Get-NextMainVersion -ReleasedVersion '$MAIN_VERSION'")
           cp release-changelog/CHANGELOG.md CHANGELOG.md
-          sed -i "s:<ReqnrollIdeSupportMainVersion>$MAIN_VERSION</ReqnrollIdeSupportMainVersion>:<ReqnrollIdeSupportMainVersion>$next</ReqnrollIdeSupportMainVersion>:" build/Version.props
+          sed -i "s:<ReqnrollIdeSupportMainVersion>[0-9.]*</ReqnrollIdeSupportMainVersion>:<ReqnrollIdeSupportMainVersion>$next</ReqnrollIdeSupportMainVersion>:" build/Version.props
           grep -q "<ReqnrollIdeSupportMainVersion>$next</ReqnrollIdeSupportMainVersion>" build/Version.props
           (cd "$VSCODE_DIR" && npm version "$next.99999" --no-git-tag-version)
           git config user.name 'github-actions[bot]'
