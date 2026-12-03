@@ -2,11 +2,13 @@ package net.reqnroll.idesupport.rider.navigation
 
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.ActionWrapperUtil
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
-import com.intellij.openapi.actionSystem.ex.ActionUtil
+import com.intellij.openapi.actionSystem.ex.ActionManagerEx
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.project.DumbService
 import net.reqnroll.idesupport.rider.codevision.NativeLspCodeLens
 import net.reqnroll.idesupport.rider.isFeatureExtension
 import net.reqnroll.idesupport.rider.logging.ReqnrollDebugLogger
@@ -25,6 +27,13 @@ import java.awt.event.MouseEvent
  * Go To > Declaration or Usages from the menu works, because that path ends in the wrapped frontend
  * action. This action is bound to the same shortcuts (`use-shortcut-of`), wins them for `.feature`
  * files via [ReqnrollGoToDefinitionPromoter], and runs that wrapped frontend action directly.
+ *
+ * The frontend action runs inside the platform's callbacks for the *registered* `GotoDeclaration`
+ * action, not its own. Rider 2026.3's LSP definition support (`LspImplicitReferenceProvider`) asks
+ * the server only while the current action context names `GotoDeclaration`, and the platform names
+ * that context after the action it performs: running the unwrapped action through `ActionUtil`
+ * would name it after that unregistered action, and Ctrl+click would report "Cannot find
+ * declaration to go to" without sending `textDocument/definition`.
  *
  * On a tag link (`Traceability.TagLinks`) it opens the link instead, through
  * [ReqnrollFeatureTagLinkController.openTagLinkAt].
@@ -54,7 +63,7 @@ class ReqnrollGoToDefinitionAction : AnAction() {
         ReqnrollDebugLogger.info(
             "ReqnrollGoToDefinitionAction: running ${target.javaClass.name} (registered as ${registered.javaClass.name})", project = e.project)
         GoToStepDefinitionTelemetry.arm()
-        ActionUtil.invokeAction(target, e.dataContext, e.place, e.inputEvent, null)
+        performAs(registered, target, e)
     }
 
     companion object {
@@ -62,6 +71,19 @@ class ReqnrollGoToDefinitionAction : AnAction() {
 
         /** Whether this action takes Go to Declaration's shortcuts (and Ctrl/Cmd+click) for `.feature` files. */
         val handlesFeatureShortcuts: Boolean get() = NativeLspCodeLens.isRenderedByPlatform
+
+        /**
+         * Runs [target] (the frontend action) with the before/after callbacks and the action context of
+         * [registered], so code that asks which action is running sees `GotoDeclaration`.
+         */
+        private fun ReqnrollGoToDefinitionAction.performAs(registered: AnAction, target: AnAction, e: AnActionEvent) {
+            val project = e.project
+            if (project != null && DumbService.isDumb(project) && !target.isDumbAware) return
+            val event = AnActionEvent.createEvent(target, e.dataContext, null, e.place, e.uiKind, e.inputEvent)
+            ActionManagerEx.getInstanceEx().performWithActionCallbacks(registered, event) {
+                ActionWrapperUtil.actionPerformed(event, this, target)
+            }
+        }
 
         /** The offset under the mouse for a click on [editor], otherwise the caret offset. */
         private fun targetOffset(editor: Editor, inputEvent: InputEvent?): Int =
