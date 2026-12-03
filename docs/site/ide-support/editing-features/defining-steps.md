@@ -21,8 +21,8 @@ There is always also a *"→ new file"* option that creates a fresh
 created, relative to the project (e.g. *"Define missing step → new file
 StepDefinitions/PriceCalculationStepDefinitions.cs"*). The folder is:
 
-1. the folder of the best-matching existing file, if there is one;
-2. otherwise the project's `StepDefinitions/` folder, if it exists;
+1. the project's `StepDefinitions/` folder, if it exists;
+2. otherwise the folder of the best-matching existing file, if there is one;
 3. otherwise the folder that already holds the most step definition files;
 4. otherwise a `StepDefinitions/` folder next to the feature file, if it
    exists, or the feature file's own folder.

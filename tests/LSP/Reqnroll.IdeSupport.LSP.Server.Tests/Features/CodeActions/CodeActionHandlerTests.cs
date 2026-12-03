@@ -494,6 +494,38 @@ public class CodeActionHandlerTests
         "using System;\r\nusing Reqnroll;\r\n\r\nnamespace Test;\r\n\r\n[Binding]\r\npublic class CandidateSteps\r\n{\r\n}\r\n";
 
     [Fact]
+    public async Task New_file_goes_into_the_project_StepDefinitions_folder_even_when_a_candidate_is_elsewhere()
+    {
+        // No owning project, so the feature's folder stands in for the project folder.
+        var tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        var otherFolder = Path.Combine(tempDir, "A folder with spaces");
+        Directory.CreateDirectory(otherFolder);
+        Directory.CreateDirectory(Path.Combine(tempDir, "StepDefinitions"));
+        try
+        {
+            var featureUri    = DocumentUri.FromFileSystemPath(Path.Combine(tempDir, "calculator.feature"));
+            var candidatePath = Path.Combine(otherFolder, "CandidateSteps.cs");
+            File.WriteAllText(candidatePath, ValidBindingClass);
+
+            _scopeManager.GetConfigurationProviderForUri(featureUri).Returns(_configProvider);
+            _scopeManager.ResolvePrimaryOwner(featureUri).Returns((LspReqnrollProject?)null);
+            SeedMatchServiceFor(featureUri,
+                DefinedMatch("a step", ScenarioBlock.Given, featureUri, candidatePath, lineOffset: 23),
+                UndefinedMatch("I press add", ScenarioBlock.When, featureUri, lineOffset: 41));
+
+            var result = await CreateSut().Handle(RequestAt(featureUri, line: 3), CancellationToken.None);
+
+            var titles = result!.Select(a => a.CodeAction!.Title).ToList();
+            titles.Should().Contain("Define missing step → CandidateSteps.cs");
+            titles.Should().Contain("Define missing step → new file StepDefinitions/CalculatorStepDefinitions.cs");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Offers_append_action_alongside_new_file_when_a_candidate_exists()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());

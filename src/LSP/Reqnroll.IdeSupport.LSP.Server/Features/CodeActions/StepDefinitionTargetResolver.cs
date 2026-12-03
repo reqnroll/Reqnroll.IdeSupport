@@ -90,13 +90,15 @@ internal sealed class StepDefinitionTargetResolver
             .Take(MaxAppendCandidates)
             .ToList();
 
-        // The new-file fallback's folder: alongside the top-ranked candidate (even when that
-        // specific file is later declined for append), or FindBestTargetFolder's project-wide
-        // fallback only when the feature has no ranked candidates at all (e.g. a brand-new
-        // feature with no bindings anywhere yet).
-        var newFileFolder = appendCandidates.Count > 0
-            ? Path.GetDirectoryName(appendCandidates[0]) is { Length: > 0 } dir ? dir : projectFolder
-            : FindBestTargetFolder(_fileSystem, projectFolder, bindingPaths, featurePath);
+        // The new-file folder: the project's StepDefinitions/ folder whenever it exists, even
+        // when an append candidate is offered (appending already covers "next to the existing
+        // bindings", so the new-file action is the distinct alternative). Otherwise alongside the
+        // top-ranked candidate (even when that file is later declined for append), or
+        // FindBestTargetFolder's project-wide fallback when the feature has no ranked candidates.
+        var newFileFolder = ProjectStepDefinitionsFolder(_fileSystem, projectFolder)
+            ?? (appendCandidates.Count > 0
+                ? Path.GetDirectoryName(appendCandidates[0]) is { Length: > 0 } dir ? dir : projectFolder
+                : FindBestTargetFolder(_fileSystem, bindingPaths, featurePath));
 
         var targetPath = Path.Combine(newFileFolder, className + ".cs");
         if (_fileSystem.File.Exists(targetPath))
@@ -159,11 +161,23 @@ internal sealed class StepDefinitionTargetResolver
     }
 
     /// <summary>
-    /// Picks the target directory for a new step-definition file when no existing binding file
-    /// is a candidate. In order:
+    /// The project folder's <c>StepDefinitions/</c> folder, where the legacy Visual Studio
+    /// extension always put new step-definition files, or <see langword="null"/> when it does
+    /// not exist.
+    /// </summary>
+    private static string? ProjectStepDefinitionsFolder(IFileSystemForIDE fileSystem, string projectFolder)
+    {
+        if (projectFolder.Length == 0)
+            return null;
+
+        var projectStepDefs = Path.Combine(projectFolder, "StepDefinitions");
+        return fileSystem.Directory.Exists(projectStepDefs) ? projectStepDefs : null;
+    }
+
+    /// <summary>
+    /// Picks the target directory for a new step-definition file when the project has no
+    /// <c>StepDefinitions/</c> folder and no existing binding file is a candidate. In order:
     /// <list type="number">
-    /// <item><c>StepDefinitions/</c> in the project folder, if it exists (where the legacy
-    /// Visual Studio extension put new files);</item>
     /// <item>the folder that already holds the most binding files, so the generated file lands
     /// alongside the user's existing step definitions;</item>
     /// <item>a <c>StepDefinitions/</c> folder next to the feature file, if it exists;</item>
@@ -172,17 +186,9 @@ internal sealed class StepDefinitionTargetResolver
     /// </summary>
     private static string FindBestTargetFolder(
         IFileSystemForIDE fileSystem,
-        string projectFolder,
         IReadOnlyCollection<string> bindingFiles,
         string featureFilePath)
     {
-        if (projectFolder.Length > 0)
-        {
-            var projectStepDefs = Path.Combine(projectFolder, "StepDefinitions");
-            if (fileSystem.Directory.Exists(projectStepDefs))
-                return projectStepDefs;
-        }
-
         if (bindingFiles.Count > 0)
         {
             var best = bindingFiles

@@ -30,7 +30,7 @@ an entry.
 
 ### Fixed
 
-- **All IDEs:** When "Define step(s)" creates a new step-definition file, it puts it in the project's `StepDefinitions/` folder when there is one and no existing step definition file already covers the feature, as the earlier Visual Studio extension did. The quick fix title now shows where the new file will go, for example "Define missing step → new file StepDefinitions/PriceCalculationStepDefinitions.cs". (#1493 by @clrudolphi)
+- **All IDEs:** When "Define step(s)" creates a new step-definition file, it puts it in the project's `StepDefinitions/` folder when there is one, as the earlier Visual Studio extension did. The quick fix title now shows where the new file will go, for example "Define missing step → new file StepDefinitions/PriceCalculationStepDefinitions.cs". (#1493 by @clrudolphi)
 - **Rider:** Ctrl+click, Ctrl+B and F12 on a step in a `.feature` file go to its step definition on Rider 2026.3, instead of saying "Cannot find declaration to go to". (#1487 by @clrudolphi)
 - **Visual Studio:** The dialog shown after an update lists what changed since the version you had installed, and its title now says "Reqnroll for Visual Studio" rather than "Reqnroll". (#1202 by @clrudolphi)
 - **All IDEs:** A step definition, `[Scope]` or hook whose attribute argument is not a string literal (a constant, `nameof`, an interpolated string) is no longer misread before the project is built. (#1324 by @clrudolphi)
