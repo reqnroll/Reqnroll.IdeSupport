@@ -62,8 +62,9 @@ public static class FeatureStepTextBuilder
     /// <paramref name="stepText"/> and injects them into the parameter slots of
     /// <paramref name="newExpression"/>, via <see cref="StepExpressionParameters.ReplaceSlotsWithValues"/>
     /// — the same slot model <see cref="TryBuildViaOutlinePlaceholders"/> uses, rather than a
-    /// second, independent scan for slot boundaries. Returns <c>null</c> when the
-    /// regex is absent, does not match, or yields no captures, so the caller can try another
+    /// second, independent scan for slot boundaries. An optional group that did not take part in
+    /// the match fills its slot with an empty value. Returns <c>null</c> when the regex is
+    /// absent, does not match, or has no parameter slots, so the caller can try another
     /// strategy.
     /// </summary>
     private static string? TryBuildViaRegex(string newExpression, Regex? regex, string stepText)
@@ -75,26 +76,84 @@ public static class FeatureStepTextBuilder
         if (!match.Success || match.Groups.Count <= 1)
             return null;
 
-        // Only outermost groups correspond to parameter slots; a group nested inside another
-        // captured group would otherwise add an extra value and shift every later one.
-        var capturedValues = new List<string>();
-        Group? outer = null;
-        for (int i = 1; i < match.Groups.Count; i++)
-        {
-            var group = match.Groups[i];
-            if (!group.Success)
-                continue;
-            if (outer != null && group.Index >= outer.Index && group.Index + group.Length <= outer.Index + outer.Length)
-                continue;
-            outer = group;
-            capturedValues.Add(group.Value);
-        }
-
-        if (capturedValues.Count == 0)
+        var slotGroupNumbers = SlotGroupNumbers(regex);
+        if (slotGroupNumbers == null || slotGroupNumbers.Count == 0)
             return null;
+
+        // Every slot gets a value, even when its group did not take part in the match; skipping
+        // it would move every later value one slot to the left.
+        var capturedValues = new List<string>(slotGroupNumbers.Count);
+        foreach (var groupNumber in slotGroupNumbers)
+        {
+            var group = match.Groups[groupNumber];
+            capturedValues.Add(group.Success ? group.Value : string.Empty);
+        }
 
         var result = StepExpressionParameters.ReplaceSlotsWithValues(newExpression, capturedValues);
         return result.Length > 0 ? result : null;
+    }
+
+    /// <summary>
+    /// Returns the number of the capturing group behind each parameter slot of
+    /// <paramref name="regex"/>, in slot order. Slots are found with the same scan as
+    /// <see cref="StepExpressionParameters.ExtractSlots"/>, so only outermost groups are slots; the
+    /// groups nested inside a slot are numbered but are not slots of their own. A group that did
+    /// not take part in a match has no position, so nesting has to come from the pattern rather
+    /// than from the match. Returns <c>null</c> when the slots cannot be mapped to groups
+    /// reliably: a slot is not an unnamed capturing group, or the scan does not account for every
+    /// numbered group of the regex (e.g. a parenthesis inside a character class).
+    /// </summary>
+    private static List<int>? SlotGroupNumbers(Regex regex)
+    {
+        var pattern = regex.ToString();
+        var slotGroupNumbers = new List<int>();
+        var nextGroupNumber = 1;
+        var i = 0;
+        while (i < pattern.Length)
+        {
+            var slotLength = StepExpressionParameters.SlotLengthAt(pattern, i);
+            if (slotLength > 0)
+            {
+                // A slot that is not an unnamed capturing group ("{2}", "(?>...)") has no group
+                // number of its own.
+                if (pattern[i] != '(' || pattern[i + 1] == '?')
+                    return null;
+                slotGroupNumbers.Add(nextGroupNumber);
+                nextGroupNumber += CountNumberedGroups(pattern, i, slotLength);
+                i += slotLength;
+            }
+            else
+            {
+                i++;
+            }
+        }
+
+        // Named groups are numbered after all unnamed ones, so the unnamed groups the scan counted
+        // must be exactly the regex's numbered groups 1..N.
+        var unnamedGroupCount = 0;
+        foreach (var name in regex.GetGroupNames())
+        {
+            if (int.TryParse(name, out var number) && number > 0)
+                unnamedGroupCount++;
+        }
+
+        return nextGroupNumber - 1 == unnamedGroupCount ? slotGroupNumbers : null;
+    }
+
+    /// <summary>
+    /// Counts the unnamed capturing groups — unescaped <c>(</c> not followed by <c>?</c> — in
+    /// <paramref name="length"/> characters of <paramref name="pattern"/> from <paramref name="start"/>.
+    /// </summary>
+    private static int CountNumberedGroups(string pattern, int start, int length)
+    {
+        var count = 0;
+        for (int j = start; j < start + length; j++)
+        {
+            if (pattern[j] == '(' && !StepExpressionParameters.IsEscaped(pattern, j) &&
+                (j + 1 >= pattern.Length || pattern[j + 1] != '?'))
+                count++;
+        }
+        return count;
     }
 
     /// <summary>

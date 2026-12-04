@@ -134,6 +134,67 @@ public class FeatureStepTextBuilderTests
         result.Should().Be("I consumed 5 green fast (?:ripe )?bananas");
     }
 
+    // ── Regex fallback: an optional group that does not take part in the match still owns its
+    //    parameter slot, so the values after it stay in their own slots. The new expressions
+    //    below carry no quantifier, so only the slot alignment is under test. ─────────────────
+
+    [Fact]
+    public void Build_regex_fallback_keeps_later_value_in_its_slot_when_leading_optional_group_did_not_match()
+    {
+        var result = FeatureStepTextBuilder.Build(
+            @"I ate (\d+ )big (\w+) cukes", oldExpression: null,
+            new Regex(@"^I have (\d+ )?big (\w+) cukes$"),
+            "I have big green cukes");
+
+        result.Should().Be("I ate big green cukes");
+    }
+
+    [Fact]
+    public void Build_regex_fallback_keeps_values_in_their_slots_when_middle_optional_group_did_not_match()
+    {
+        var result = FeatureStepTextBuilder.Build(
+            @"I ate (\d+) (\w+ )and (\w+)", oldExpression: null,
+            new Regex(@"^I have (\d+) (\w+ )?and (\w+)$"),
+            "I have 3 and pickles");
+
+        result.Should().Be("I ate 3 and pickles");
+    }
+
+    [Fact]
+    public void Build_regex_fallback_leaves_trailing_slot_empty_when_trailing_optional_group_did_not_match()
+    {
+        var result = FeatureStepTextBuilder.Build(
+            @"I ate (\d+) cukes( today)", oldExpression: null,
+            new Regex(@"^I have (\d+) cukes( today)?$"),
+            "I have 3 cukes");
+
+        result.Should().Be("I ate 3 cukes");
+    }
+
+    [Fact]
+    public void Build_regex_fallback_skips_groups_nested_in_an_optional_group_that_did_not_match()
+    {
+        // The outer optional group owns one slot; "(\d+)" and "( big)?" inside it are not slots of
+        // their own, whether or not they take part in the match.
+        var result = FeatureStepTextBuilder.Build(
+            @"I ate ((\d+)( big)? )lots of (\w+)", oldExpression: null,
+            new Regex(@"^I have ((\d+)( big)? )?lots of (\w+)$"),
+            "I have lots of cukes");
+
+        result.Should().Be("I ate lots of cukes");
+    }
+
+    [Fact]
+    public void Build_regex_fallback_skips_nested_groups_of_an_optional_group_that_matched()
+    {
+        var result = FeatureStepTextBuilder.Build(
+            @"I ate ((\d+)( big)? )lots of (\w+)", oldExpression: null,
+            new Regex(@"^I have ((\d+)( big)? )?lots of (\w+)$"),
+            "I have 3 lots of cukes");
+
+        result.Should().Be("I ate 3 lots of cukes");
+    }
+
     [Fact]
     public void Build_cucumber_multi_param_preserves_values()
     {

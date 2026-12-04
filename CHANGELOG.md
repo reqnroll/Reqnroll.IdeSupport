@@ -38,6 +38,7 @@ an entry.
 
 ### Fixed
 
+- **All IDEs:** Rename Step keeps each parameter value in its place in `.feature` steps that leave out an optional part of a regular-expression step definition, such as the `(\d+ )?` in `^I have (\d+ )?(\w+) cukes$`. The values after the missing part used to move one place to the left, so the renamed step had them in the wrong positions. (#1579 by @clrudolphi)
 - **All IDEs:** The language server no longer stops now and then right after it reads a project's step definitions, which showed up as a lost connection followed by a restart. (#1504 by @clrudolphi)
 - **All IDEs:** Step definitions are found in a test project for .NET Framework 4.8 or earlier on a machine that has .NET Framework 4.8 but not 4.8.1. They are now loaded with the project's own .NET Framework version, so they behave as they do when the tests run. (#1497 by @clrudolphi)
 - **Rider:** Rider's own Rename (Shift+F6, the Refactor menu or the context menu) on a step in a `.feature` file now renames the step and its step definition, the same as "Reqnroll: Rename Step...". It used to show a rename box and then fail with "No step definition found at this position". (#1196 by @clrudolphi)
