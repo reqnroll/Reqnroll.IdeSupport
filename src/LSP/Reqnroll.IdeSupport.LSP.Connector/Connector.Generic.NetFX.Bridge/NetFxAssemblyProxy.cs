@@ -196,9 +196,6 @@ public class NetFxAssemblyProxy : MarshalByRefObject, INetFxAssemblyProxy
     /// <summary>Gets or sets the test assembly full name.</summary>
     public string TestAssemblyFullName => _testAssembly.FullName;
 
-    private Assembly LoadAssemblyByName(string fullAssemblyName) =>
-            Assembly.Load(fullAssemblyName);
-
     private Type GetType(string assemblyName, string typeName)
     {
         var asm = Assembly.Load(assemblyName);

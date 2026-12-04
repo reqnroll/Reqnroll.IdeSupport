@@ -1,7 +1,6 @@
 using System;
 using System.IO.Pipelines;
 using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 
 namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspInterception;
@@ -27,18 +26,17 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspInterception;
 /// </remarks>
 internal sealed class VsFacingSessionManager : IDisposable
 {
-    // The two Pipe objects whose Reader/Writer ends form the *current* VS-facing IDuplexPipe.
-    // VS reads from _toVsPipe.Reader; VS writes to _fromVsPipe.Writer. Replaced wholesale on every
-    // StartNewSession call -- guarded by _swapLock since the persistent receive pump reads the
-    // current _toVsPipe reference concurrently with swaps happening on VS's calling thread.
-    private Pipe _toVsPipe   = new Pipe();   // server → VS direction
-    private Pipe _fromVsPipe = new Pipe();   // VS → server direction
+    // The server → VS pipe of the *current* VS-facing IDuplexPipe; VS reads from its Reader.
+    // Replaced on every StartNewSession call -- guarded by _swapLock since the persistent receive
+    // pump reads the current _toVsPipe reference concurrently with swaps happening on VS's calling
+    // thread. The VS → server pipe is not kept here: VS holds its writer and the session's send
+    // pump holds its reader, and nothing else needs it.
+    private Pipe _toVsPipe = new Pipe();
     private readonly object _swapLock = new object();
 
-    // The current session's send pump + its own cancellation, replaced on every StartNewSession
-    // call. Guarded by _swapLock alongside the Pipe fields above.
+    // The current session's send-pump cancellation, replaced on every StartNewSession call.
+    // Guarded by _swapLock alongside the pipe field above.
     private CancellationTokenSource? _currentSendPumpCts;
-    private Task?                    _currentSendPump;
     private int                      _sessionCounter;
 
     private readonly ILogger _logger;
@@ -75,8 +73,8 @@ internal sealed class VsFacingSessionManager : IDisposable
     /// <remarks>
     /// Abandoning the previous session means cancelling its send pump (VS → server) and completing
     /// its <c>_toVsPipe.Writer</c> (server → VS; ours to complete) so a lingering VS-side reader gets
-    /// a clean end-of-stream rather than an error. The abandoned <c>_fromVsPipe.Writer</c>
-    /// (VS → server) is left alone: VS owns that end, not us.
+    /// a clean end-of-stream rather than an error. The abandoned VS → server writer is left alone:
+    /// VS owns that end, not us.
     /// </remarks>
     public VsFacingSession StartNewSession(CancellationToken lifetimeToken)
     {
@@ -94,7 +92,6 @@ internal sealed class VsFacingSessionManager : IDisposable
             oldSendPumpCts = _currentSendPumpCts;
 
             _toVsPipe           = newToVsPipe;
-            _fromVsPipe         = newFromVsPipe;
             _currentSendPumpCts = newSendPumpCts;
             sessionId           = ++_sessionCounter;
         }
@@ -121,16 +118,6 @@ internal sealed class VsFacingSessionManager : IDisposable
             newFromVsPipe.Reader,
             sessionId,
             newSendPumpCts.Token);
-    }
-
-    /// <summary>Records the send-pump task started for the session just created.</summary>
-    /// <remarks>Held so the running task is reachable rather than anonymous; nothing awaits it — a session's send pump ends with its session.</remarks>
-    public void AttachSendPump(Task pump)
-    {
-        lock (_swapLock)
-        {
-            _currentSendPump = pump;
-        }
     }
 
     /// <summary>Cancels the current session's send pump and completes the current server → VS writer.</summary>

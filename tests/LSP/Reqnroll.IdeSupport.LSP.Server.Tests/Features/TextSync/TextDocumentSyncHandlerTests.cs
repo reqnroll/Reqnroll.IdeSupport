@@ -14,7 +14,6 @@ using Reqnroll.IdeSupport.LSP.Server.Features.SemanticTokens;
 using Reqnroll.IdeSupport.LSP.Server.Features.TextSync;
 using Reqnroll.IdeSupport.LSP.Server.Parsing;
 using Reqnroll.IdeSupport.LSP.Server.Pipeline;
-using Reqnroll.IdeSupport.LSP.Server.Tagging;
 using Reqnroll.IdeSupport.LSP.Server.Telemetry;
 using Reqnroll.IdeSupport.LSP.Server.Workspace;
 
@@ -23,7 +22,6 @@ namespace Reqnroll.IdeSupport.LSP.Server.Tests.Features.TextSync;
 public class TextDocumentSyncHandlerTests
 {
     private readonly IDocumentBufferService _bufferService = new DocumentBufferService();
-    private readonly IGherkinDocumentTaggerService _taggerService = Substitute.For<IGherkinDocumentTaggerService>();
     private readonly IBindingMatchService _bindingMatchService = Substitute.For<IBindingMatchService>();
     private readonly ICSharpBindingDiscoveryService _csharpDiscoveryService = Substitute.For<ICSharpBindingDiscoveryService>();
     private readonly ICSharpFileTextCache _csharpFileTextCache = new CSharpFileTextCache();
@@ -46,7 +44,7 @@ public class TextDocumentSyncHandlerTests
     private TextDocumentSyncHandler CreateSut(
         IDocumentGenerations? documentGenerations = null, IPushedSemanticTokens? pushedSemanticTokens = null,
         IOutputThrottle? outputThrottle = null) =>
-        new(_bufferService, _taggerService, _bindingMatchService, _csharpDiscoveryService,
+        new(_bufferService, _bindingMatchService, _csharpDiscoveryService,
             _csharpFileTextCache, _reparser, _languageServer, _logger, _parseCoordinator,
             documentGenerations ?? _documentGenerations, _publishedDiagnostics, scopeManager: _scopeManager, telemetryService: _telemetry,
             pushedSemanticTokens: pushedSemanticTokens, outputThrottle: outputThrottle);

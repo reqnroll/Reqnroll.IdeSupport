@@ -25,7 +25,6 @@ namespace Reqnroll.IdeSupport.VisualStudio.Wizards.VsIntegration;
 /// </summary>
 public class VsWizardContext : IWizardContext
 {
-    private readonly OriginalProjectScope? _projectScope;
     private readonly OriginalIdeScope _ideScope;
 
     /// <summary>
@@ -44,7 +43,6 @@ public class VsWizardContext : IWizardContext
         IWizardTelemetry telemetry)
     {
         IsAddNewItem = isAddNewItem;
-        _projectScope = projectScope;
         _ideScope = ideScope;
         TemplateFolder = templateFolder;
         TargetFolder = targetFolder;

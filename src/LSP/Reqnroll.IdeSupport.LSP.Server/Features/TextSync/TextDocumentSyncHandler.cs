@@ -34,7 +34,6 @@ namespace Reqnroll.IdeSupport.LSP.Server.Features.TextSync;
 public class TextDocumentSyncHandler : TextDocumentSyncHandlerBase
 {
     private readonly IDocumentBufferService _documentBufferService;
-    private readonly IGherkinDocumentTaggerService _taggerService;
     private readonly IBindingMatchService _bindingMatchService;
     private readonly ICSharpBindingDiscoveryService _csharpDiscoveryService;
     private readonly ICSharpFileTextCache _csharpFileTextCache;
@@ -60,7 +59,6 @@ public class TextDocumentSyncHandler : TextDocumentSyncHandlerBase
     /// <summary>Initializes a new instance of the <see cref="TextDocumentSyncHandler"/> class.</summary>
     public TextDocumentSyncHandler(
         IDocumentBufferService documentBufferService,
-        IGherkinDocumentTaggerService taggerService,
         IBindingMatchService bindingMatchService,
         ICSharpBindingDiscoveryService csharpDiscoveryService,
         ICSharpFileTextCache csharpFileTextCache,
@@ -77,7 +75,6 @@ public class TextDocumentSyncHandler : TextDocumentSyncHandlerBase
         IOutputThrottle? outputThrottle = null)
     {
         _documentBufferService = documentBufferService;
-        _taggerService = taggerService;
         _bindingMatchService = bindingMatchService;
         _csharpDiscoveryService = csharpDiscoveryService;
         _csharpFileTextCache = csharpFileTextCache;

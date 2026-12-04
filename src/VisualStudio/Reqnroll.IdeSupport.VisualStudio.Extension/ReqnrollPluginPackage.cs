@@ -266,15 +266,6 @@ public sealed class ReqnrollPluginPackage : AsyncPackage, IOleCommandTarget
             }
             _logger.LogInfo("RunWelcomeServiceAsync: IVersionProvider resolved OK. Version=" + versionProvider.GetExtensionVersion());
 
-            _logger.LogInfo("RunWelcomeServiceAsync: resolving IFileSystemForIDE...");
-            var fileSystem = VsUtils.ResolveMefDependency<IFileSystemForIDE>(sp);
-            if (fileSystem is null)
-            {
-                _logger.LogWarning("RunWelcomeServiceAsync: IFileSystemForIDE not available, skipping.");
-                return;
-            }
-            _logger.LogInfo("RunWelcomeServiceAsync: IFileSystemForIDE resolved OK.");
-
             _logger.LogInfo("RunWelcomeServiceAsync: resolving IIdeScope...");
             var ideScope = VsUtils.ResolveMefDependency<IIdeScope>(sp);
             if (ideScope is null)
@@ -285,21 +276,12 @@ public sealed class ReqnrollPluginPackage : AsyncPackage, IOleCommandTarget
             _logger.LogInfo("RunWelcomeServiceAsync: IIdeScope resolved OK.");
 
             // Create the dialog service (manual creation, not MEF-exported)
-            _logger.LogInfo("RunWelcomeServiceAsync: resolving IVsUIShell...");
-            var vsUiShell = sp.GetService(typeof(SVsUIShell)) as IVsUIShell;
-            if (vsUiShell is null)
-            {
-                _logger.LogWarning("RunWelcomeServiceAsync: IVsUIShell not available, skipping.");
-                return;
-            }
-            _logger.LogInfo("RunWelcomeServiceAsync: IVsUIShell resolved OK.");
-
             var telemetryService = ideScope.TelemetryService;
-            var dialogService = new VsWizardDialogService(vsUiShell, telemetryService);
+            var dialogService = new VsWizardDialogService(telemetryService);
 
             _logger.LogInfo("RunWelcomeServiceAsync: creating WelcomeService...");
             var welcomeService = new WelcomeService(
-                registryManager, versionProvider, dialogService, fileSystem);
+                registryManager, versionProvider, dialogService);
 
             // The welcome/upgrade dialog runs at startup, whatever the solution contains. Installed
             // and upgraded are sent straight away; the dialog's own events (dismissed, links clicked)
