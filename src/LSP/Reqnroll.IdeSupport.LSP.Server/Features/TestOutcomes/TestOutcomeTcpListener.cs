@@ -50,7 +50,8 @@ public sealed record TestRunRegistration(string RunId, string Endpoint);
 /// connect and post outcomes, same as before in practice, just without the pretense of a lock.
 /// </para>
 /// <para>
-/// <b>Lifetime.</b> Started lazily on the first registration, lives for the server process. Connection
+/// <b>Lifetime.</b> Started lazily on the first registration, lives for the server process; if its
+/// socket stops accepting connections, it is dropped and the next registration starts a new one. Connection
 /// handling is fully asynchronous on the thread pool. Every fault is logged and contained — a broken
 /// listener degrades to "no live glyphs", exactly like the reflection bridge it supersedes.
 /// </para>
@@ -198,14 +199,39 @@ public sealed class TestOutcomeTcpListener : IDisposable
             {
                 client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
             }
-            catch (ObjectDisposedException) { return; }
+            catch (SocketException ex) when (!_disposed && ex.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionAborted)
+            {
+                // One client went away between connecting and being accepted; the listening socket is fine.
+                _logger.LogVerbose($"{nameof(TestOutcomeTcpListener)}: a connection was reset before it was accepted: {ex.Message}");
+                continue;
+            }
             catch (Exception ex)
             {
                 if (_disposed) return;
-                LogException(ex, $"{nameof(TestOutcomeTcpListener)}: accept failed");
-                continue;
+                // Any other failure means the listening socket itself is unusable (closed or
+                // invalidated outside Dispose), and every further accept fails the same way without
+                // waiting. Retrying would pin a thread-pool thread and log the same error thousands
+                // of times a second, so stop this listener instead; the next RegisterRun binds a fresh one.
+                Retire(listener);
+                LogException(ex, $"{nameof(TestOutcomeTcpListener)}: accept failed; listener stopped until the next run registers");
+                return;
             }
             _ = Task.Run(() => HandleConnectionAsync(client));
+        }
+    }
+
+    /// <summary>
+    /// Drops a listener whose socket can no longer accept connections, so that the next
+    /// <see cref="RegisterRun"/> starts a new one rather than handing out the dead endpoint.
+    /// </summary>
+    private void Retire(TcpListener listener)
+    {
+        lock (_gate)
+        {
+            if (!ReferenceEquals(_listener, listener)) return;
+            _listener = null;
+            try { listener.Stop(); } catch (Exception) { }
+            _breadcrumb?.Delete();
         }
     }
 
@@ -253,8 +279,16 @@ public sealed class TestOutcomeTcpListener : IDisposable
                 // Make sure the client catches up even if the debounce timer was cancelled by disposal ordering.
                 ScheduleRefresh();
             }
+            ConnectionClosed?.Invoke();
         }
     }
+
+    /// <summary>
+    /// Test seam: raised once a connection has been fully handled — read to its end, its run
+    /// completed or abandoned, and the outcomes persisted — so a test can wait for that instead of
+    /// waiting a fixed time.
+    /// </summary>
+    internal event Action? ConnectionClosed;
 
     /// <summary>Mirror of the logger's <c>ReqnrollIdeTestLogger.TestIdentitySeparator</c> (U+001F).</summary>
     internal const char TestIdentitySeparator = (char)0x1f;

@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using System.Reflection;
 using System.Text;
 using Newtonsoft.Json.Linq;
 using Reqnroll.IdeSupport.Common.Logging;
@@ -21,13 +22,19 @@ public class TestOutcomeTcpListenerTests : IDisposable
 {
     private readonly TestOutcomeStore _store = new();
     private readonly IIdeSupportLogger _logger = Substitute.For<IIdeSupportLogger>();
-    private readonly ManualResetEventSlim _refreshed = new();
+    private readonly TaskCompletionSource _refreshed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _refreshCount;
     private readonly TestOutcomeTcpListener _listener;
 
+    /// <summary>
+    /// How long any wait below may take before the test fails instead of hanging. Waits end on the
+    /// event they are waiting for, so a passing test never runs into this.
+    /// </summary>
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(30);
+
     public TestOutcomeTcpListenerTests()
     {
-        _listener = new TestOutcomeTcpListener(_store, _logger, () => { Interlocked.Increment(ref _refreshCount); _refreshed.Set(); });
+        _listener = new TestOutcomeTcpListener(_store, _logger, () => { Interlocked.Increment(ref _refreshCount); _refreshed.TrySetResult(); });
     }
 
     public void Dispose() => _listener.Dispose();
@@ -58,28 +65,66 @@ public class TestOutcomeTcpListenerTests : IDisposable
     private static string RunComplete(string runId = "run-1")
         => $"{{\"type\":\"runComplete\",\"runId\":\"{runId}\",\"executed\":2,\"aborted\":false,\"canceled\":false,\"elapsedMs\":10}}";
 
-    private static async Task SendAsync(string endpoint, params string[] lines)
+    /// <summary>
+    /// Sends <paramref name="lines"/> on a new connection, closes it, and returns once
+    /// <paramref name="listener"/> has finished handling that connection, so the test can assert on
+    /// everything the connection caused without waiting a fixed time.
+    /// </summary>
+    private static async Task SendAsync(TestOutcomeTcpListener listener, string endpoint, params string[] lines)
     {
+        var handled = NextConnectionClosedAsync(listener);
         var colon = endpoint.LastIndexOf(':');
-        using var client = new TcpClient();
-        await client.ConnectAsync(endpoint.Substring(0, colon), int.Parse(endpoint.Substring(colon + 1)));
-        using var stream = client.GetStream();
-        var bytes = Encoding.UTF8.GetBytes(string.Join("\n", lines) + "\n");
-        await stream.WriteAsync(bytes, 0, bytes.Length);
-        await stream.FlushAsync();
-        // Give the listener a moment to drain before the socket closes under it.
-        await Task.Delay(50);
+        using (var client = new TcpClient())
+        {
+            await client.ConnectAsync(endpoint.Substring(0, colon), int.Parse(endpoint.Substring(colon + 1)));
+            using var stream = client.GetStream();
+            var bytes = Encoding.UTF8.GetBytes(string.Join("\n", lines) + "\n");
+            await stream.WriteAsync(bytes, 0, bytes.Length);
+            await stream.FlushAsync();
+        }
+        await handled;
     }
 
-    private async Task<bool> WaitForStoreAsync(Func<bool> condition, int timeoutMs = 5000)
+    /// <summary>Completes when <paramref name="listener"/> next finishes handling a connection.</summary>
+    private static Task NextConnectionClosedAsync(TestOutcomeTcpListener listener)
     {
-        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
-        while (DateTime.UtcNow < deadline)
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Action? onClosed = null;
+        onClosed = () =>
+        {
+            listener.ConnectionClosed -= onClosed;
+            closed.TrySetResult();
+        };
+        listener.ConnectionClosed += onClosed;
+        return closed.Task.WaitAsync(HangGuard);
+    }
+
+    /// <summary>
+    /// For a connection the test keeps open: completes once <paramref name="condition"/> holds,
+    /// checked again on every store change. False only if the hang guard runs out first.
+    /// </summary>
+    private async Task<bool> WaitForStoreAsync(Func<bool> condition)
+    {
+        var met = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<TestOutcomesChangedEventArgs> onChanged = (_, _) =>
+        {
+            if (condition()) met.TrySetResult();
+        };
+        _store.Changed += onChanged;
+        try
         {
             if (condition()) return true;
-            await Task.Delay(20);
+            await met.Task.WaitAsync(HangGuard);
+            return true;
         }
-        return condition();
+        catch (TimeoutException)
+        {
+            return condition();
+        }
+        finally
+        {
+            _store.Changed -= onChanged;
+        }
     }
 
     [Fact]
@@ -99,17 +144,17 @@ public class TestOutcomeTcpListenerTests : IDisposable
     {
         var registration = _listener.RegisterRun()!;
 
-        await SendAsync(registration.Endpoint,
+        await SendAsync(_listener, registration.Endpoint,
             Hello(registration.RunId),
             Result("Add", "Add(1,2)", "Passed", registration.RunId),
             Result("Add", "Add(3,4)", "Failed", registration.RunId),
             RunComplete(registration.RunId));
 
-        (await WaitForStoreAsync(() => _store.TryGet(Source, "Specs.CalcFeature", "Add")?.Rows.Count == 2)).Should().BeTrue();
         var outcome = _store.TryGet(Source, "Specs.CalcFeature", "Add")!;
+        outcome.Rows.Should().HaveCount(2);
         outcome.Aggregate.Should().Be(TestOutcomeKind.Failed);
         outcome.Rows.Should().Contain(r => r.DisplayName == "Add(3,4)" && r.ErrorMessage == "boom");
-        _refreshed.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("the debounced change notification must fire after results arrive");
+        await _refreshed.Task.WaitAsync(HangGuard); // the debounced change notification must fire after results arrive
     }
 
     [Fact]
@@ -120,10 +165,10 @@ public class TestOutcomeTcpListenerTests : IDisposable
         var lines = new List<string> { Hello(registration.RunId) };
         for (var i = 0; i < 25; i++) lines.Add(Result("Add", $"row {i}", "Passed", registration.RunId));
         lines.Add(RunComplete(registration.RunId));
-        await SendAsync(registration.Endpoint, lines.ToArray());
+        await SendAsync(_listener, registration.Endpoint, lines.ToArray());
 
-        (await WaitForStoreAsync(() => _store.TryGet(Source, "Specs.CalcFeature", "Add")?.Rows.Count == 25)).Should().BeTrue();
-        _refreshed.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        _store.TryGet(Source, "Specs.CalcFeature", "Add")!.Rows.Should().HaveCount(25);
+        await _refreshed.Task.WaitAsync(HangGuard);
         await Task.Delay(TestOutcomeTcpListener.RefreshDebounce + TimeSpan.FromMilliseconds(300));
         Volatile.Read(ref _refreshCount).Should().BeLessThanOrEqualTo(2, "25 results within the debounce window are one notification, plus at most one trailing notification on close");
     }
@@ -134,12 +179,12 @@ public class TestOutcomeTcpListenerTests : IDisposable
         // There is no per-connection secret any more (see TestOutcomeTcpListener's remarks) — the
         // loopback bind is the whole trust boundary, so a connection naming a run id nobody asked for
         // is processed exactly like any other.
-        await SendAsync(_listener.RegisterRun()!.Endpoint,
+        await SendAsync(_listener, _listener.RegisterRun()!.Endpoint,
             Hello("uninvited"),
             Result("Add", "Add(1,2)", "Passed", "uninvited"),
             RunComplete("uninvited"));
 
-        (await WaitForStoreAsync(() => _store.TryGet(Source, "Specs.CalcFeature", "Add") is not null)).Should().BeTrue();
+        _store.TryGet(Source, "Specs.CalcFeature", "Add").Should().NotBeNull();
     }
 
     [Fact]
@@ -150,13 +195,13 @@ public class TestOutcomeTcpListenerTests : IDisposable
         // connections against the same registration in one session. A single-use secret rejected every
         // connection after the first; without one, every connection for the same run id is accepted.
         var registration = _listener.RegisterRun()!;
-        await SendAsync(registration.Endpoint, Hello(registration.RunId), Result("Add", "first", "Passed", registration.RunId), RunComplete(registration.RunId));
-        (await WaitForStoreAsync(() => _store.TryGet(Source, "Specs.CalcFeature", "Add") is not null)).Should().BeTrue();
+        await SendAsync(_listener, registration.Endpoint, Hello(registration.RunId), Result("Add", "first", "Passed", registration.RunId), RunComplete(registration.RunId));
+        _store.TryGet(Source, "Specs.CalcFeature", "Add").Should().NotBeNull();
 
-        await SendAsync(registration.Endpoint, Hello(registration.RunId), Result("Add", "second", "Passed", registration.RunId), RunComplete(registration.RunId));
+        await SendAsync(_listener, registration.Endpoint, Hello(registration.RunId), Result("Add", "second", "Passed", registration.RunId), RunComplete(registration.RunId));
 
-        (await WaitForStoreAsync(() => _store.TryGet(Source, "Specs.CalcFeature", "Add")?.Rows.Count == 2)).Should().BeTrue();
-        _store.TryGet(Source, "Specs.CalcFeature", "Add")!.Rows.Should().Contain(r => r.DisplayName == "first")
+        _store.TryGet(Source, "Specs.CalcFeature", "Add")!.Rows.Should().HaveCount(2)
+            .And.Contain(r => r.DisplayName == "first")
             .And.Contain(r => r.DisplayName == "second");
     }
 
@@ -165,9 +210,8 @@ public class TestOutcomeTcpListenerTests : IDisposable
     {
         var registration = _listener.RegisterRun()!;
 
-        await SendAsync(registration.Endpoint, Result("Add", "Add(1,2)", "Passed", registration.RunId));
+        await SendAsync(_listener, registration.Endpoint, Result("Add", "Add(1,2)", "Passed", registration.RunId));
 
-        await Task.Delay(300);
         _store.Snapshot().Should().BeEmpty();
     }
 
@@ -177,10 +221,10 @@ public class TestOutcomeTcpListenerTests : IDisposable
         var registration = _listener.RegisterRun()!;
 
         // No runComplete — the runner died, or the user cancelled.
-        await SendAsync(registration.Endpoint, Hello(registration.RunId), Result("Add", "Add(1,2)", "Passed", registration.RunId));
+        await SendAsync(_listener, registration.Endpoint, Hello(registration.RunId), Result("Add", "Add(1,2)", "Passed", registration.RunId));
 
-        (await WaitForStoreAsync(() => _store.TryGet(Source, "Specs.CalcFeature", "Add") is not null)).Should().BeTrue();
-        _refreshed.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        _store.TryGet(Source, "Specs.CalcFeature", "Add").Should().NotBeNull();
+        await _refreshed.Task.WaitAsync(HangGuard);
     }
 
     [Fact]
@@ -188,14 +232,14 @@ public class TestOutcomeTcpListenerTests : IDisposable
     {
         var registration = _listener.RegisterRun()!;
 
-        await SendAsync(registration.Endpoint,
+        await SendAsync(_listener, registration.Endpoint,
             Hello(registration.RunId),
             "this is not json",
             "",
             Result("Add", "Add(1,2)", "Passed", registration.RunId),
             RunComplete(registration.RunId));
 
-        (await WaitForStoreAsync(() => _store.TryGet(Source, "Specs.CalcFeature", "Add") is not null)).Should().BeTrue();
+        _store.TryGet(Source, "Specs.CalcFeature", "Add").Should().NotBeNull();
     }
 
     private static string RunStart(string runId, params string[] identities)
@@ -217,13 +261,10 @@ public class TestOutcomeTcpListenerTests : IDisposable
         var registration = _listener.RegisterRun()!;
         var key = TestOutcomeKey.ForLookup(Source, "Specs.CalcFeature", "Add");
 
-        // Keeps the connection open (unlike SendAsync's helper, which sends then closes after a fixed
-        // delay) so "still running" is asserted while the socket is provably still open, rather than
-        // racing the server's EOF detection against the assertion — on net10.0's socket stack a
-        // loopback FIN is detected fast enough that SendAsync's old fixed 50ms grace window had
-        // already closed and cleaned up the run before the assertion ran (net481, where this test
-        // originated, tolerated that timing; net10.0 does not).
+        // Keeps the connection open (unlike SendAsync, which closes it before returning) so "still
+        // running" is asserted while the socket is provably still open.
         var colon = registration.Endpoint.LastIndexOf(':');
+        var closed = NextConnectionClosedAsync(_listener);
         using (var client = new TcpClient())
         {
             await client.ConnectAsync(registration.Endpoint.Substring(0, colon), int.Parse(registration.Endpoint.Substring(colon + 1)));
@@ -239,7 +280,8 @@ public class TestOutcomeTcpListenerTests : IDisposable
         } // Connection closes here, without a runComplete.
 
         // The connection above closed without runComplete → the listener completes the run itself.
-        (await WaitForStoreAsync(() => _store.TryGet(key) is null)).Should().BeTrue("a method that only ever ran, never reported, is forgotten");
+        await closed;
+        _store.TryGet(key).Should().BeNull("a method that only ever ran, never reported, is forgotten");
         _store.TryGet(Source, "Specs.CalcFeature", "Sub").Should().BeNull();
     }
 
@@ -273,8 +315,9 @@ public class TestOutcomeTcpListenerTests : IDisposable
         (await WaitForStoreAsync(() => _store.TryGet(add)?.IsRunning == true)).Should().BeTrue();
 
         // The spare logger instance goes away mid-run.
+        var idleClosed = NextConnectionClosedAsync(_listener);
         idle.Close();
-        await Task.Delay(300);
+        await idleClosed;
         _store.TryGet(add)!.IsRunning.Should().BeTrue("only the connection that set a running mark may clear it");
         // LogWarning is an extension over IIdeSupportLogger.Log(LogMessage); assert on the underlying call.
         _logger.DidNotReceive().Log(Arg.Is<LogMessage>(m => m.Level == System.Diagnostics.TraceLevel.Warning && m.Message.Contains("closed without runComplete")));
@@ -292,8 +335,9 @@ public class TestOutcomeTcpListenerTests : IDisposable
         await real.GetStream().FlushAsync();
         (await WaitForStoreAsync(() => _store.TryGet(add)?.IsRunning == false)).Should().BeTrue("runComplete ends the running state without waiting for the socket to close");
         _store.TryGet(add)!.Aggregate.Should().Be(TestOutcomeKind.Passed);
+        var realClosed = NextConnectionClosedAsync(_listener);
         real.Close();
-        await Task.Delay(200);
+        await realClosed;
         _store.TryGet(add)!.Rows.Should().ContainSingle("closing the completed connection keeps its results");
     }
 
@@ -305,13 +349,13 @@ public class TestOutcomeTcpListenerTests : IDisposable
         using var listener = new TestOutcomeTcpListener(_store, _logger, () => { }, persistence);
         var registration = listener.RegisterRun()!;
 
-        await SendAsync(registration.Endpoint,
+        await SendAsync(listener, registration.Endpoint,
             Hello(registration.RunId),
             RunStart(registration.RunId, Identity("Add", "Add(1,2)")),
             Result("Add", "Add(1,2)", "Passed", registration.RunId),
             RunComplete(registration.RunId));
 
-        (await WaitForStoreAsync(() => File.Exists(file))).Should().BeTrue();
+        File.Exists(file).Should().BeTrue();
         persistence.Load().Should().ContainSingle().Which.Key.MethodName.Should().Be("Add");
         _store.TryGet(Source, "Specs.CalcFeature", "Add")!.IsRunning.Should().BeFalse();
     }
@@ -371,6 +415,30 @@ public class TestOutcomeTcpListenerTests : IDisposable
         }).Should().Throw<SocketException>();
     }
 
+    [Fact]
+    public async Task A_listening_socket_that_fails_outside_Dispose_is_reported_once_and_the_next_registration_binds_a_new_one()
+    {
+        var telemetry = Substitute.For<IErrorTelemetryService>();
+        var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        telemetry.When(t => t.MonitorError(Arg.Any<Exception>(), Arg.Any<bool?>())).Do(_ => reported.TrySetResult());
+        using var listener = new TestOutcomeTcpListener(_store, _logger, () => { }, telemetryService: telemetry);
+        listener.RegisterRun();
+
+        // The listening socket goes away underneath the listener, so every accept on it fails at once.
+        var tcpListener = (TcpListener)typeof(TestOutcomeTcpListener)
+            .GetField("_listener", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(listener)!;
+        tcpListener.Server.Dispose();
+        await reported.Task.WaitAsync(HangGuard);
+
+        listener.Endpoint.Should().BeNull("a listener that can no longer accept must not keep handing out its endpoint");
+        var registration = listener.RegisterRun()!;
+        await SendAsync(listener, registration.Endpoint, Hello(registration.RunId), Result("Add", "Add(1,2)", "Passed", registration.RunId), RunComplete(registration.RunId));
+
+        _store.TryGet(Source, "Specs.CalcFeature", "Add").Should().NotBeNull("the next registration starts a working listener");
+        telemetry.Received(1).MonitorError(Arg.Any<Exception>(), Arg.Any<bool?>());
+    }
+
     // ── Telemetry + perf instrumentation ────────────────────────────────────────
 
     [Fact]
@@ -380,13 +448,13 @@ public class TestOutcomeTcpListenerTests : IDisposable
         using var listener = new TestOutcomeTcpListener(_store, _logger, () => { }, lspTelemetryService: lspTelemetry);
         var registration = listener.RegisterRun()!;
 
-        await SendAsync(registration.Endpoint,
+        await SendAsync(listener, registration.Endpoint,
             Hello(registration.RunId), // Hello() includes targetFramework, matching the real VSTest logger's hello.
             Result("Add", "Add(1,2)", "Passed", registration.RunId),
             Result("Add", "Add(3,4)", "Failed", registration.RunId),
             RunComplete(registration.RunId));
 
-        (await WaitForStoreAsync(() => _store.TryGet(Source, "Specs.CalcFeature", "Add")?.Rows.Count == 2)).Should().BeTrue();
+        _store.TryGet(Source, "Specs.CalcFeature", "Add")!.Rows.Should().HaveCount(2);
         lspTelemetry.Received(1).SendEvent(TelemetryEvents.ProjectTestRunCompleted, Arg.Is<Dictionary<string, object?>>(p =>
             (int)p["ResultCount"]! == 2 &&
             (bool)p["Aborted"]! == false &&
@@ -405,9 +473,9 @@ public class TestOutcomeTcpListenerTests : IDisposable
         var mtpHello = new JObject { ["type"] = "hello", ["protocol"] = 1, ["runId"] = registration.RunId, ["runnerPid"] = 4242, ["connected"] = true }
             .ToString(Newtonsoft.Json.Formatting.None);
 
-        await SendAsync(registration.Endpoint, mtpHello, Result("Add", "Add(1,2)", "Passed", registration.RunId), RunComplete(registration.RunId));
+        await SendAsync(listener, registration.Endpoint, mtpHello, Result("Add", "Add(1,2)", "Passed", registration.RunId), RunComplete(registration.RunId));
 
-        (await WaitForStoreAsync(() => _store.TryGet(Source, "Specs.CalcFeature", "Add") is not null)).Should().BeTrue();
+        _store.TryGet(Source, "Specs.CalcFeature", "Add").Should().NotBeNull();
         lspTelemetry.Received(1).SendEvent(TelemetryEvents.ProjectTestRunCompleted, Arg.Is<Dictionary<string, object?>>(p => (string)p["ReporterKind"]! == "MTP"));
     }
 
@@ -431,9 +499,9 @@ public class TestOutcomeTcpListenerTests : IDisposable
             ["targetFramework"] = ".NETCoreApp,Version=v10.0",
         }.ToString(Newtonsoft.Json.Formatting.None);
 
-        await SendAsync(registration.Endpoint, mtpHello, Result("Add", "Add(1,2)", "Passed", registration.RunId), RunComplete(registration.RunId));
+        await SendAsync(listener, registration.Endpoint, mtpHello, Result("Add", "Add(1,2)", "Passed", registration.RunId), RunComplete(registration.RunId));
 
-        (await WaitForStoreAsync(() => _store.TryGet(Source, "Specs.CalcFeature", "Add") is not null)).Should().BeTrue();
+        _store.TryGet(Source, "Specs.CalcFeature", "Add").Should().NotBeNull();
         lspTelemetry.Received(1).SendEvent(TelemetryEvents.ProjectTestRunCompleted, Arg.Is<Dictionary<string, object?>>(p => (string)p["ReporterKind"]! == "MTP"));
     }
 
@@ -441,9 +509,7 @@ public class TestOutcomeTcpListenerTests : IDisposable
         TestOutcomeTcpListener listener, ILspTelemetryService telemetry, Func<string, string[]> lines)
     {
         var registration = listener.RegisterRun()!;
-        await SendAsync(registration.Endpoint, lines(registration.RunId));
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (DateTime.UtcNow < deadline && !telemetry.ReceivedCalls().Any()) await Task.Delay(20);
+        await SendAsync(listener, registration.Endpoint, lines(registration.RunId));
         var call = telemetry.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(ILspTelemetryService.SendEvent));
         call.GetArguments()[0].Should().Be(TelemetryEvents.ProjectTestRunCompleted);
         return (Dictionary<string, object?>)call.GetArguments()[1]!;
@@ -526,8 +592,7 @@ public class TestOutcomeTcpListenerTests : IDisposable
         using var listener = new TestOutcomeTcpListener(_store, _logger, () => { }, lspTelemetryService: telemetry);
         var registration = listener.RegisterRun()!;
 
-        await SendAsync(registration.Endpoint, Hello(registration.RunId));
-        await Task.Delay(300);
+        await SendAsync(listener, registration.Endpoint, Hello(registration.RunId));
 
         telemetry.DidNotReceiveWithAnyArgs().SendEvent(default!, default!);
     }
@@ -539,9 +604,8 @@ public class TestOutcomeTcpListenerTests : IDisposable
         using var listener = new TestOutcomeTcpListener(_store, _logger, () => { }, recorder: recorder);
         var registration = listener.RegisterRun()!;
 
-        await SendAsync(registration.Endpoint, Hello(registration.RunId), Result("Add", "Add(1,2)", "Passed", registration.RunId), RunComplete(registration.RunId));
+        await SendAsync(listener, registration.Endpoint, Hello(registration.RunId), Result("Add", "Add(1,2)", "Passed", registration.RunId), RunComplete(registration.RunId));
 
-        (await WaitForStoreAsync(() => _store.TryGet(Source, "Specs.CalcFeature", "Add") is not null)).Should().BeTrue();
         recorder.Received(1).Record(InternalLspMethodNames.TestOutcomesIngestRun, Arg.Any<double>(), Arg.Any<OmniSharp.Extensions.LanguageServer.Protocol.DocumentUri?>(), Arg.Any<string?>());
     }
 
@@ -555,9 +619,8 @@ public class TestOutcomeTcpListenerTests : IDisposable
         // Not JSON at all (unlike "A_first_line_that_is_not_a_hello_is_rejected", which sends a
         // well-formed "result" line): JObject.Parse throws synchronously outside the read loop's own
         // per-line try/catch, exercising the handler's general catch-all → LogException(telemetryService, ...).
-        await SendAsync(registration.Endpoint, "this is not json at all {{{");
+        await SendAsync(listener, registration.Endpoint, "this is not json at all {{{");
 
-        await Task.Delay(300);
         telemetry.Received(1).MonitorError(Arg.Any<Exception>());
     }
 }
