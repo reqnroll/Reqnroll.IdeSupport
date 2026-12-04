@@ -13,6 +13,13 @@
 gradlew text eol=lf
 
 ###############################################################################
+# Force LF for the VS Code extension's TypeScript sources: its .prettierrc sets
+# "endOfLine": "lf", so a CRLF working copy fails `npm run format:check` on
+# every file.
+###############################################################################
+src/VSCode/**/*.ts text eol=lf
+
+###############################################################################
 # Set default behavior for command prompt diff.
 #
 # This is need for earlier builds of msysgit that does not have it on by
