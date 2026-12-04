@@ -201,6 +201,7 @@ committing the rename.
 | 7 | Owning project needs a valid registry with membership populated | "The project is not initialized yet" / "No Reqnroll project with feature files found" | prepareRename |
 | 8 | For linked bindings, every including project's feature files must be reachable | un-reachable files are logged and the user warned with `window/showMessage` | rename (post-edit) |
 | 9 | The binding's source must be inside the solution: it has a source location, that location exists on this machine, and the file is owned by a registered project or lies under a workspace folder | "'{method}' is declared in a referenced assembly that has no source information…" / "…whose source ('{path}') is not on this machine…" / "…declared in '{path}', which is outside the solution…" | prepareRename (`.cs`; `.feature` only when no candidate passes) + rename |
+| 10 | For a regex, every matching feature step must get plain step text for the new expression (see *Feature step text* below) | "Cannot rename: the new expression has regex syntax with no plain-text form for the step \"{step text}\" ({file}, line {n})." plus "{k} more steps have the same problem." | rename |
 
 *Rule 9.* A binding discovered from a referenced assembly whose source is not part of the solution is unalterable.
 Without the check, a readable file outside the solution was edited, and a missing or unresolved location produced only the
@@ -221,6 +222,20 @@ there (a currency amount like `${float}`), while in a regex the full operator se
 picks the forbidden set with `CucumberExpressionDetector.IsCucumberExpression` on the original expression (the same
 classification discovery uses) and scans each non-parameter segment of the new expression. Escaped operators are excluded.
 Parameter slots are found with a regex matching both capture groups and `{param}` placeholders.
+
+**Feature step text.** `FeatureStepTextBuilder.Build` rewrites each `.feature` usage. It tries static-segment
+substitution first, then the old regex's captured values, then Scenario Outline placeholders. For a regex expression the
+static text is regex source, not step text: one leading `^` and one trailing unescaped `$` are trimmed, and escapes are
+turned back into the characters they match (`StepExpressionParameters.ToStepText`). Static text with no single literal form
+(a group, alternation, a character class, a quantified character, `\d`) is kept only when the rename left that segment
+as it was; the step's own text between the matched groups is then reused. If no strategy applies, a Cucumber expression
+is written as it is (its `{int}` is left in the step for the user to fill in), but for a regex `Build` returns null. The
+handler then refuses the whole rename with the edit-rejected error, naming the first such step (text, file name, line)
+and counting the others, so neither the step definition nor any `.feature` file is changed. Renaming the step definition
+without those steps would leave them unbound. `prepareRename` cannot predict this: it has no new name yet, and whether a
+step can be rebuilt depends on it. The reverse direction,
+`DeriveExpressionFromEditedText`, used when a rename starts from a `.feature` step's own text, compares the regex's static
+text as step text. It keeps the anchors and the source of every unedited segment, and escapes the edited text.
 
 **C# attribute resolution.** At rename time the handler reads the `.cs` file (document buffer if open, else disk), parses it
 through the shared syntax-tree cache, finds the method matching the registry's recorded location, walks its attributes to the

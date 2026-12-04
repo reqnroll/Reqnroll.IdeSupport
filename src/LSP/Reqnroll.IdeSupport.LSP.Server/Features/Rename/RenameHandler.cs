@@ -434,7 +434,16 @@ public sealed class RenameHandler
         var builder = CreateEditBuilder(supportsChangeAnnotations, effectiveNewName, featureFileCount);
 
         // ── 4. Build .feature file edits ───────────────────────────────────────
-        AddFeatureFileEdits(builder, usages, effectiveNewName, sourceExpression, binding);
+        var unbuildableSteps = AddFeatureFileEdits(builder, usages, effectiveNewName, sourceExpression, binding);
+        if (unbuildableSteps.Count > 0)
+        {
+            // Renaming the step definition without these steps would leave them unbound, and
+            // writing the regex itself into them is not step text: refuse the whole rename.
+            _logger.LogVerbose(
+                $"RenameHandler: no step text can be built for '{effectiveNewName}' in {unbuildableSteps.Count} step(s); rename refused");
+            SendRenameTelemetry(origin, started, erroneous: true, reason: "StepTextNotBuildable");
+            throw RenameFailedError(UnbuildableStepsMessage(unbuildableSteps), "rename");
+        }
 
         // ── 5. Build .cs file edit ────────────────────────────────────────────
         var (csFileUri, newCsText) = await AddCSharpFileEditAsync(
@@ -602,7 +611,16 @@ public sealed class RenameHandler
         return builder;
     }
 
-    private void AddFeatureFileEdits(
+    /// <summary>A <c>.feature</c> step whose text cannot be rebuilt for the new expression.</summary>
+    private sealed record UnbuildableStep(DocumentUri FeatureUri, int Line, string? StepText);
+
+    /// <summary>
+    /// Adds one edit per <c>.feature</c> step that uses the binding. Returns the steps whose text
+    /// cannot be rebuilt for <paramref name="effectiveNewName"/> (see
+    /// <see cref="FeatureStepTextBuilder.Build"/>), in usage order; the caller must then refuse the
+    /// rename, since the edits in <paramref name="builder"/> would leave those steps unbound.
+    /// </summary>
+    private List<UnbuildableStep> AddFeatureFileEdits(
         WorkspaceEditBuilder builder, IReadOnlyList<StepBindingMatch> usages,
         string effectiveNewName, string sourceExpression, ProjectStepDefinitionBinding binding)
     {
@@ -610,19 +628,29 @@ public sealed class RenameHandler
         // range once per owner. Emit one edit per (uri, range): overlapping duplicate TextEdits are
         // rejected or double-applied by clients.
         var editedRanges = new Dictionary<(string Uri, int StartLine, int StartCharacter, int EndLine, int EndCharacter), string>();
+        var unbuildableRanges = new HashSet<(string Uri, int StartLine, int StartCharacter, int EndLine, int EndCharacter)>();
+        var unbuildableSteps = new List<UnbuildableStep>();
 
         foreach (var usage in usages)
         {
             var featureUri = DocumentUri.Parse(usage.FeatureDocumentId);
             var stepRange = usage.Range.ToLspRange();
+            var key = (usage.FeatureDocumentId, stepRange.Start.Line, stepRange.Start.Character,
+                stepRange.End.Line, stepRange.End.Character);
 
             // Read the feature step text to preserve parameter values / placeholders
             var stepText = ReadStepText(featureUri, stepRange);
 
             var featureNewText = FeatureStepTextBuilder.Build(effectiveNewName, sourceExpression, binding.Regex, stepText);
+            if (featureNewText == null)
+            {
+                // No step text can be written for the new regex: its static text has regex syntax
+                // with no plain-text form for this step, or the step could not be read.
+                if (unbuildableRanges.Add(key))
+                    unbuildableSteps.Add(new UnbuildableStep(featureUri, stepRange.Start.Line, stepText));
+                continue;
+            }
 
-            var key = (usage.FeatureDocumentId, stepRange.Start.Line, stepRange.Start.Character,
-                stepRange.End.Line, stepRange.End.Character);
             if (editedRanges.TryGetValue(key, out var existingNewText))
             {
                 if (existingNewText != featureNewText)
@@ -637,6 +665,24 @@ public sealed class RenameHandler
             editedRanges[key] = featureNewText;
             builder.Add(featureUri, stepRange, featureNewText, RenameChangeAnnotations.Feature);
         }
+
+        return unbuildableSteps;
+    }
+
+    /// <summary>
+    /// The user-facing reason a rename is refused because of <paramref name="steps"/>: names the
+    /// first step by its text, file name and 1-based line, and counts the others.
+    /// </summary>
+    private static string UnbuildableStepsMessage(IReadOnlyList<UnbuildableStep> steps)
+    {
+        var first = steps[0];
+        var location = $"{Path.GetFileName(first.FeatureUri.GetFileSystemPath())}, line {first.Line + 1}";
+        var message = string.IsNullOrEmpty(first.StepText)
+            ? $"Cannot rename: the step at {location} could not be read."
+            : $"Cannot rename: the new expression has regex syntax with no plain-text form for the step \"{first.StepText}\" ({location}).";
+        if (steps.Count > 1)
+            message += steps.Count == 2 ? " 1 more step has the same problem." : $" {steps.Count - 1} more steps have the same problem.";
+        return message;
     }
 
     /// <summary>
