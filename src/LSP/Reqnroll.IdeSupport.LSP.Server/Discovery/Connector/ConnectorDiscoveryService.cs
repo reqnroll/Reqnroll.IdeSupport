@@ -197,7 +197,8 @@ public sealed class ConnectorDiscoveryService : IConnectorDiscoveryService
 
         // Parsed once per unique source file (not per step definition) and reused below, since a
         // single binding class typically contributes many step definitions from the same file.
-        var parsedFiles = new Dictionary<string, SyntaxNode>();
+        // Keyed by FileKey, so two spellings of one path (case, separators, "." segments) share one parse.
+        var parsedFiles = new Dictionary<FileKey, SyntaxNode>();
 
         // A compiled binding is only as current as the assembly. After a branch switch
         // with no rebuild, the assembly still describes files the working tree no longer has, and
@@ -336,7 +337,7 @@ public sealed class ConnectorDiscoveryService : IConnectorDiscoveryService
     /// so that's verbose-only; a resolved file that fails to parse is unexpected and worth a warning
     /// (once per file, not per step definition, since <paramref name="parsedFiles"/> caches the miss too).
     private static SyntaxNode? TryGetParsedRoot(BindingImporter importer, string? rawSourceLocation,
-        string? method, Dictionary<string, SyntaxNode> parsedFiles, IFileSystemForIDE fileSystem,
+        string? method, Dictionary<FileKey, SyntaxNode> parsedFiles, IFileSystemForIDE fileSystem,
         IIdeSupportLogger logger)
     {
         var sourceFile = importer.ResolveSourceFilePath(rawSourceLocation);
@@ -349,10 +350,11 @@ public sealed class ConnectorDiscoveryService : IConnectorDiscoveryService
             return null;
         }
 
-        if (!parsedFiles.TryGetValue(sourceFile, out var root))
+        var fileKey = FileKey.FromPath(sourceFile);
+        if (!parsedFiles.TryGetValue(fileKey, out var root))
         {
             root = BindingImporter.TryParseSourceFile(sourceFile, fileSystem);
-            parsedFiles[sourceFile] = root;
+            parsedFiles[fileKey] = root;
 
             if (root == null)
                 logger.LogWarning(
