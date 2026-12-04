@@ -153,15 +153,20 @@ public static class StepExpressionParameters
 
         return StaticSegments(TrimAnchors(sourceExpression))
             .SequenceEqual(StaticSegments(TrimAnchors(registryExpression)), StringComparer.Ordinal);
+    }
 
-        static string TrimAnchors(string s)
-        {
-            if (s.StartsWith("^", StringComparison.Ordinal))
-                s = s.Substring(1);
-            if (s.EndsWith("$", StringComparison.Ordinal) && !s.EndsWith(@"\$", StringComparison.Ordinal))
-                s = s.Substring(0, s.Length - 1);
-            return s;
-        }
+    /// <summary>
+    /// Removes one leading <c>^</c> and one trailing unescaped <c>$</c> from
+    /// <paramref name="expression"/>. In a regex they anchor the match to the whole step text and
+    /// are never part of the step itself.
+    /// </summary>
+    internal static string TrimAnchors(string expression)
+    {
+        var start = expression.StartsWith("^", StringComparison.Ordinal) ? 1 : 0;
+        var end = expression.Length;
+        if (end > start && expression[end - 1] == '$' && !IsEscaped(expression, end - 1))
+            end--;
+        return expression.Substring(start, end - start);
     }
 
     /// <summary>
@@ -169,8 +174,15 @@ public static class StepExpressionParameters
     /// expression with N parameter slots yields N+1 segments (some possibly empty), in order.
     /// </summary>
     public static List<string> StaticSegments(string expression)
+        => StaticSegments(expression, CucumberExpressionDetector.IsCucumberExpression(expression));
+
+    /// <summary>
+    /// <see cref="StaticSegments(string)"/> with the expression's syntax given by
+    /// <paramref name="isCucumber"/> rather than detected — for an anchored regex whose anchors
+    /// were trimmed, which detection could then mistake for a Cucumber expression.
+    /// </summary>
+    internal static List<string> StaticSegments(string expression, bool isCucumber)
     {
-        var isCucumber = CucumberExpressionDetector.IsCucumberExpression(expression);
         var segments = new List<string>();
         var sb = new StringBuilder();
         var i = 0;
@@ -191,5 +203,75 @@ public static class StepExpressionParameters
         }
         segments.Add(sb.ToString());
         return segments;
+    }
+
+    /// <summary>
+    /// Characters a regex gives a special meaning to; <see cref="EscapeRegexText"/> escapes them
+    /// so the text matches itself.
+    /// </summary>
+    private const string RegexSpecialCharacters = @"\.*+?|()[]{}^$";
+
+    /// <summary>
+    /// Returns the length of the quantifier that makes the parameter slot before
+    /// <paramref name="segment"/> optional — a leading <c>?</c> (or lazy <c>??</c>) — or 0 when
+    /// the segment does not start with one.
+    /// </summary>
+    internal static int OptionalSlotMarkerLength(string segment)
+        => segment.StartsWith("??", StringComparison.Ordinal) ? 2
+         : segment.StartsWith("?", StringComparison.Ordinal) ? 1
+         : 0;
+
+    /// <summary>
+    /// Turns the static text of a regex (one of its <see cref="StaticSegments(string, bool)"/>,
+    /// anchors already trimmed) into the literal step text it matches: escapes such as
+    /// <c>\.</c>, <c>\(</c> or <c>\\</c> become the character they escape, and an unescaped
+    /// <c>.</c> is taken as a full stop, as step definitions use it. When
+    /// <paramref name="followsSlot"/> is true, an <see cref="OptionalSlotMarkerLength">optional
+    /// marker</see> for the slot before it is dropped: the slot's value already says whether that
+    /// part is in the step. Returns <c>null</c> when the text holds regex syntax with no single
+    /// literal form — a character class, alternation, a group, a quantified character, a
+    /// shorthand such as <c>\d</c>, or an anchor elsewhere than at the ends.
+    /// </summary>
+    internal static string? ToStepText(string regexText, bool followsSlot)
+    {
+        var i = followsSlot ? OptionalSlotMarkerLength(regexText) : 0;
+        var sb = new StringBuilder();
+        for (; i < regexText.Length; i++)
+        {
+            var c = regexText[i];
+            if (c == '\\')
+            {
+                if (i + 1 >= regexText.Length || char.IsLetterOrDigit(regexText[i + 1]))
+                    return null;
+                c = regexText[++i];
+            }
+            else if ("*+?|()[^$".IndexOf(c) >= 0)
+            {
+                return null;
+            }
+
+            if (i + 1 < regexText.Length && "*+?".IndexOf(regexText[i + 1]) >= 0)
+                return null;
+
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Escapes the regex special characters in <paramref name="text"/> so that, as the static
+    /// text of a regex, it matches itself. Unlike <see cref="System.Text.RegularExpressions.Regex.Escape"/>,
+    /// spaces and other plain characters are left as they are.
+    /// </summary>
+    internal static string EscapeRegexText(string text)
+    {
+        var sb = new StringBuilder(text.Length);
+        foreach (var c in text)
+        {
+            if (RegexSpecialCharacters.IndexOf(c) >= 0)
+                sb.Append('\\');
+            sb.Append(c);
+        }
+        return sb.ToString();
     }
 }

@@ -222,6 +222,17 @@ picks the forbidden set with `CucumberExpressionDetector.IsCucumberExpression` o
 classification discovery uses) and scans each non-parameter segment of the new expression. Escaped operators are excluded.
 Parameter slots are found with a regex matching both capture groups and `{param}` placeholders.
 
+**Feature step text.** `FeatureStepTextBuilder.Build` rewrites each `.feature` usage. It tries static-segment
+substitution first, then the old regex's captured values, then Scenario Outline placeholders. For a regex expression the
+static text is regex source, not step text: one leading `^` and one trailing unescaped `$` are trimmed, and escapes are
+turned back into the characters they match (`StepExpressionParameters.ToStepText`). Static text with no single literal form
+(a group, alternation, a character class, a quantified character, `\d`) is kept only when the rename left that segment
+as it was; the step's own text between the matched groups is then reused. If no strategy applies, a Cucumber expression
+is written as it is (its `{int}` is left in the step for the user to fill in), but for a regex `Build` returns null. The
+handler then leaves that step unchanged and logs a warning rather than writing regex source. The reverse direction,
+`DeriveExpressionFromEditedText`, used when a rename starts from a `.feature` step's own text, compares the regex's static
+text as step text. It keeps the anchors and the source of every unedited segment, and escapes the edited text.
+
 **C# attribute resolution.** At rename time the handler reads the `.cs` file (document buffer if open, else disk), parses it
 through the shared syntax-tree cache, finds the method matching the registry's recorded location, walks its attributes to the
 one whose expression matches, and extracts the literal's span, kind (regular versus verbatim/raw, deciding escaping) and raw

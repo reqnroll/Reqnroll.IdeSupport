@@ -1145,6 +1145,81 @@ public class StepRenameHandlerTests
             "the outline placeholder is preserved; the binding's {int} token must not leak into the feature");
     }
 
+    // ── End-to-end: an anchored regex binding. The feature step gets plain step text, never the
+    //    regex's anchors, escapes or groups. ─────────────────────────────────────────────────
+
+    private async Task<WorkspaceEdit?> RenameAnchoredRegexBindingAsync(
+        string regexExpression, string newName, string stepText, DocumentUri featureUri)
+    {
+        var csText =
+            "using Reqnroll;\n" +
+            "namespace N\n" +
+            "{\n" +
+            "    [Binding]\n" +
+            "    public class Steps\n" +
+            "    {\n" +
+            "        [Given(@\"" + regexExpression + "\")]\n" +     // 0-based line 6
+            "        public void GivenTheSecondNumberIs(int number) { }\n" +
+            "    }\n" +
+            "}\n";
+        var featureText =
+            "Feature: F\n" +
+            "Scenario: x\n" +
+            "\tGiven " + stepText + "\n";
+
+        SetupBuffers((CsUri, csText), (featureUri, featureText));
+
+        var binding = MakeBinding(
+            ScenarioBlock.Given,
+            new Regex(regexExpression),
+            specifiedExpression: regexExpression,
+            line: 8, column: 9);
+        _registryLookup.GetRegistryForUri(Arg.Any<DocumentUri>())
+                       .Returns(ProjectBindingRegistry.FromBindings(new[] { binding }));
+
+        var snapshot = new LspTextSnapshot(featureUri.ToString(), 1, featureText);
+        var match = new StepBindingMatch(
+            featureUri.ToString(),
+            GherkinRange.FromPoint(snapshot, startOffset: featureText.IndexOf(stepText, StringComparison.Ordinal), length: stepText.Length),
+            MatchResult.NoMatch);
+        _matchService.FindUsages(Arg.Any<SourceLocation>(), Arg.Any<IReadOnlyCollection<ProjectOwner>>())
+                     .Returns(new[] { match });
+
+        return await CreateSut().HandleRenameAsync(
+            RenameAt(line: 7, character: 8, newName: newName),
+            CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Rename_of_anchored_regex_binding_writes_step_text_without_anchors_or_escapes()
+    {
+        var featureUri = DocumentUri.FromFileSystemPath("/workspace/x.feature");
+
+        var result = await RenameAnchoredRegexBindingAsync(
+            @"^the second number is (\d+)\.$", @"^the second no is (\d+)\.$", "the second number is 5.", featureUri);
+
+        result.Should().NotBeNull();
+        var featureEdits = result!.Changes![featureUri].ToList();
+        featureEdits.Should().ContainSingle();
+        featureEdits[0].NewText.Should().Be("the second no is 5.");
+    }
+
+    [Fact]
+    public async Task Rename_leaves_a_step_unchanged_when_the_new_regex_text_has_no_literal_form()
+    {
+        // "(?:big )?" changed to "(?:large )?": there is no single step text for it, so the step is
+        // left as it is rather than given regex source; the step definition is still renamed.
+        var featureUri = DocumentUri.FromFileSystemPath("/workspace/x.feature");
+
+        var result = await RenameAnchoredRegexBindingAsync(
+            @"^the second (?:big )?number is (\d+)$", @"^the second (?:large )?number is (\d+)$",
+            "the second big number is 5", featureUri);
+
+        result.Should().NotBeNull();
+        result!.Changes!.Should().NotContainKey(featureUri);
+        result.Changes.Should().ContainKey(CsUri);
+    }
+
     // Renaming from a .cs binding must search the same widened usage scope as
     // CodeLens / Find Step Usages / References (IProjectBindingRegistryLookup.ResolveUsageSearchScope),
     // so a feature file in a project that references the binding project is also renamed.

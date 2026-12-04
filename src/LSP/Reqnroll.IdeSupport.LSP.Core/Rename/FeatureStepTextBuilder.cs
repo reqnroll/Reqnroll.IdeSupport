@@ -28,19 +28,32 @@ namespace Reqnroll.IdeSupport.LSP.Core.Rename;
 ///     into the feature file.
 ///   </description></item>
 /// </list>
-/// <para>If neither strategy applies, returns the new expression unchanged.</para>
+/// <para>
+/// The static text of a regex expression is regex source, never step text: its <c>^</c> and
+/// <c>$</c> anchors are dropped and its escapes are turned back into the characters they match
+/// (see <see cref="StepExpressionParameters.ToStepText"/>). Static text with no single literal
+/// form is only kept when the rename left it as it was, by reusing the step's own text for it.
+/// </para>
+/// <para>If no strategy applies, returns the new expression unchanged for a Cucumber expression
+/// and <c>null</c> for a regex, whose source would not be step text.</para>
 /// </summary>
 public static class FeatureStepTextBuilder
 {
-    /// <summary>Rebuilds the feature-file step text for a renamed binding expression, preferring regex group substitution and falling back to static-segment substitution or the unchanged new expression.</summary>
-    public static string Build(
+    /// <summary>
+    /// Rebuilds the feature-file step text for a renamed binding expression, preferring
+    /// static-segment substitution and falling back to regex group substitution, Scenario Outline
+    /// placeholders, and finally the new expression itself. Returns <c>null</c> when the step
+    /// text cannot be rebuilt for a regex expression, whose source would not be step text; the
+    /// caller then leaves the step as it is.
+    /// </summary>
+    public static string? Build(
         string  newExpression,
         string? oldExpression,
         Regex?  regex,
         string? stepText)
     {
         if (string.IsNullOrEmpty(stepText))
-            return newExpression;
+            return Unbuildable(newExpression);
 
         // Static-segment substitution is tried first: it preserves whatever sits in the
         // parameter position (a concrete value, a quoted {string}, or a Scenario Outline
@@ -52,9 +65,85 @@ public static class FeatureStepTextBuilder
         // above fail because the step text's literal content was edited independently of the
         // binding expression, but the step still contains Scenario Outline <...> placeholders.
         return TryBuildViaStaticSegments(newExpression, oldExpression, stepText!)
-               ?? TryBuildViaRegex(newExpression, regex, stepText!)
+               ?? TryBuildViaRegex(newExpression, oldExpression, regex, stepText!)
                ?? TryBuildViaOutlinePlaceholders(newExpression, stepText!)
-               ?? newExpression;
+               ?? Unbuildable(newExpression);
+    }
+
+    /// <summary>
+    /// The result when no strategy can rebuild the step text: a Cucumber expression is returned
+    /// as it is, leaving its parameter placeholders visible in the step for the user to fill in; a
+    /// regex expression gives <c>null</c>, as its source (anchors, escapes, groups) is not step
+    /// text.
+    /// </summary>
+    private static string? Unbuildable(string newExpression)
+        => StepExpressionParameters.IsCucumberExpression(newExpression) ? newExpression : null;
+
+    /// <summary>
+    /// Returns the step text of each static segment of <paramref name="expression"/>, in order:
+    /// for a Cucumber expression its static segments as they are; for a regex the
+    /// <see cref="StepExpressionParameters.ToStepText">literal text</see> of each segment, with
+    /// the anchors trimmed, or a <c>null</c> entry for a segment with no single literal form.
+    /// </summary>
+    private static List<string?> StepTextSegments(string expression)
+    {
+        if (StepExpressionParameters.IsCucumberExpression(expression))
+            return new List<string?>(StepExpressionParameters.StaticSegments(expression));
+
+        var segments = RegexSourceSegments(expression);
+        var result = new List<string?>(segments.Count);
+        for (int i = 0; i < segments.Count; i++)
+            result.Add(StepExpressionParameters.ToStepText(segments[i], followsSlot: i > 0));
+        return result;
+    }
+
+    /// <summary>
+    /// <see cref="StepTextSegments"/> when every segment has a literal form; otherwise
+    /// <c>null</c>.
+    /// </summary>
+    private static List<string>? AllStepTextSegments(string expression)
+    {
+        var result = new List<string>();
+        foreach (var segment in StepTextSegments(expression))
+        {
+            if (segment == null)
+                return null;
+            result.Add(segment);
+        }
+        return result;
+    }
+
+    /// <summary>The static segments of regex <paramref name="expression"/>, as regex source, with its anchors trimmed.</summary>
+    private static List<string> RegexSourceSegments(string expression)
+        => StepExpressionParameters.StaticSegments(StepExpressionParameters.TrimAnchors(expression), isCucumber: false);
+
+    /// <summary>
+    /// Builds step text from <paramref name="newExpression"/> by putting <paramref name="values"/>
+    /// in its parameter slots, in order. A Cucumber expression keeps its static text as it is
+    /// (<see cref="StepExpressionParameters.ReplaceSlotsWithValues"/>); a regex has its static
+    /// text turned into step text, and a segment with no literal form is taken from
+    /// <paramref name="sourceSegmentStepText"/>, when given. Slots beyond
+    /// <paramref name="values"/> are left empty. Returns <c>null</c> when a segment has no step
+    /// text.
+    /// </summary>
+    private static string? ComposeStepText(
+        string newExpression, IReadOnlyList<string> values, Func<int, string?>? sourceSegmentStepText = null)
+    {
+        if (StepExpressionParameters.IsCucumberExpression(newExpression))
+            return StepExpressionParameters.ReplaceSlotsWithValues(newExpression, values);
+
+        var segments = StepTextSegments(newExpression);
+        var sb = new StringBuilder();
+        for (int i = 0; i < segments.Count; i++)
+        {
+            var segment = segments[i] ?? sourceSegmentStepText?.Invoke(i);
+            if (segment == null)
+                return null;
+            sb.Append(segment);
+            if (i < segments.Count - 1 && i < values.Count)
+                sb.Append(values[i]);
+        }
+        return sb.ToString();
     }
 
     /// <summary>
@@ -62,11 +151,13 @@ public static class FeatureStepTextBuilder
     /// <paramref name="stepText"/> and injects them into the parameter slots of
     /// <paramref name="newExpression"/>, via <see cref="StepExpressionParameters.ReplaceSlotsWithValues"/>
     /// — the same slot model <see cref="TryBuildViaOutlinePlaceholders"/> uses, rather than a
-    /// second, independent scan for slot boundaries. Returns <c>null</c> when the
-    /// regex is absent, does not match, or yields no captures, so the caller can try another
+    /// second, independent scan for slot boundaries. For a regex, static text with no literal
+    /// form that the rename left as it was in <paramref name="oldExpression"/> takes the step's own
+    /// text for it. Returns <c>null</c> when the regex is absent, does not match, or yields no
+    /// captures, or when the new static text has no step text, so the caller can try another
     /// strategy.
     /// </summary>
-    private static string? TryBuildViaRegex(string newExpression, Regex? regex, string stepText)
+    private static string? TryBuildViaRegex(string newExpression, string? oldExpression, Regex? regex, string stepText)
     {
         if (regex == null)
             return null;
@@ -77,7 +168,7 @@ public static class FeatureStepTextBuilder
 
         // Only outermost groups correspond to parameter slots; a group nested inside another
         // captured group would otherwise add an extra value and shift every later one.
-        var capturedValues = new List<string>();
+        var capturedGroups = new List<Group>();
         Group? outer = null;
         for (int i = 1; i < match.Groups.Count; i++)
         {
@@ -87,14 +178,49 @@ public static class FeatureStepTextBuilder
             if (outer != null && group.Index >= outer.Index && group.Index + group.Length <= outer.Index + outer.Length)
                 continue;
             outer = group;
-            capturedValues.Add(group.Value);
+            capturedGroups.Add(group);
         }
 
-        if (capturedValues.Count == 0)
+        if (capturedGroups.Count == 0)
             return null;
 
-        var result = StepExpressionParameters.ReplaceSlotsWithValues(newExpression, capturedValues);
-        return result.Length > 0 ? result : null;
+        var result = ComposeStepText(
+            newExpression,
+            capturedGroups.ConvertAll(g => g.Value),
+            i => UnchangedSegmentStepText(i, newExpression, oldExpression, capturedGroups, stepText));
+        return string.IsNullOrEmpty(result) ? null : result;
+    }
+
+    /// <summary>
+    /// Returns the step's own text for static segment <paramref name="index"/> of regex
+    /// <paramref name="newExpression"/> when the rename left that segment exactly as it was in
+    /// <paramref name="oldExpression"/>: the text between the groups that matched the slots on
+    /// either side of it. Returns <c>null</c> when the segment changed, either expression is not a
+    /// regex, or not every slot has a group that took part in the match.
+    /// </summary>
+    private static string? UnchangedSegmentStepText(
+        int index, string newExpression, string? oldExpression, IReadOnlyList<Group> slotGroups, string stepText)
+    {
+        if (oldExpression == null ||
+            StepExpressionParameters.IsCucumberExpression(oldExpression) ||
+            StepExpressionParameters.IsCucumberExpression(newExpression))
+            return null;
+
+        var oldSegments = RegexSourceSegments(oldExpression);
+        var newSegments = RegexSourceSegments(newExpression);
+        if (oldSegments.Count != newSegments.Count ||
+            slotGroups.Count != newSegments.Count - 1 ||
+            !string.Equals(oldSegments[index], newSegments[index], StringComparison.Ordinal))
+            return null;
+
+        // A group that did not take part in the match has no position to measure from.
+        if ((index > 0 && !slotGroups[index - 1].Success) ||
+            (index < slotGroups.Count && !slotGroups[index].Success))
+            return null;
+
+        var start = index == 0 ? 0 : slotGroups[index - 1].Index + slotGroups[index - 1].Length;
+        var end = index == slotGroups.Count ? stepText.Length : slotGroups[index].Index;
+        return end >= start ? stepText.Substring(start, end - start) : null;
     }
 
     /// <summary>
@@ -108,16 +234,16 @@ public static class FeatureStepTextBuilder
         if (string.IsNullOrEmpty(oldExpression))
             return null;
 
-        var oldSegments = StepExpressionParameters.StaticSegments(oldExpression!);
-        var newSegments = StepExpressionParameters.StaticSegments(newExpression);
+        var oldSegments = AllStepTextSegments(oldExpression!);
+        var newSegments = AllStepTextSegments(newExpression);
 
         // Same parameter count (⇒ same number of static segments) is required to map positions.
-        if (oldSegments.Count != newSegments.Count)
+        if (oldSegments == null || newSegments == null || oldSegments.Count != newSegments.Count)
             return null;
 
-        // No parameters: the step text is fully static; the renamed text is the new expression.
+        // No parameters: the step text is fully static; the renamed text is the new expression's.
         if (oldSegments.Count == 1)
-            return newExpression;
+            return newSegments[0];
 
         var prefix = oldSegments[0];
         var suffix = oldSegments[oldSegments.Count - 1];
@@ -175,7 +301,7 @@ public static class FeatureStepTextBuilder
 
         // Replace each parameter slot in the new expression with the corresponding
         // Scenario Outline placeholder, preserving the non-parameter text.
-        return StepExpressionParameters.ReplaceSlotsWithValues(newExpression, stepPlaceholders);
+        return ComposeStepText(newExpression, stepPlaceholders);
     }
 
     /// <summary>
@@ -189,15 +315,20 @@ public static class FeatureStepTextBuilder
     /// can be preserved around whatever static wording the user typed. Returns <see
     /// langword="null"/> when a parameter value can no longer be found verbatim in the edited
     /// text — i.e. the user changed a parameter value rather than the step's wording, which
-    /// this flow does not support.
+    /// this flow does not support. For a regex expression the static text is compared as the
+    /// step text it matches, and the result keeps the regex's anchors and the source of every
+    /// segment the user left unchanged; edited text is escaped. Also returns <see
+    /// langword="null"/> when the regex's static text has no single literal form to compare.
     /// </summary>
     public static string? DeriveExpressionFromEditedText(string oldExpression, string oldStepText, string newStepText)
     {
-        var oldSegments = StepExpressionParameters.StaticSegments(oldExpression);
+        var oldSegments = AllStepTextSegments(oldExpression);
+        if (oldSegments == null)
+            return null;
 
         // No parameters: the whole step text is static, so it becomes the new expression as-is.
         if (oldSegments.Count == 1)
-            return newStepText;
+            return ToExpressionText(oldExpression, oldSegments, new[] { newStepText }, slots: new List<string>());
 
         var prefix = oldSegments[0];
         var suffix = oldSegments[oldSegments.Count - 1];
@@ -246,13 +377,50 @@ public static class FeatureStepTextBuilder
         }
         newSegments.Add(newStepText.Substring(searchFrom));
 
+        return ToExpressionText(oldExpression, oldSegments, newSegments, slots);
+    }
+
+    /// <summary>
+    /// Puts the edited static text <paramref name="newSegments"/> around the parameter
+    /// <paramref name="slots"/> of <paramref name="oldExpression"/>. For a Cucumber expression the
+    /// text goes in as it is. For a regex, a segment equal to its step text in
+    /// <paramref name="oldStepTextSegments"/> keeps the regex source it had; an edited segment
+    /// is escaped, after the optional marker of the slot before it; and the anchors are kept.
+    /// </summary>
+    private static string ToExpressionText(
+        string oldExpression, IReadOnlyList<string> oldStepTextSegments, IReadOnlyList<string> newSegments, IReadOnlyList<string> slots)
+    {
+        var isCucumber = StepExpressionParameters.IsCucumberExpression(oldExpression);
+        var sourceSegments = isCucumber ? null : RegexSourceSegments(oldExpression);
+        var leadingAnchor = !isCucumber && oldExpression.StartsWith("^", StringComparison.Ordinal);
+        var trailingAnchor = !isCucumber &&
+            StepExpressionParameters.TrimAnchors(oldExpression).Length + (leadingAnchor ? 1 : 0) < oldExpression.Length;
+
         var result = new StringBuilder();
+        if (leadingAnchor)
+            result.Append('^');
         for (int i = 0; i < newSegments.Count; i++)
         {
-            result.Append(newSegments[i]);
+            if (sourceSegments == null)
+            {
+                result.Append(newSegments[i]);
+            }
+            else if (string.Equals(newSegments[i], oldStepTextSegments[i], StringComparison.Ordinal))
+            {
+                result.Append(sourceSegments[i]);
+            }
+            else
+            {
+                if (i > 0)
+                    result.Append(sourceSegments[i], 0, StepExpressionParameters.OptionalSlotMarkerLength(sourceSegments[i]));
+                result.Append(StepExpressionParameters.EscapeRegexText(newSegments[i]));
+            }
+
             if (i < slots.Count)
                 result.Append(slots[i]);
         }
+        if (trailingAnchor)
+            result.Append('$');
         return result.ToString();
     }
 

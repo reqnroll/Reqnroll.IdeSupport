@@ -620,6 +620,16 @@ public sealed class RenameHandler
             var stepText = ReadStepText(featureUri, stepRange);
 
             var featureNewText = FeatureStepTextBuilder.Build(effectiveNewName, sourceExpression, binding.Regex, stepText);
+            if (featureNewText == null)
+            {
+                // The new regex has static text with no single literal form that the rename
+                // changed, so there is no step text to write: leave the step as it is rather than
+                // writing regex source into the feature file.
+                _logger.LogWarning(
+                    $"RenameHandler: left step '{stepText}' in '{usage.FeatureDocumentId}' at " +
+                    $"{stepRange.Start.Line}:{stepRange.Start.Character} unchanged: no step text can be built for '{effectiveNewName}'");
+                continue;
+            }
 
             var key = (usage.FeatureDocumentId, stepRange.Start.Line, stepRange.Start.Character,
                 stepRange.End.Line, stepRange.End.Character);

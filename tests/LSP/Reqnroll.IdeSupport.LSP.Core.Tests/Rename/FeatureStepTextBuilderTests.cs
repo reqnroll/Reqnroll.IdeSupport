@@ -52,34 +52,45 @@ public class FeatureStepTextBuilderTests
     }
 
     [Fact]
-    public void Build_static_text_does_not_align_returns_new_expression()
+    public void Build_static_text_does_not_align_returns_null_for_a_regex()
     {
+        // No strategy applies, and the regex source "new (.*)" is not step text.
         var result = FeatureStepTextBuilder.Build(
             "new (.*)", "first (.*)",
             new Regex("^first (.*)$"),
             "does not match");
 
-        result.Should().Be("new (.*)");
+        result.Should().BeNull();
     }
 
     [Fact]
-    public void Build_null_stepText_returns_new_expression()
+    public void Build_null_stepText_returns_null_for_a_regex()
     {
         var result = FeatureStepTextBuilder.Build(
             "hi (.*)", "hello (.*)",
             new Regex("^hello (.*)$"), null);
 
-        result.Should().Be("hi (.*)");
+        result.Should().BeNull();
     }
 
     [Fact]
-    public void Build_empty_stepText_returns_new_expression()
+    public void Build_empty_stepText_returns_null_for_a_regex()
     {
         var result = FeatureStepTextBuilder.Build(
             "hi (.*)", "hello (.*)",
             new Regex("^hello (.*)$"), "");
 
-        result.Should().Be("hi (.*)");
+        result.Should().BeNull();
+    }
+
+    [Fact]
+    public void Build_null_stepText_returns_new_expression_for_a_cucumber_expression()
+    {
+        var result = FeatureStepTextBuilder.Build(
+            "hi {word}", "hello {word}",
+            new Regex(@"^hello ([^\s]+)$"), null);
+
+        result.Should().Be("hi {word}");
     }
 
     // ── Scenario Outline placeholder: the parameter value is "<secondNumber>", which does not
@@ -115,12 +126,14 @@ public class FeatureStepTextBuilderTests
     [Fact]
     public void Build_falls_back_to_regex_when_static_text_is_regex_syntax()
     {
+        // " (?:green )?bananas" has no single literal form, but the rename left it as it was, so
+        // the step keeps its own text for it.
         var result = FeatureStepTextBuilder.Build(
             "I consumed (\\d+) (?:green )?bananas", "I ate (\\d+) (?:green )?bananas",
             new Regex("^I ate (\\d+) (?:green )?bananas$"),
             "I ate 5 green bananas");
 
-        result.Should().Be("I consumed 5 (?:green )?bananas");
+        result.Should().Be("I consumed 5 green bananas");
     }
 
     [Fact]
@@ -131,7 +144,7 @@ public class FeatureStepTextBuilderTests
             new Regex(@"^I ate ((\d+) green) (\w+) (?:ripe )?bananas$"),
             "I ate 5 green fast ripe bananas");
 
-        result.Should().Be("I consumed 5 green fast (?:ripe )?bananas");
+        result.Should().Be("I consumed 5 green fast ripe bananas");
     }
 
     [Fact]
@@ -163,13 +176,125 @@ public class FeatureStepTextBuilderTests
         // unescaped capturing group -- not an escaped '(' (which would be a single backslash).
         // A naive one-character-lookback escape check misclassifies this as escaped and skips
         // the group entirely, silently leaving the captured value un-injected. The anchors mark the
-        // expression as a regex; unanchored, "(is captured)" would be Cucumber optional text.
+        // expression as a regex; unanchored, "(is captured)" would be Cucumber optional text. The
+        // step text carries neither the anchors nor the escaping backslash.
         var result = FeatureStepTextBuilder.Build(
             @"^value \\(is captured)$", oldExpression: null,
             new Regex(@"^value (\d+)$"),
             "value 42");
 
-        result.Should().Be(@"^value \\42$");
+        result.Should().Be(@"value \42");
+    }
+
+    // ── Anchored regex bindings: "^" and "$" are not part of the step, and the static text is
+    //    regex source that has to be turned back into the literal text the step carries. ──────
+
+    [Fact]
+    public void Build_anchored_regex_renames_via_static_segments()
+    {
+        // "<count>" does not match (\d+), so only static-segment substitution can keep it.
+        var result = FeatureStepTextBuilder.Build(
+            @"^I ate (\d+) cukes$", @"^I have (\d+) cukes$",
+            new Regex(@"^I have (\d+) cukes$"),
+            "I have <count> cukes");
+
+        result.Should().Be("I ate <count> cukes");
+    }
+
+    [Fact]
+    public void Build_anchored_regex_preserves_concrete_value()
+    {
+        var result = FeatureStepTextBuilder.Build(
+            @"^I ate (\d+) cukes$", @"^I have (\d+) cukes$",
+            new Regex(@"^I have (\d+) cukes$"),
+            "I have 3 cukes");
+
+        result.Should().Be("I ate 3 cukes");
+    }
+
+    [Fact]
+    public void Build_anchored_regex_with_escaped_character_renames_via_static_segments()
+    {
+        var result = FeatureStepTextBuilder.Build(
+            @"^the sum is (.*)\.$", @"^the total is (.*)\.$",
+            new Regex(@"^the total is (\d+)\.$"),
+            "the total is <amount>.");
+
+        result.Should().Be("the sum is <amount>.");
+    }
+
+    [Fact]
+    public void Build_anchored_regex_without_parameters_returns_the_step_text_without_anchors()
+    {
+        var result = FeatureStepTextBuilder.Build(
+            "^hello there$", "^hello world$",
+            new Regex("^hello world$"),
+            "hello world");
+
+        result.Should().Be("hello there");
+    }
+
+    [Fact]
+    public void Build_regex_fallback_unescapes_the_new_static_text()
+    {
+        var result = FeatureStepTextBuilder.Build(
+            @"^I paid \(about\) (\d+) \$\.$", oldExpression: null,
+            new Regex(@"^I spent \(about\) (\d+) \$\.$"),
+            "I spent (about) 5 $.");
+
+        result.Should().Be("I paid (about) 5 $.");
+    }
+
+    [Fact]
+    public void Build_regex_fallback_keeps_the_step_text_of_an_unchanged_optional_suffix()
+    {
+        var result = FeatureStepTextBuilder.Build(
+            @"^I ate (\d+) cukes?$", @"^I have (\d+) cukes?$",
+            new Regex(@"^I have (\d+) cukes?$"),
+            "I have 1 cuke");
+
+        result.Should().Be("I ate 1 cuke");
+    }
+
+    [Fact]
+    public void Build_regex_fallback_drops_the_optional_marker_of_a_parameter()
+    {
+        var result = FeatureStepTextBuilder.Build(
+            @"^I ate (\d+ )?big (\w+)$", oldExpression: null,
+            new Regex(@"^I have (\d+ )?big (\w+)$"),
+            "I have 3 big cukes");
+
+        result.Should().Be("I ate 3 big cukes");
+    }
+
+    [Theory]
+    [InlineData(@"^I ate (\d+) (?:green )?apples$")]
+    [InlineData(@"^I ate (\d+) green|red apples$")]
+    [InlineData(@"^I ate (\d+) [gG]reen apples$")]
+    [InlineData(@"^I ate (\d+) greens? apples$")]
+    [InlineData(@"^I ate (\d+) \w+ apples$")]
+    public void Build_returns_null_rather_than_regex_source_when_the_new_static_text_has_no_literal_form(string newExpression)
+    {
+        // The new static text was changed and holds regex syntax with no single literal form, so
+        // there is no step text to write.
+        var result = FeatureStepTextBuilder.Build(
+            newExpression, @"^I ate (\d+) (?:green )?bananas$",
+            new Regex(@"^I ate (\d+) (?:green )?bananas$"),
+            "I ate 5 green bananas");
+
+        result.Should().BeNull();
+    }
+
+    [Fact]
+    public void Build_cucumber_expression_keeps_dollar_and_backslash_free_text_as_written()
+    {
+        // In a Cucumber expression "$" is plain text, not an anchor.
+        var result = FeatureStepTextBuilder.Build(
+            "the cost is ${float}", "the price is ${float}",
+            new Regex(@"^the price is \$(\d+\.\d+)$"),
+            "the price is $5.50");
+
+        result.Should().Be("the cost is $5.50");
     }
 
     // ── Scenario Outline with divergent step text ──────────────────────────────
@@ -258,6 +383,69 @@ public class FeatureStepTextBuilderTests
             "to be or not to be", "to be or not to be", "to be and not to be");
 
         result.Should().Be("to be and not to be");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_anchored_regex_keeps_its_anchors()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            @"^I have (\d+) cukes$", "I have 5 cukes", "I have 5 pickles");
+
+        result.Should().Be(@"^I have (\d+) pickles$");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_anchored_regex_keeps_unchanged_regex_text_and_escapes_new_text()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            @"^the total is (\d+)\.$", "the total is 5.", "the sum (net) is 5 today.");
+
+        result.Should().Be(@"^the sum \(net\) is (\d+) today\.$");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_anchored_regex_keeps_an_unchanged_escaped_segment_as_written()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            @"^the total is (\d+)\.$", "the total is 5.", "the sum is 5.");
+
+        result.Should().Be(@"^the sum is (\d+)\.$");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_keeps_the_optional_marker_of_a_parameter()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            @"^I have (\d+ )?big (\w+)$", "I have 3 big cukes", "I have 3 large cukes");
+
+        result.Should().Be(@"^I have (\d+ )?large (\w+)$");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_anchored_regex_without_parameters_keeps_its_anchors()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            "^hello world$", "hello world", "hello there.");
+
+        result.Should().Be(@"^hello there\.$");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_regex_with_no_literal_form_returns_null()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            @"^I have (\d+) cukes?$", "I have 5 cukes", "I ate 5 cukes");
+
+        result.Should().BeNull();
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_cucumber_expression_keeps_edited_text_as_written()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            "the price is ${float}", "the price is $5.50", "the cost is $5.50.");
+
+        result.Should().Be("the cost is ${float}.");
     }
 
     [Fact]

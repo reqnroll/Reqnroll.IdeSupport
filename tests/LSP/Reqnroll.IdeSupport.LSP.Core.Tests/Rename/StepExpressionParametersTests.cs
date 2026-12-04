@@ -260,4 +260,89 @@ public class StepExpressionParametersTests
     {
         StepExpressionParameters.ExtractSlots(@"^I have (\d+) cuke(s)?$").Should().Equal(@"(\d+)", "(s)");
     }
+
+    // ── TrimAnchors ────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(@"^I have (\d+) cukes$", @"I have (\d+) cukes")]
+    [InlineData(@"^I have (\d+) cukes", @"I have (\d+) cukes")]
+    [InlineData(@"I have (\d+) cukes$", @"I have (\d+) cukes")]
+    [InlineData(@"^costs 5 \$$", @"costs 5 \$")]
+    [InlineData(@"^costs 5 \$", @"costs 5 \$")]
+    [InlineData(@"^ends with a backslash \\$", @"ends with a backslash \\")]
+    [InlineData("^$", "")]
+    [InlineData("^", "")]
+    [InlineData("$", "")]
+    public void TrimAnchors_removes_one_leading_caret_and_one_trailing_unescaped_dollar(string expression, string expected)
+    {
+        StepExpressionParameters.TrimAnchors(expression).Should().Be(expected);
+    }
+
+    // ── ToStepText ─────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("I have ", "I have ")]
+    [InlineData(@"the total is\.", "the total is.")]
+    [InlineData("the total is.", "the total is.")]
+    [InlineData(@"a \(note\) \[x\] \$ \\ \^ \| \* \+ \? \{ \}", @"a (note) [x] $ \ ^ | * + ? { }")]
+    [InlineData(@"\ spaced", " spaced")]
+    public void ToStepText_turns_regex_static_text_into_the_text_it_matches(string regexText, string expected)
+    {
+        StepExpressionParameters.ToStepText(regexText, followsSlot: false).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("? cukes", " cukes")]
+    [InlineData("?? cukes", " cukes")]
+    public void ToStepText_drops_the_optional_marker_of_the_slot_before_it(string regexText, string expected)
+    {
+        StepExpressionParameters.ToStepText(regexText, followsSlot: true).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("? cukes")]
+    [InlineData("* cukes")]
+    [InlineData("+ cukes")]
+    [InlineData("cukes?")]
+    [InlineData("cuke.*")]
+    [InlineData(@"\.?")]
+    [InlineData("green|red")]
+    [InlineData("(?:green )?apples")]
+    [InlineData("[gG]reen")]
+    [InlineData(@"\d apples")]
+    [InlineData(@"\w")]
+    [InlineData(@"\b")]
+    [InlineData(@"\1")]
+    [InlineData(@"trailing \")]
+    [InlineData("a ^ b")]
+    [InlineData("a $ b")]
+    [InlineData("unbalanced )")]
+    public void ToStepText_returns_null_for_regex_syntax_with_no_literal_form(string regexText)
+    {
+        StepExpressionParameters.ToStepText(regexText, followsSlot: false).Should().BeNull();
+    }
+
+    [Fact]
+    public void ToStepText_rejects_a_quantifier_on_the_slot_before_it_other_than_optional()
+    {
+        StepExpressionParameters.ToStepText("* cukes", followsSlot: true).Should().BeNull();
+    }
+
+    // ── EscapeRegexText ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void EscapeRegexText_escapes_regex_special_characters_only()
+    {
+        StepExpressionParameters.EscapeRegexText(@"the (net) sum is $5.50 + tax? [a|b] {c} ^ * \ ok")
+            .Should().Be(@"the \(net\) sum is \$5\.50 \+ tax\? \[a\|b\] \{c\} \^ \* \\ ok");
+    }
+
+    [Theory]
+    [InlineData("the total is 5.")]
+    [InlineData(@"a (note) [x] $ \ ^ | * + ? { }")]
+    public void EscapeRegexText_round_trips_through_ToStepText(string text)
+    {
+        StepExpressionParameters.ToStepText(StepExpressionParameters.EscapeRegexText(text), followsSlot: false)
+            .Should().Be(text);
+    }
 }
