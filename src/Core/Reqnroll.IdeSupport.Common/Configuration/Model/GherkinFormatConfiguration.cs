@@ -3,7 +3,7 @@ using Reqnroll.IdeSupport.Common.Configuration.EditorConfig;
 namespace Reqnroll.IdeSupport.Common.Configuration.Model;
 
 /// <summary>GherkinFormatConfiguration</summary>
-public class GherkinFormatConfiguration
+public sealed class GherkinFormatConfiguration
 {
     /// <summary>
     ///     Specifies whether child elements of Feature (Background, Rule, Scenario, Scenario Outline) should be indented.
@@ -106,7 +106,7 @@ public class GherkinFormatConfiguration
     #region Equality
 
     /// <summary>Determines whether this instance has the same setting values as <paramref name="other"/>.</summary>
-    protected bool Equals(GherkinFormatConfiguration other) => IndentFeatureChildren == other.IndentFeatureChildren &&
+    private bool Equals(GherkinFormatConfiguration other) => IndentFeatureChildren == other.IndentFeatureChildren &&
                                                                IndentRuleChildren == other.IndentRuleChildren &&
                                                                IndentSteps == other.IndentSteps &&
                                                                IndentAndSteps == other.IndentAndSteps &&

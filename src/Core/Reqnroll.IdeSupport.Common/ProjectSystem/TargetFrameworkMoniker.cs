@@ -6,7 +6,7 @@ using System.Linq;
 namespace Reqnroll.IdeSupport.Common.ProjectSystem;
 
 /// <summary>TargetFrameworkMoniker</summary>
-public class TargetFrameworkMoniker
+public sealed class TargetFrameworkMoniker
 {
     /// <summary>The platform identifier used in TFMs for .NET Core / modern .NET (e.g. .NET 5+).</summary>
     public const string NetCorePlatform = ".NETCoreApp";
@@ -64,7 +64,7 @@ public class TargetFrameworkMoniker
     #region Equality
 
     /// <summary>Determines whether this instance has the same raw moniker value as <paramref name="other"/>.</summary>
-    protected bool Equals(TargetFrameworkMoniker other) => Value == other.Value;
+    private bool Equals(TargetFrameworkMoniker other) => Value == other.Value;
 
     /// <summary>Determines whether <paramref name="obj"/> is a <see cref="TargetFrameworkMoniker"/> with the same raw moniker value.</summary>
     public override bool Equals(object obj)

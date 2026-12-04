@@ -3,7 +3,7 @@
 namespace Reqnroll.IdeSupport.LSP.Connector.Models;
 
 /// <summary>StepDefinition</summary>
-public class StepDefinition
+public sealed class StepDefinition
 {
     /// <summary>Gets or sets the type.</summary>
     public string Type { get; set; }
@@ -33,7 +33,7 @@ public class StepDefinition
     #region Equality
 
     /// <summary>Gets or sets the equals.</summary>
-    protected bool Equals(StepDefinition other) => Type == other.Type && Regex == other.Regex &&
+    private bool Equals(StepDefinition other) => Type == other.Type && Regex == other.Regex &&
                                                    Method == other.Method && ParamTypes == other.ParamTypes &&
                                                    Equals(Scope, other.Scope) && Expression == other.Expression &&
                                                    Error == other.Error && SourceLocation == other.SourceLocation &&

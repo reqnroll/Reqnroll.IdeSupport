@@ -6,7 +6,7 @@ namespace Reqnroll.IdeSupport.Common.Configuration.Model;
 
 
 /// <summary>IdeSupportConfiguration</summary>
-public class IdeSupportConfiguration
+public sealed class IdeSupportConfiguration
 {
     /// <summary>Gets or sets the configuration change time.</summary>
     public DateTimeOffset ConfigurationChangeTime { get; set; } = DateTimeOffset.MinValue;
@@ -62,7 +62,7 @@ public class IdeSupportConfiguration
     #region Equality
 
     /// <summary>Determines whether this instance has the same setting values as <paramref name="other"/>.</summary>
-    protected bool Equals(IdeSupportConfiguration other) =>
+    private bool Equals(IdeSupportConfiguration other) =>
         string.Equals(ConfigurationBaseFolder, other.ConfigurationBaseFolder) && 
         Equals(Reqnroll, other.Reqnroll) &&
         Equals(Traceability, other.Traceability) && 
