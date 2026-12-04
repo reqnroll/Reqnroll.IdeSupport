@@ -56,7 +56,7 @@ internal sealed class ShadowDocumentFilterInterceptor : ILspMessageInterceptor
             return Task.FromResult(LspInterceptorResult.PassThrough);
 
         _logger.LogDebug(
-            "ShadowDocumentFilterInterceptor: dropped {Method} for shadow document {FileName} (issue #562).",
+            "ShadowDocumentFilterInterceptor: dropped {Method} for shadow document {FileName}; the real file is already open, so the server does not track this copy.",
             message.Method, Path.GetFileName(path));
         return Task.FromResult(LspInterceptorResult.Consume);
     }

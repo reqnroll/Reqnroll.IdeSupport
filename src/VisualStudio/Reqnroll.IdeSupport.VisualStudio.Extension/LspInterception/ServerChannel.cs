@@ -73,7 +73,7 @@ internal sealed class ServerChannel
         _logger.LogDebug(
             "ServerChannel: server considered terminated — {Reason}. This connection is spent; " +
             "further injected traffic is refused and a new server must be launched for the next " +
-            "session (issue #555).", reason);
+            "session.", reason);
     }
 
     /// <summary>

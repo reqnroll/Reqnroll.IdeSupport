@@ -126,7 +126,7 @@ internal sealed class LspRequestCorrelator
             _logger.LogDebug(
                 "LspRequestCorrelator: dropped response id={Id} — no pending request (already " +
                 "cancelled/removed), but the {Prefix} id proves it's ours; forwarding it to VS " +
-                "would be an unmatched response and fatally close the connection (issue #401).",
+                "would be an unmatched response and fatally close the connection.",
                 id, RequestIdPrefix);
         }
     }
