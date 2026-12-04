@@ -28,8 +28,8 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspNotifications;
 internal static class VsProjectPayloadBuilder
 {
     /// <summary>
-    /// Builds the <c>reqnroll/projectLoaded</c> params JSON for a project (paths, TFM, NuGet package
-    /// references). Reads DTE on the UI thread (switching to it if needed); the NuGet brokered-service query is awaited
+    /// Builds the <c>reqnroll/projectLoaded</c> params JSON for a project (paths, TFM, default
+    /// namespace, NuGet package references). Reads DTE on the UI thread (switching to it if needed); the NuGet brokered-service query is awaited
     /// rather than blocked on.
     /// </summary>
     /// <returns>
@@ -52,23 +52,47 @@ internal static class VsProjectPayloadBuilder
 
         var outputAssemblyPath = VsUtils.GetOutputAssemblyPath(project) ?? string.Empty;
         var tfm = VsUtils.GetTargetFrameworkMoniker(project) ?? string.Empty;
+        var defaultNamespace = VsUtils.GetDefaultNamespace(project);
         var projectName = project.Name;
 
         var (packageRefs, packageReferencesReady) =
             await GetPackageReferencesAsync(projectFile, projectName, serviceProvider, logger, cancellationToken);
 
-        var paramsObj = new
-        {
-            workspaceFolder,
-            projectFile,
-            projectFolder,
-            outputAssemblyPath,
-            targetFrameworkMoniker = tfm,
-            packageReferences = packageRefs
-        };
-
-        var json = JsonConvert.SerializeObject(paramsObj, Formatting.None);
+        var json = SerializeProjectLoadedParams(
+            workspaceFolder, projectFile, projectFolder, outputAssemblyPath, tfm, defaultNamespace, packageRefs);
         return new ProjectLoadedPayload(json, packageReferencesReady);
+    }
+
+    /// <summary>
+    /// Serializes the <c>reqnroll/projectLoaded</c> params from values already read from DTE.
+    /// </summary>
+    /// <remarks>
+    /// <c>defaultNamespace</c> is left out of the JSON when it is <see langword="null"/>, empty or
+    /// whitespace, so the server falls back to the project name instead of receiving an unusable
+    /// namespace. Pure (no DTE access), so it can run on any thread.
+    /// </remarks>
+    internal static string SerializeProjectLoadedParams(
+        string workspaceFolder,
+        string projectFile,
+        string projectFolder,
+        string outputAssemblyPath,
+        string targetFrameworkMoniker,
+        string? defaultNamespace,
+        object[] packageReferences)
+    {
+        var paramsObj = new Dictionary<string, object>
+        {
+            ["workspaceFolder"]        = workspaceFolder,
+            ["projectFile"]            = projectFile,
+            ["projectFolder"]          = projectFolder,
+            ["outputAssemblyPath"]     = outputAssemblyPath,
+            ["targetFrameworkMoniker"] = targetFrameworkMoniker,
+        };
+        if (!string.IsNullOrWhiteSpace(defaultNamespace))
+            paramsObj["defaultNamespace"] = defaultNamespace!.Trim();
+        paramsObj["packageReferences"] = packageReferences;
+
+        return JsonConvert.SerializeObject(paramsObj, Formatting.None);
     }
 
     /// <summary>Builds the <c>reqnroll/projectFiles</c> baseline params JSON, listing every feature/binding file in the project. Must run on the UI thread.</summary>
