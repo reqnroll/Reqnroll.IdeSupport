@@ -62,6 +62,14 @@ to that lens's own hook set.
 ```
 
 ```{note}
+A hook from a referenced binding assembly whose source is not on this machine (a DLL or NuGet
+package named in `bindingAssemblies` in `reqnroll.json`) is listed by **Find Hooks** in **Visual
+Studio** and opened the same way as a step definition; see
+[Step definitions in a referenced assembly](go-to-definition.md#step-definitions-in-a-referenced-assembly).
+The Code Lens picker, and Find Hooks in VS Code and Rider, leave such hooks out.
+```
+
+```{note}
 If a `.feature` file is linked into more than one project, the hooks shown here always come from
 the file's *home* project (wherever it physically lives on disk) — not necessarily the project
 you opened it from. See [Troubleshooting](../troubleshooting.md#a-shared-feature-file-shows-hooks-diagnostics-or-highlighting-from-the-wrong-project).

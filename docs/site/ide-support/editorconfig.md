@@ -29,6 +29,18 @@ the `.editorconfig` keys is needed. They feed the
 | `gherkin_table_cell_padding_size` | Number of spaces to pad table cells on each side | integer | `1` |
 | `gherkin_table_cell_right_align_numeric_content` | Right-align numeric values in table cells | boolean | `true` |
 
+## Indentation
+
+The `gherkin_*` settings above decide *what* is indented. The indent itself (how wide one level
+is, and whether it uses spaces or a tab) is the one the editor uses for the file, which the IDE
+passes on when it asks for formatting. The formatted text uses the line endings already in the
+file.
+
+In **Visual Studio**, Format Document and Format Selection use the file's **indent size** and
+**tabs or spaces** setting: `indent_size` and `indent_style` from `.editorconfig` when they
+apply to the file, otherwise the tab settings under **Tools → Options → Text Editor**. The
+indent size is used, not the tab size (`tab_width`).
+
 ## Sample `.editorconfig` for Gherkin Files
 
 Below is an example of an `.editorconfig` section for `*.feature` files.

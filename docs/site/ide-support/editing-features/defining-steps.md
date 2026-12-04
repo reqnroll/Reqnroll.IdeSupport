@@ -28,7 +28,10 @@ StepDefinitions/PriceCalculationStepDefinitions.cs"*). The folder is:
    exists, or the feature file's own folder.
 
 If a file with that name already exists, a number is added (`…StepDefinitions2.cs`).
-The namespace follows the folder.
+The namespace follows the folder. The new file uses a file-scoped namespace
+(`namespace MyProject.StepDefinitions;`) when the `.editorconfig` that applies to it sets
+`csharp_style_namespace_declarations = file_scoped` (a severity suffix such as
+`file_scoped:suggestion` is fine), and a block-scoped namespace otherwise.
 
 ## Copying the step definition to the clipboard
 
