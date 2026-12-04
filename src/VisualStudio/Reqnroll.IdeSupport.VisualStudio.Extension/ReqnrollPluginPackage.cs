@@ -107,9 +107,9 @@ public sealed class ReqnrollPluginPackage : AsyncPackage, IOleCommandTarget
         // parameter coloring / no CodeLens usage counts). The LanguageServerProvider
         // activates the normal way (VS realizes a feature tab, or the user opens a
         // feature file), and ReqnrollLanguageClient.OnServerInitializationResultAsync
-        // flushes any remaining stubs at the safe post-server-init point.
-        // TODO: reinstate a non-racing/idempotent way to start the LSP when the
-        // foreground tab is a .cs file and no feature file is open.
+        // flushes any remaining stubs at the safe post-server-init point. Opening a .cs file
+        // starts the server too: the C# CodeLens providers initialize the VS.Extensibility part,
+        // whose ExtensionEntrypoint.OnInitializedAsync launches it.
 
         _logger.LogInfo("Solution loaded.");
 

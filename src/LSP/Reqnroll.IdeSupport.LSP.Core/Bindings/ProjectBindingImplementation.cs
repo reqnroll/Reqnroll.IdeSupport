@@ -19,7 +19,7 @@ public class ProjectBindingImplementation
     }
 
     /// <summary>The bound method's name/identity as reported by discovery.</summary>
-    public string Method { get; } //TODO: Name, URI, SourceType?
+    public string Method { get; }
     /// <summary>The resolved .NET parameter types of the bound method, in order.</summary>
     public string[] ParameterTypes { get; }
     /// <summary>The source location of the bound method, when known.</summary>
