@@ -47,6 +47,5 @@ public class ReqnrollGherkinDialectProvider : GherkinDialectProvider
 
     /// <summary>Creates a new dialect provider for the given default language.</summary>
     public static GherkinDialectProvider Get(string defaultLanguage) =>
-        //TODO: cache!
         new ReqnrollGherkinDialectProvider(defaultLanguage);
 }

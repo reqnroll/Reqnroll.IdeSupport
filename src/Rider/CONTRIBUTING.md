@@ -195,7 +195,7 @@ for the `Starting process:` line, and in the LSP server log for `registerRun`.
 Rider only lets you set a breakpoint on a file its .NET backend knows. `dotnet/Reqnroll.IdeSupport.Rider.Backend`
 is a small `net472` module, loaded by Rider's backend process, that gives `.feature` files a stub language and
 a line-breakpoint provider. It parses no Gherkin; the language server does all of that. The design and the
-reasoning behind it are in [docs/Rider-Feature-Breakpoints-Plan.md](../../docs/Rider-Feature-Breakpoints-Plan.md).
+reasoning behind it are in [docs/Archive/Rider-Feature-Breakpoints-Plan.md](../../docs/Archive/Rider-Feature-Breakpoints-Plan.md).
 
 - Every build bundles it: `buildPlugin` and `runIde` build it (`compileBackend`) and copy the DLLs into the
   plugin's `dotnet/` folder. It needs the .NET SDK, and NuGet restores the `JetBrains.Rider.SDK` package. `test`

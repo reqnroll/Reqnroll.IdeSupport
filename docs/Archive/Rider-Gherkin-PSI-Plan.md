@@ -1,5 +1,12 @@
 # Rider: a PSI for `.feature` files — implementation and rework plan
 
+> **ARCHIVED (2026-12-03).** Phases 1–6 and Phase 10 were merged on 2026-11-30 (#1335, #1340) and re-checked live
+> on Rider 2026.3; Phase 7 was dropped. The Rename half of Phase 8 was done differently (Rider's own Rename runs Step
+> Rename, #1196). The work left is tracked in issues: Phase 8's navigation decision (#1542), Phase 9's cleanup of the
+> version gates (#1543), the per-release backend smoke test (#1544), and EAP publishing with an owner per Rider release
+> (#1545). The design as built is in [client-rider.md](../architecture/client-rider.md). Not maintained; the status
+> line below is as it was before merge.
+
 Status: **in progress.** Phases 1–6 are committed on `feature/453-rider-gherkin-psi` and checked live in Rider
 2026.2.3.1 (see each phase's status). Phase 10 option A is built on `feature/453-rider-test-gutter` and checked
 live with MSTest only (see its status). Every build bundles the backend, and a CI job builds and unit-tests it

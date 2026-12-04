@@ -20,7 +20,7 @@ public class WelcomeServiceTests
     }
 
     private TestableWelcomeService CreateService() =>
-        new(_registryManager, _versionProvider, _dialogService, _fileSystem);
+        new(_registryManager, _versionProvider, _dialogService);
 
     // ── First install ────────────────────────────────────────────────
 
@@ -245,9 +245,8 @@ public class WelcomeServiceTests
         public TestableWelcomeService(
             IRegistryManager registryManager,
             IVersionProvider versionProvider,
-            IWizardDialogService dialogService,
-            IFileSystemForIDE fileSystem)
-            : base(registryManager, versionProvider, dialogService, fileSystem)
+            IWizardDialogService dialogService)
+            : base(registryManager, versionProvider, dialogService)
         {
         }
 

@@ -81,7 +81,6 @@ internal sealed class LspInterceptingPipe : IDisposable
     private readonly CancellationTokenSource _cts = new CancellationTokenSource();
     private CancellationTokenSource? _linkedCts;
     private CancellationToken        _lifetimeToken;
-    private Task?                    _receivePump;
     private ServerToVsPump?          _serverToVsPump;
 
     private bool _disposed;
@@ -157,7 +156,10 @@ internal sealed class LspInterceptingPipe : IDisposable
         _serverToVsPump = new ServerToVsPump(
             _serverPipe.Input, _sessions, _correlator, _router, _receiveInterceptors,
             () => _disposed, _logger);
-        _receivePump = _serverToVsPump.RunAsync(_lifetimeToken);
+        // Not stored or awaited: the pump catches and logs its own failures and ends when the
+        // lifetime token is cancelled. A running task needs no reference to stay alive; its pending
+        // read is registered with the server pipe and the lifetime token, which this class holds.
+        _ = _serverToVsPump.RunAsync(_lifetimeToken);
 
         return Task.CompletedTask;
     }
@@ -184,12 +186,12 @@ internal sealed class LspInterceptingPipe : IDisposable
         // from sessions abandoned long ago.
         _router.PurgeOlderThan(minimumLiveSessionId: session.SessionId - 1);
 
-        // VS → server direction for this session only.
-        _sessions.AttachSendPump(
-            new VsToServerPump(
+        // VS → server direction for this session only. Not stored or awaited, like the receive
+        // pump: it logs its own failures and ends when the session token is cancelled.
+        _ = new VsToServerPump(
                 session.FromVsReader, session.SessionId, _serverChannel, _router, _sendInterceptors,
                 MarkServerTerminated, () => _disposed, _logger)
-            .RunAsync(session.SessionToken));
+            .RunAsync(session.SessionToken);
 
         return session.VsFacing;
     }

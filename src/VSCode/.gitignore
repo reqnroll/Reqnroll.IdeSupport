@@ -8,3 +8,5 @@ mtpreporter/
 src/generated/
 # Written from the repository CHANGELOG.md by `npm run changelog` (tools/Changelog.ps1)
 /CHANGELOG.md
+# Copied from the repository root by `npm run notices` (vscode:prepublish)
+/THIRD-PARTY-NOTICES.txt

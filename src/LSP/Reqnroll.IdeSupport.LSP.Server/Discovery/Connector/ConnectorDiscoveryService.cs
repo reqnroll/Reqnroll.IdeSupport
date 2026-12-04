@@ -351,7 +351,7 @@ public sealed class ConnectorDiscoveryService : IConnectorDiscoveryService
 
         if (!parsedFiles.TryGetValue(sourceFile, out var root))
         {
-            root = BindingImporter.TryParseSourceFile(sourceFile, fileSystem);
+            root = BindingImporter.TryParseSourceFile(sourceFile, fileSystem, logger);
             parsedFiles[sourceFile] = root;
 
             if (root == null)

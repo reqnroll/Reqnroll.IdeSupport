@@ -42,6 +42,11 @@ internal sealed class TagLinkTracker
     private readonly ITextBuffer _buffer;
     private readonly IIdeSupportLogger? _logger;
     private readonly object _gate = new();
+
+    // Each superseded source is cancelled and disposed when the next refresh replaces it. The current one is
+    // left to the garbage collector with the tracker: it never has a timer or wait handle to release, and the
+    // tracker has no owner that could dispose it (it is shared by every consumer of the buffer through the
+    // buffer's property bag, like LineKeyedCodeLensTagger, and the registry holds it weakly).
     private CancellationTokenSource? _refresh;
     private int _missingUriRetried;
     private volatile IReadOnlyList<TrackedLink> _links = Array.Empty<TrackedLink>();

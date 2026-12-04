@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.Language.CodeLens;
 using Microsoft.VisualStudio.Language.CodeLens.Remoting;
 using Microsoft.VisualStudio.Threading;
+using Reqnroll.IdeSupport.Common.Logging;
 
 namespace Reqnroll.IdeSupport.VisualStudio.HookCodeLens;
 
@@ -44,6 +45,7 @@ internal sealed class HookCodeLensDataPoint : IAsyncCodeLensDataPoint
     private readonly string _fileUri;
     private readonly int    _line;
     private readonly bool   _isStepHooksLens;
+    private readonly IIdeSupportLogger _logger;
 
     private IReadOnlyList<HookDetailEntry>? _cachedHooks;
 
@@ -52,13 +54,18 @@ internal sealed class HookCodeLensDataPoint : IAsyncCodeLensDataPoint
     /// decoded from the descriptor: a tag marks a whole line, and every provider shares it (see
     /// <see cref="LineCodeLens.FeatureCodeLensTaggerProvider"/>).
     /// </param>
-    public HookCodeLensDataPoint(CodeLensDescriptor descriptor, ICodeLensCallbackService callbackService, string fileUri, int line, bool isStepHooksLens)
+    /// <param name="logger">
+    /// The CodeLens host's logger. A failed callback leaves the lens empty, so this is the only
+    /// place the reason can be recorded.
+    /// </param>
+    public HookCodeLensDataPoint(CodeLensDescriptor descriptor, ICodeLensCallbackService callbackService, string fileUri, int line, bool isStepHooksLens, IIdeSupportLogger logger)
     {
         Descriptor       = descriptor;
         _callbackService = callbackService;
         _fileUri         = fileUri;
         _line            = line;
         _isStepHooksLens = isStepHooksLens;
+        _logger          = logger;
     }
 
     /// <inheritdoc />
@@ -83,8 +90,9 @@ internal sealed class HookCodeLensDataPoint : IAsyncCodeLensDataPoint
                 .InvokeAsync<IReadOnlyList<HookFeatureLensEntry>>(this, HookCodeLensCallbackListener.GetLensesMethod, new object[] { _fileUri }, token)
                 .ConfigureAwait(false);
         }
-        catch (Exception) when (!token.IsCancellationRequested)
+        catch (Exception ex) when (!token.IsCancellationRequested)
         {
+            LogCallbackFailure(ex, HookCodeLensCallbackListener.GetLensesMethod);
             lenses = Array.Empty<HookFeatureLensEntry>();
         }
 
@@ -165,9 +173,26 @@ internal sealed class HookCodeLensDataPoint : IAsyncCodeLensDataPoint
                 .InvokeAsync<IReadOnlyList<HookDetailEntry>>(this, HookCodeLensCallbackListener.GetHookDetailsMethod, new object[] { _fileUri, navLine, navChar, ownLevelOnly }, token)
                 .ConfigureAwait(false);
         }
-        catch (Exception) when (!token.IsCancellationRequested)
+        catch (Exception ex) when (!token.IsCancellationRequested)
         {
+            LogCallbackFailure(ex, HookCodeLensCallbackListener.GetHookDetailsMethod);
             return Array.Empty<HookDetailEntry>();
         }
+    }
+
+    /// <summary>
+    /// Records why a callback into <c>devenv.exe</c> produced no hook lens data. A cancellation the
+    /// caller did not ask for (the remote side gave up) is routine, so it is logged at verbose
+    /// level only; every other failure is a warning, because the lens silently stays empty.
+    /// </summary>
+    private void LogCallbackFailure(Exception ex, string callbackMethod)
+    {
+        if (ex is OperationCanceledException)
+        {
+            _logger.LogVerbose($"HookCodeLensDataPoint: callback to {callbackMethod} was cancelled for {_fileUri} line={_line}; showing no hook lens.");
+            return;
+        }
+
+        _logger.LogWarning($"HookCodeLensDataPoint: callback to {callbackMethod} failed for {_fileUri} line={_line}; showing no hook lens. {ex}");
     }
 }

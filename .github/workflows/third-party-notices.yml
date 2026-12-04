@@ -1,0 +1,52 @@
+# ---------------------------------------------------------------------------
+# third-party-notices.yml — keeps THIRD-PARTY-NOTICES.txt in step with the catalog it is made from.
+#
+# Runs the tests of tools/ThirdPartyNotices.ps1 and its Test command, which checks
+# tools/ThirdPartyNotices/components.json and that THIRD-PARTY-NOTICES.txt is what it renders.
+# Whether each built package ships the file and has a notice for every third-party component in
+# it is checked by the package jobs in ci.yml (Check third-party notices).
+#
+# See CONTRIBUTING.md#third-party-notices.
+# ---------------------------------------------------------------------------
+name: Third-party notices
+
+on:
+  pull_request:
+    paths:
+      - 'THIRD-PARTY-NOTICES.txt'
+      - 'tools/ThirdPartyNotices.ps1'
+      - 'tools/ThirdPartyNotices/**'
+      - '.github/workflows/third-party-notices.yml'
+  push:
+    branches:
+      - 'main'
+    paths:
+      - 'THIRD-PARTY-NOTICES.txt'
+      - 'tools/ThirdPartyNotices.ps1'
+      - 'tools/ThirdPartyNotices/**'
+      - '.github/workflows/third-party-notices.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Test the notices tool
+        shell: pwsh
+        run: ./tools/ThirdPartyNotices/ThirdPartyNotices.Tests.ps1
+
+      - name: Check THIRD-PARTY-NOTICES.txt
+        shell: pwsh
+        run: ./tools/ThirdPartyNotices.ps1 Test

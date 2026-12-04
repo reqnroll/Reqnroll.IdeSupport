@@ -902,6 +902,40 @@ public class BindingImporterTryGetAttributeSourceLineTests : IDisposable
 
         result.Should().BeNull();
     }
+
+    [Fact]
+    public void TryParseSourceFile_logs_the_reason_at_verbose_level_when_the_file_cannot_be_read()
+    {
+        const string path = @"C:\repo\Steps\LockedSteps.cs";
+        var readFailure = new System.IO.IOException("The file is locked by another process.");
+        var fileSystem = Substitute.For<IFileSystemForIDE>();
+        fileSystem.File.Exists(path).Returns(true);
+        fileSystem.File.ReadAllText(path).Returns(_ => throw readFailure);
+        var logged = new List<LogMessage>();
+        var logger = Substitute.For<IIdeSupportLogger>();
+        logger.When(l => l.Log(Arg.Any<LogMessage>())).Do(call => logged.Add(call.Arg<LogMessage>()));
+
+        var result = BindingImporter.TryParseSourceFile(path, fileSystem, logger);
+
+        result.Should().BeNull();
+        var entry = logged.Should().ContainSingle().Subject;
+        entry.Level.Should().Be(TraceLevel.Verbose);
+        entry.Message.Should().Contain(path);
+        entry.Exception.Should().BeSameAs(readFailure);
+    }
+
+    [Fact]
+    public void TryParseSourceFile_logs_at_verbose_level_when_the_file_does_not_exist()
+    {
+        var missingPath = System.IO.Path.Combine(_tempDir, "does-not-exist.cs");
+        var logged = new List<LogMessage>();
+        var logger = Substitute.For<IIdeSupportLogger>();
+        logger.When(l => l.Log(Arg.Any<LogMessage>())).Do(call => logged.Add(call.Arg<LogMessage>()));
+
+        BindingImporter.TryParseSourceFile(missingPath, _fileSystem, logger);
+
+        logged.Should().ContainSingle(m => m.Level == TraceLevel.Verbose && m.Message.Contains(missingPath));
+    }
 }
 
 public class BindingImporterTryGetMethodIdentifierLocationTests : IDisposable

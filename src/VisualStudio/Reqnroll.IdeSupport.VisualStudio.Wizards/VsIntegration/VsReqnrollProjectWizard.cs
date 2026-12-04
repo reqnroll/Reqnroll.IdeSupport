@@ -23,8 +23,7 @@ public class VsReqnrollProjectWizard : VsTemplateWizardBase<ReqnrollProjectTempl
         var ideScope = VsUtils.SafeResolveMefDependency<IIdeScope>(dte);
         if (ideScope == null) return null!;
 
-        var vsUiShell = VsUtils.SafeResolveMefDependency<Microsoft.VisualStudio.Shell.Interop.IVsUIShell>(dte);
-        var dialogService = new VsWizardDialogService(vsUiShell);
+        var dialogService = new VsWizardDialogService();
         var telemetry = new VsWizardTelemetry(ideScope.TelemetryService);
 
         return new ReqnrollProjectTemplateWizard(dialogService, telemetry);

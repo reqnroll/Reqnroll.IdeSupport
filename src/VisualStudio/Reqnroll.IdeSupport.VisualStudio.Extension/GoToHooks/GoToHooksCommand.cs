@@ -145,7 +145,7 @@ internal sealed class GoToHooksCommand : Command
         {
             // Say the request failed, rather than present it as an empty answer.
             _logger.LogWarning("GoToHooksCommand: request failed: {Reason}", reason);
-            await VsUtils.ShowStatusBarMessageAsync($"Reqnroll: Go to Hooks failed - {reason}.");
+            await VsUtils.ShowStatusBarMessageAsync($"Reqnroll: Go to Hooks failed - {reason}.", CancellationToken.None);
         }
         catch (Exception ex)
         {

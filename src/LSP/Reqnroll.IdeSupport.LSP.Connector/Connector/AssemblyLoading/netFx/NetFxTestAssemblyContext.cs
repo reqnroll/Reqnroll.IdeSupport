@@ -101,9 +101,6 @@ public class NetFxTestAssemblyContext : ITestAssemblyContext, IDisposable
     //public Type GetTypeFromRemoteAssembly(string assemblyName, string typeName) =>
     //    _proxy.GetType(assemblyName, typeName);
 
-    //public Assembly LoadFromAssemblyName(AssemblyName assemblyNameObj) =>
-    //    _proxy.LoadAssemblyByName(assemblyNameObj.FullName);
-
     public void Dispose()
     {
         AppDomain.Unload(_appDomain);

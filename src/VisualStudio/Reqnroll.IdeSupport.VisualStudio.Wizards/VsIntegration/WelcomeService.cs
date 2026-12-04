@@ -20,19 +20,16 @@ public class WelcomeService : IWelcomeService
     private readonly IRegistryManager _registryManager;
     private readonly IVersionProvider _versionProvider;
     private readonly IWizardDialogService _dialogService;
-    private readonly IFileSystemForIDE _fileSystem;
 
-    /// <summary>Creates the service with its registry, version, dialog and file-system dependencies.</summary>
+    /// <summary>Creates the service with its registry, version and dialog dependencies.</summary>
     public WelcomeService(
         IRegistryManager registryManager,
         IVersionProvider versionProvider,
-        IWizardDialogService dialogService,
-        IFileSystemForIDE fileSystem)
+        IWizardDialogService dialogService)
     {
         _registryManager = registryManager;
         _versionProvider = versionProvider;
         _dialogService = dialogService;
-        _fileSystem = fileSystem;
     }
 
     /// <summary>

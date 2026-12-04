@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { logWarn } from '../logging/appNotify';
+import { errorMessage, logWarn } from '../logging/appNotify';
 import {
   MsbuildExec,
   MSBUILD_MAX_BUFFER_MB,
@@ -307,7 +307,12 @@ export function readPackageReferences(assetsFilePath: string, tfm: string): Pack
           version: key.slice(slash + 1),
         };
       });
-  } catch {
+  } catch (err) {
+    // The package list decides whether the project counts as a Reqnroll project, so a corrupt or
+    // half-written assets file must leave a trace rather than silently dropping the project.
+    logWarn(
+      `MsbuildEvaluator: could not read package references from ${assetsFilePath}; treating the project as having none: ${errorMessage(err)}`,
+    );
     return [];
   }
 }

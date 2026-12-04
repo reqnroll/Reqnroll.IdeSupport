@@ -1,6 +1,6 @@
 package net.reqnroll.idesupport.rider.testrunner
 
-import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.testFramework.ApplicationRule
@@ -28,7 +28,7 @@ class RunTestResultStoreEditHookTest {
     @Test
     fun `editing a file drops the results recorded for it`() {
         val file = LightVirtualFile("EditHook.feature", "Feature: F\n  Scenario: S\n")
-        val document = assertNotNull(runReadAction { FileDocumentManager.getInstance().getDocument(file) })
+        val document = assertNotNull(runReadActionBlocking { FileDocumentManager.getInstance().getDocument(file) })
         val uri = localPathToLspUri(file.path)
         RunTestResultStore.set(uri, 1, RunResult(RunOutcome.PASSED))
         assertEquals(RunOutcome.PASSED, RunTestResultStore.get(uri, 1)?.outcome)

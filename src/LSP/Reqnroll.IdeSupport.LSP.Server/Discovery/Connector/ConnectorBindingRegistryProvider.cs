@@ -568,11 +568,13 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
                 return;
             }
 
-            _lastHash = newHash;
-
-            await _currentLock.WaitAsync().ConfigureAwait(false);
+            // The registry and its hash are committed together after the wait: a run cancelled while
+            // waiting for the lock leaves both untouched, so the run that superseded it still sees a
+            // hash mismatch and swaps in the new registry instead of taking the hash-match no-op.
+            await _currentLock.WaitAsync(ct).ConfigureAwait(false);
             try
             {
+                _lastHash = newHash;
                 _current = newRegistry;
             }
             finally
