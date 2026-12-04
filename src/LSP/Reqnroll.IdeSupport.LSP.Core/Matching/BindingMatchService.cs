@@ -20,7 +20,7 @@ namespace Reqnroll.IdeSupport.LSP.Core.Matching;
 /// <see cref="SourceLocation"/> into a <see cref="BindingId"/> for callers that don't already
 /// have a binding object in hand.
 /// </remarks>
-public sealed class BindingMatchService : IBindingMatchService
+public sealed class BindingMatchService : IBindingMatchService, IDisposable
 {
     private readonly IDocumentGenerations _documentGenerations;
     private readonly IIdeSupportLogger _logger;
@@ -87,11 +87,14 @@ public sealed class BindingMatchService : IBindingMatchService
     /// within a few milliseconds on different threads.
     /// Writers are exclusive; readers (<see cref="FindUsages(BindingId,IReadOnlyCollection{ProjectOwner})"/>
     /// and friends) share, so the per-binding CodeLens sweep still runs fully in parallel with
-    /// itself — it only excludes the comparatively rare write. Deliberately not disposed: this
-    /// service is a process-lifetime DI singleton, so there is no point at which releasing the
-    /// lock would be safe or useful.
+    /// itself — it only excludes the comparatively rare write. Released by <see cref="Dispose"/>,
+    /// which the DI container calls when it is disposed, after the server has stopped handling
+    /// requests.
     /// </summary>
     private readonly ReaderWriterLockSlim _sync = new(LockRecursionPolicy.NoRecursion);
+
+    /// <summary>Releases the lock that guards the cache and its indexes.</summary>
+    public void Dispose() => _sync.Dispose();
 
     /// <summary>Caches the given match set under its key, evicting any pre-baseline "Unknown" placeholder for the same document once a project-keyed entry arrives.</summary>
     /// <remarks>
