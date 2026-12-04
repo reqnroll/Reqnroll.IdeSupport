@@ -1,4 +1,6 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { setAppLogChannel } from '../../logging/appNotify';
@@ -62,6 +64,38 @@ suite('msbuildEvaluator', () => {
         readPackageReferences('Z:\\nonexistent\\project.assets.json', '.NETCoreApp,Version=v8.0'),
         [],
       );
+    });
+
+    suite('when the assets file cannot be parsed', () => {
+      let tempDir: string;
+
+      setup(() => {
+        tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reqnroll-assets-'));
+      });
+
+      teardown(() => {
+        setAppLogChannel(undefined);
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      });
+
+      test('returns an empty array and logs a warning naming the assets file', () => {
+        const assetsFile = path.join(tempDir, 'project.assets.json');
+        fs.writeFileSync(assetsFile, '{ "targets": { "net8.0": ');
+        // console.warn cannot be replaced inside the Extension Host, so capture through the app log channel.
+        const warnings: string[] = [];
+        setAppLogChannel({
+          warn: (message: string) => warnings.push(message),
+        } as unknown as vscode.LogOutputChannel);
+
+        const result = readPackageReferences(assetsFile, '.NETCoreApp,Version=v8.0');
+
+        assert.deepStrictEqual(result, []);
+        assert.strictEqual(warnings.length, 1, 'the unreadable assets file must be logged');
+        assert.ok(
+          warnings[0].includes(assetsFile),
+          `warning should name the assets file: ${warnings[0]}`,
+        );
+      });
     });
   });
 

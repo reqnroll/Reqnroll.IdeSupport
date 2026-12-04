@@ -4,9 +4,9 @@ using Reqnroll.IdeSupport.Common.Logging;
 namespace Reqnroll.IdeSupport.VisualStudio.Logging;
 
 /// <summary>
-/// The one process-wide <see cref="IIdeSupportLogger"/> for the Run CodeLens components that run
+/// The one process-wide <see cref="IIdeSupportLogger"/> for the CodeLens components that run
 /// out-of-process in VS's CodeLens ServiceHub host (<c>RunTestCodeLensDataPointProvider</c>, its
-/// data points, and <c>RunTestOutcomeBridge</c>).
+/// data points, <c>RunTestOutcomeBridge</c>, and the hook-lens data points).
 /// </summary>
 /// <remarks>
 /// That host is a different process from <c>devenv.exe</c>, so it can't share

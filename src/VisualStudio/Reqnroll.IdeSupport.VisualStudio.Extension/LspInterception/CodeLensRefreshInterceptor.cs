@@ -206,15 +206,24 @@ internal sealed class CodeLensRefreshInterceptor : ILspMessageInterceptor, IDisp
     /// <summary>Invalidates every tracked lens on the UI thread.</summary>
     /// <remarks>
     /// Must run on the UI thread — <c>CodeLens.Invalidate()</c> in the VS Extensibility SDK sets an
-    /// internal dirty flag that only takes effect when called from the main thread.
+    /// internal dirty flag that only takes effect when called from the main thread. The task is not
+    /// awaited by anyone, so a failure is logged here rather than lost.
     /// </remarks>
     private void InvalidateAllOnUiThread()
     {
         var jtf = Microsoft.VisualStudio.Shell.ThreadHelper.JoinableTaskFactory;
         _ = jtf.RunAsync(async () =>
         {
-            await jtf.SwitchToMainThreadAsync();
-            _state.InvalidateAllTrackedLenses();
+            try
+            {
+                await jtf.SwitchToMainThreadAsync();
+                _state.InvalidateAllTrackedLenses();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex,
+                    "CodeLensRefreshInterceptor: invalidating the tracked C# lenses failed; they keep their previous counts until the next refresh.");
+            }
         });
     }
 }
