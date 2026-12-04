@@ -178,6 +178,10 @@ Manages settings for discovering step bindings within the IDE.
 * `connectorPath` (string) — file path to a custom binding connector. Can
   reference environment variables (e.g. `%ENV_VAR%`). Relative paths use
   the default connector folder as a base.
+
+Two more settings sit directly in `ide`: `processorArchitecture` and
+`debugConnector`. They are only for troubleshooting binding discovery; see
+[Settings for troubleshooting binding discovery](troubleshooting.md#settings-for-troubleshooting-binding-discovery).
 ````
 
 ```{tab-item} VS Code

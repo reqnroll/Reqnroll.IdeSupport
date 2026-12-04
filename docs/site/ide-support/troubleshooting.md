@@ -103,6 +103,39 @@ step definition expression cannot be detected.
 
 **Workaround:** write the arguments as string literals, or build the project.
 
+## Settings for troubleshooting binding discovery
+
+Step definitions and hooks are discovered by a helper process, the *connector*, which loads
+your project's build output. Two settings in the `ide` section of `reqnroll.json`, and one
+environment variable, change how the connector runs. They are meant for investigating a
+discovery problem; leave them unset otherwise.
+
+```json
+"ide": {
+  "processorArchitecture": "x86",
+  "debugConnector": true
+}
+```
+
+* **`processorArchitecture`** (default `"autoDetect"`) — on Windows, a project that targets .NET
+  (not .NET Framework), or a custom connector (`bindingDiscovery.connectorPath`) that is a
+  `.dll`, is discovered through `dotnet.exe`. Set this to `"x86"` to use the 32-bit
+  `dotnet.exe` in `%ProgramFiles(x86)%\dotnet`, which must be installed. Every other value
+  (`"autoDetect"`, `"useSystem"`, `"x64"`, `"arm64"`) uses the one in `%ProgramW6432%\dotnet`
+  (normally `C:\Program Files\dotnet`). The setting has no effect on .NET Framework projects or
+  on Linux and macOS.
+* **`debugConnector`** (boolean, default `false`) — the connector asks for a debugger to be
+  attached as it starts (on Windows, the Just-In-Time debugger prompt), and writes its log
+  file `reqnroll-lsp-connector-<yyyyMMdd>-<pid>.log` to the
+  [logs folder](#where-are-the-logs-and-how-do-i-change-the-log-level). Discovery waits while
+  the prompt is open, but the language server stops waiting after two minutes and reports the
+  discovery as failed. If you only need the log, you don't need this setting: the connector
+  also writes it when the language server logs at `Info` level or more verbose, and when the
+  connector logs an error.
+* **`DEVEROOM_DEBUGCONNECTOR`** environment variable — set to `1` (any other value is ignored),
+  it does the same as `"debugConnector": true` for every project. Set it before starting the
+  IDE; the language server reads it from the environment it inherits from the IDE.
+
 ## Can I have both extensions installed at once?
 
 Both **can** be installed side by side — installing one doesn't remove the
@@ -368,6 +401,16 @@ The telemetry includes a sampled `Perf.Sample` event (operation label, duration 
 bucket) sent for about 5% of operations by default. The full list of events
 and properties is in the
 [telemetry events inventory](https://github.com/reqnroll/Reqnroll.IdeSupport/blob/main/docs/Telemetry-Events-Inventory.md).
+
+Usage statistics are sent only for a solution or workspace that uses Reqnroll. Until the
+language server finds a project that does (one with a Reqnroll package reference, a
+`Reqnroll.dll` next to its build output, or `"isReqnrollProject": true` in the `ide.reqnroll`
+section of its `reqnroll.json`), events are held back; they are sent once such a project is
+found, and dropped if none is. Events about a single project (it being opened, its bindings
+being discovered) are sent only for projects that use Reqnroll, contain `.feature` files or
+have step definitions or hooks; `isReqnrollProject` overrides this either way. Errors, the
+extension being installed or upgraded, and the language server failing to start or stopping
+unexpectedly are reported in any case.
 
 To opt out, set the environment variable `REQNROLL_TELEMETRY_ENABLED=0` for
 the IDE process; this works in Visual Studio, Rider and VS Code. VS Code also
