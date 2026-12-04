@@ -456,4 +456,53 @@ public class FeatureStepTextBuilderTests
 
         result.Should().BeNull();
     }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_adjacent_params_at_start_of_step_preserve_slots()
+    {
+        // No prefix and an empty interior segment: the first value starts at the very beginning
+        // of the step.
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            "{int}{word} and {word} were left", "5kg and more were left", "5kg and more were eaten");
+
+        result.Should().Be("{int}{word} and {word} were eaten");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_empty_value_when_wording_is_appended()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            "the name is \"(.*)\"", "the name is \"\"", "the name is \"\" again");
+
+        result.Should().Be("the name is \"(.*)\" again");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_empty_value_when_wording_is_prepended()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            "the name is \"(.*)\"", "the name is \"\"", "now the name is \"\"");
+
+        result.Should().Be("now the name is \"(.*)\"");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_empty_value_directly_after_another_value_keeps_slot_in_place()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            @"the (\d+)(\w*) items", "the 3 items", "the 3 big items");
+
+        result.Should().Be(@"the (\d+)(\w*) big items");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_empty_value_placed_before_the_previous_value_returns_null()
+    {
+        // The first value changed from "bob" to "alice"; "bob" is then only found at the end of
+        // the step, after where the empty value belongs, so the values are out of order.
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            @"(\w+) said ""(.*)"" to bob", "bob said \"\" to bob", "alice said \"\" to bob");
+
+        result.Should().BeNull();
+    }
 }
