@@ -43,10 +43,11 @@ flowchart TB
     PULL --> MATCH
 ```
 
-The model is **sync-first, async-rest**. The first state change (parsing and matching) must finish before the
-handler can answer the current request, because, for example, `semanticTokens/full` needs the cached tags
-immediately. Everything downstream (diagnostics, token pushes, refreshes of other open files) is independent and
-dispatched asynchronously.
+The model is **parse first, then fan out**. The sync handler stores the new text and hands the parse (parsing and
+matching) to a per-URI slot in `IParseCoordinator`, so it does not hold OmniSharp's shared serial lane for the length
+of a parse. Pull requests that have no refresh request of their own (`foldingRange`, `documentSymbol`) wait for
+that slot (`WaitForReadyAsync`); the others are corrected by the refresh sent after the parse. Everything downstream
+of the parse (diagnostics, token pushes, refreshes) is independent and dispatched asynchronously.
 
 ## 3. Flows
 
@@ -56,21 +57,28 @@ dispatched asynchronously.
 sequenceDiagram
     participant C as Client
     participant S as TextDocumentSyncHandler
+    participant F as FeatureDocumentReparser
     participant P as IdeSupportTagParser
     participant B as Document buffer + match service
     participant M as MediatR
-    participant D as DiagnosticsPublishHandler
+    participant H as Five MatchCacheChanged handlers
 
     C->>S: textDocument/didChange
-    S->>P: parse whole file against the project's registry
-    P-->>S: IdeSupportTag[] + match set
-    S->>B: store both (one synchronous step)
-    S->>M: publish MatchCacheChangedNotification
+    S->>B: store the new text
+    S->>F: schedule ReparseOpenDocumentAsync (IParseCoordinator, off the dispatch lane)
     S-->>C: return
-    M->>D: handle (async)
-    D-->>C: textDocument/publishDiagnostics
+    F->>P: parse whole file against the project's registry
+    P-->>F: IdeSupportTag[] + match set
+    F->>B: store both (one synchronous step)
+    alt buffer moved on to a newer version during the parse
+        F-->>F: drop, the newer edit's reparse publishes
+    else
+        F->>M: publish MatchCacheChangedNotification
+        M->>H: DiagnosticsPublishHandler, SemanticTokensPushHandler (VS only),<br/>SemanticTokensRefreshHandler, InlayHintRefreshHandler, CodeLensRefreshHandler
+        H-->>C: publishDiagnostics, reqnroll/semanticTokens, and refresh signals<br/>for semantic tokens, inlay hints and code lenses
+    end
     C->>S: later pull requests
-    S->>B: answer from cached tag tree
+    S->>B: answer from cached tag tree (folding ranges and symbols wait for the scheduled parse first)
 ```
 
 ### 3.2 The binding registry changes
@@ -181,11 +189,11 @@ Internal notifications (all in `Pipeline/`). **Kind** follows the convention in 
 
 ### 6.1 Parse and match in one pass
 
-On `didOpen` and `didChange` the sync handler runs `IdeSupportTagParser`, which parses Gherkin and matches steps in a
-single AST walk. The resulting tag tree goes to the document buffer and the match set to the binding match service,
-written together synchronously. Every later request for the document reads the cached tag tree and does not re-parse.
-Because parse and match are not separate stages, there is no "parsed" event: the sync handler publishes
-`MatchCacheChangedNotification` directly.
+On `didOpen` and `didChange` the sync handler stores the text and schedules `FeatureDocumentReparser`, which runs
+`IdeSupportTagParser`; that parses Gherkin and matches steps in a single AST walk. The resulting tag tree goes to
+the document buffer and the match set to the binding match service, written together synchronously. Every later request for the document reads the cached tag tree and does not re-parse.
+Because parse and match are not separate stages, there is no "parsed" event: `FeatureDocumentReparser` publishes
+`MatchCacheChangedNotification` directly (and skips it when a newer edit replaced the buffer during the parse).
 
 ### 6.2 Registry changes
 

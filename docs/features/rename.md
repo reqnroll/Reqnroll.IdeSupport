@@ -85,14 +85,14 @@ sequenceDiagram
 
     U->>IDE: Reqnroll "Rename Step" on a multi-attribute method
     IDE->>T: reqnroll/renameTargets (uri, position)
-    T-->>IDE: targets (label, attributeRange) per binding attribute
+    T-->>IDE: targets (label, expression, attributeIndex, range) per binding attribute
     alt one target
         IDE-->>U: go straight to rename
     else several
         IDE->>U: picker
     end
-    IDE->>T: reqnroll/selectRenameTarget {uri, version, attributeRange}
-    T-->>IDE: ok (pending session, 30 s)
+    IDE-)R: reqnroll/selectRenameTarget {uri, version, attributeIndex, position} (notification)
+    Note over R: pending session for the chosen binding, 30 s
     U->>IDE: new expression
     IDE->>R: textDocument/rename (uri, position, newName)
     Note over R: position plus pending session identify the binding, the attribute span is re-parsed

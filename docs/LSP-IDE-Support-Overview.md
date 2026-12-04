@@ -174,8 +174,9 @@ VS Code and JetBrains marketplaces, each under its own identifier.
 **Coexistence.** The legacy `Reqnroll.VisualStudio` extension and the legacy Rider plugin (`Reqnroll.Rider`) each
 continue unchanged throughout Preview, and the new Visual Studio extension and the new Rider plugin will each
 eventually replace them. In Visual Studio both can be installed at once (different GUIDs, no shared in-process
-components). There is no automatic migration. VS Code has no earlier Reqnroll extension to replace. How the two
-Rider plugins coexist is not yet documented (see open question O9).
+components). There is no automatic migration. VS Code has no earlier Reqnroll extension to replace. The two Rider
+plugins cannot be enabled together: the new one (`net.reqnroll.idesupport`) declares itself incompatible with the legacy
+`net.reqnroll`, because both handle `.feature` files. The legacy plugin's deprecation path is open question O9.
 
 **Settings.** Existing `reqnroll.json` files work unchanged. Settings specific to the legacy extension are not
 migrated; users reconfigure through the IDE's own settings.
