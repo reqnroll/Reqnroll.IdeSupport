@@ -3,7 +3,7 @@ using System;
 namespace Reqnroll.IdeSupport.Common.Configuration.Model;
 
 /// <summary>EditorConfiguration</summary>
-public class EditorConfiguration
+public sealed class EditorConfiguration
 {
     /// <summary>Gets or sets the show step completion after step keywords.</summary>
     public bool ShowStepCompletionAfterStepKeywords { get; set; } = true;
@@ -26,7 +26,7 @@ public class EditorConfiguration
     #region Equality
 
     /// <summary>Determines whether this instance has the same setting values as <paramref name="other"/>.</summary>
-    protected bool Equals(EditorConfiguration other) =>
+    private bool Equals(EditorConfiguration other) =>
         ShowStepCompletionAfterStepKeywords == other.ShowStepCompletionAfterStepKeywords &&
         Equals(GherkinFormat, other.GherkinFormat);
 

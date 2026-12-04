@@ -175,7 +175,42 @@ public sealed class FileSystemEditorConfigOptionsProvider : IEditorConfigOptions
 
     // ── Private data types ────────────────────────────────────────────────────
 
-    private readonly record struct CachedEditorConfig(DateTime LastWriteTime, ParsedEditorConfig Parsed);
-    private readonly record struct ParsedEditorConfig(bool IsRoot, List<EditorConfigSection> Sections);
-    private readonly record struct EditorConfigSection(string Pattern, Dictionary<string, string> Values);
+    // Classes, not records: they hold lists and dictionaries, which a record would compare by
+    // reference, and nothing compares two of them.
+
+    private sealed class CachedEditorConfig
+    {
+        public CachedEditorConfig(DateTime lastWriteTime, ParsedEditorConfig parsed)
+        {
+            LastWriteTime = lastWriteTime;
+            Parsed = parsed;
+        }
+
+        public DateTime LastWriteTime { get; }
+        public ParsedEditorConfig Parsed { get; }
+    }
+
+    private sealed class ParsedEditorConfig
+    {
+        public ParsedEditorConfig(bool isRoot, List<EditorConfigSection> sections)
+        {
+            IsRoot = isRoot;
+            Sections = sections;
+        }
+
+        public bool IsRoot { get; }
+        public List<EditorConfigSection> Sections { get; }
+    }
+
+    private sealed class EditorConfigSection
+    {
+        public EditorConfigSection(string pattern, Dictionary<string, string> values)
+        {
+            Pattern = pattern;
+            Values = values;
+        }
+
+        public string Pattern { get; }
+        public Dictionary<string, string> Values { get; }
+    }
 }

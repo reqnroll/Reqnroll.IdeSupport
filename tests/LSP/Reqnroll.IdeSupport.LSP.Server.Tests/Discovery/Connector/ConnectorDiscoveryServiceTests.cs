@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.IO.Abstractions;
 using Reqnroll.IdeSupport.Common;
 using Reqnroll.IdeSupport.Common.Configuration.Model;
 using Reqnroll.IdeSupport.Common.Logging;
@@ -570,6 +571,47 @@ public class ConnectorDiscoveryServiceTests : IDisposable
 
         registry.StepDefinitions.Should().ContainSingle()
             .Which.AttributeSourceLine.Should().Be(3);
+    }
+
+    [Fact]
+    public void RunDiscovery_parses_a_source_file_once_however_its_path_is_spelled()
+    {
+        var stepsFile = WriteStepsFile("""
+            public class Steps
+            {
+                [Given("first")]
+                public void First() { }
+
+                [Given("second")]
+                public void Second() { }
+            }
+            """);
+        // The same file under a second spelling: a "." segment, and on Windows a different case.
+        var sameFileOtherSpelling = Path.Combine(
+            _projectFolder, ".", OperatingSystem.IsWindows() ? "STEPS.CS" : "Steps.cs");
+        GivenConnectorReturns(new DiscoveryResult
+        {
+            StepDefinitions =
+            [
+                new StepDefinition { Type = "Given", Regex = "^first$", Method = "First", SourceLocation = $"{stepsFile}|4|5" },
+                new StepDefinition { Type = "Given", Regex = "^second$", Method = "Second", SourceLocation = $"{sameFileOtherSpelling}|7|5" }
+            ],
+            Hooks = []
+        });
+        var realFileSystem = new FileSystemForIDE();
+        var file = Substitute.ForPartsOf<FileWrapper>(new FileSystem());
+        var fileSystem = Substitute.For<IFileSystemForIDE>();
+        fileSystem.File.Returns(file);
+        fileSystem.Directory.Returns(realFileSystem.Directory);
+        fileSystem.Path.Returns(realFileSystem.Path);
+        fileSystem.FileInfo.Returns(realFileSystem.FileInfo);
+        fileSystem.DirectoryInfo.Returns(realFileSystem.DirectoryInfo);
+
+        var (registry, _) = new ConnectorDiscoveryService(_logger, _factory, fileSystem).RunDiscovery(
+            MakeScope(_assemblyPath), ProjectBindingRegistry.Invalid, lastHash: string.Empty, CancellationToken.None);
+
+        registry.StepDefinitions.Select(sd => sd.AttributeSourceLine).Should().BeEquivalentTo(new int?[] { 3, 6 });
+        file.Received(1).ReadAllText(Arg.Is<string>(p => p.EndsWith("Steps.cs", StringComparison.OrdinalIgnoreCase)));
     }
 
     [Fact]

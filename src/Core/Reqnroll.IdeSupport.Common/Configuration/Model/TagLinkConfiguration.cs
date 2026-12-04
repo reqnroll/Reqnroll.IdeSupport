@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 namespace Reqnroll.IdeSupport.Common.Configuration.Model;
 
 /// <summary>TagLinkConfiguration</summary>
-public class TagLinkConfiguration
+public sealed class TagLinkConfiguration
 {
     /// <summary>Gets or sets the tag pattern.</summary>
     public string TagPattern { get; set; }
@@ -78,7 +78,7 @@ public class TagLinkConfiguration
     #region Equality
 
     /// <summary>Determines whether this instance has the same setting values as <paramref name="other"/>.</summary>
-    protected bool Equals(TagLinkConfiguration other) => string.Equals(TagPattern, other.TagPattern) &&
+    private bool Equals(TagLinkConfiguration other) => string.Equals(TagPattern, other.TagPattern) &&
                                                          string.Equals(UrlTemplate, other.UrlTemplate);
 
     /// <summary>Determines whether <paramref name="obj"/> is a <see cref="TagLinkConfiguration"/> with the same setting values.</summary>

@@ -60,12 +60,22 @@ public sealed class InlayHintService : IInlayHintService
         return hints;
     }
 
-    private static List<ProjectStepDefinitionBinding> DistinctBindings(MatchResult result, MatchResultType type) =>
-        result.Items
-            .Where(i => i.Type == type && i.MatchedStepDefinition is not null)
-            .Select(i => i.MatchedStepDefinition!)
-            .Distinct()
-            .ToList();
+    /// <summary>
+    /// The bindings of <paramref name="type"/> in <paramref name="result"/>, one per <see cref="BindingId"/>: the
+    /// same step definition can be reached through two registries as two instances, and is still one binding.
+    /// </summary>
+    private static List<ProjectStepDefinitionBinding> DistinctBindings(MatchResult result, MatchResultType type)
+    {
+        var seen = new HashSet<BindingId>();
+        var bindings = new List<ProjectStepDefinitionBinding>();
+        foreach (var item in result.Items)
+        {
+            if (item.Type == type && item.MatchedStepDefinition is { } binding && seen.Add(BindingId.For(binding)))
+                bindings.Add(binding);
+        }
+
+        return bindings;
+    }
 
     private static string DescribeCandidates(IReadOnlyList<ProjectStepDefinitionBinding> bindings) =>
         string.Join("\n", bindings.Select(Describe));
