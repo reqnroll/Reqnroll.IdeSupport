@@ -201,6 +201,7 @@ committing the rename.
 | 7 | Owning project needs a valid registry with membership populated | "The project is not initialized yet" / "No Reqnroll project with feature files found" | prepareRename |
 | 8 | For linked bindings, every including project's feature files must be reachable | un-reachable files are logged and the user warned with `window/showMessage` | rename (post-edit) |
 | 9 | The binding's source must be inside the solution: it has a source location, that location exists on this machine, and the file is owned by a registered project or lies under a workspace folder | "'{method}' is declared in a referenced assembly that has no source information…" / "…whose source ('{path}') is not on this machine…" / "…declared in '{path}', which is outside the solution…" | prepareRename (`.cs`; `.feature` only when no candidate passes) + rename |
+| 10 | For a regex, every matching feature step must get plain step text for the new expression (see *Feature step text* below) | "Cannot rename: the new expression has regex syntax with no plain-text form for the step \"{step text}\" ({file}, line {n})." plus "{k} more steps have the same problem." | rename |
 
 *Rule 9.* A binding discovered from a referenced assembly whose source is not part of the solution is unalterable.
 Without the check, a readable file outside the solution was edited, and a missing or unresolved location produced only the
@@ -229,7 +230,10 @@ turned back into the characters they match (`StepExpressionParameters.ToStepText
 (a group, alternation, a character class, a quantified character, `\d`) is kept only when the rename left that segment
 as it was; the step's own text between the matched groups is then reused. If no strategy applies, a Cucumber expression
 is written as it is (its `{int}` is left in the step for the user to fill in), but for a regex `Build` returns null. The
-handler then leaves that step unchanged and logs a warning rather than writing regex source. The reverse direction,
+handler then refuses the whole rename with the edit-rejected error, naming the first such step (text, file name, line)
+and counting the others, so neither the step definition nor any `.feature` file is changed. Renaming the step definition
+without those steps would leave them unbound. `prepareRename` cannot predict this: it has no new name yet, and whether a
+step can be rebuilt depends on it. The reverse direction,
 `DeriveExpressionFromEditedText`, used when a rename starts from a `.feature` step's own text, compares the regex's static
 text as step text. It keeps the anchors and the source of every unedited segment, and escapes the edited text.
 

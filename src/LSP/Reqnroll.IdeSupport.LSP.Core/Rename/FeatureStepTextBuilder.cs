@@ -44,7 +44,7 @@ public static class FeatureStepTextBuilder
     /// static-segment substitution and falling back to regex group substitution, Scenario Outline
     /// placeholders, and finally the new expression itself. Returns <c>null</c> when the step
     /// text cannot be rebuilt for a regex expression, whose source would not be step text; the
-    /// caller then leaves the step as it is.
+    /// caller then refuses the rename.
     /// </summary>
     public static string? Build(
         string  newExpression,
