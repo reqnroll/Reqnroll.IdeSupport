@@ -44,6 +44,14 @@ class ProjectLoadedTrackerTest {
     }
 
     @Test
+    fun `shouldSend is true when only the default namespace changes`() {
+        val tracker = ProjectLoadedTracker()
+        tracker.shouldSend("a.csproj", params("a.csproj"))
+        assertTrue(tracker.shouldSend("a.csproj", params("a.csproj").copy(defaultNamespace = "Contoso.App")))
+        assertFalse(tracker.shouldSend("a.csproj", params("a.csproj").copy(defaultNamespace = "Contoso.App")))
+    }
+
+    @Test
     fun `each project file path is tracked independently`() {
         val tracker = ProjectLoadedTracker()
         assertTrue(tracker.shouldSend("a.csproj", params("a.csproj")))

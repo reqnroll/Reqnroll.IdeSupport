@@ -4,6 +4,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.rd.createLifetime
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.startup.ProjectActivity
+import com.intellij.util.concurrency.SequentialTaskExecutor
 import com.jetbrains.rider.model.runnableProjectsModel
 import com.jetbrains.rider.projectView.solution
 import net.reqnroll.idesupport.rider.logging.ReqnrollDebugLogger
@@ -13,6 +14,7 @@ import net.reqnroll.idesupport.rider.lsp.protocol.ReqnrollProjectUnloadedParams
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Feeds `reqnroll/projectLoaded`/`reqnroll/projectUnloaded` from Rider's own runnable-projects
@@ -45,6 +47,11 @@ class ReqnrollRunnableProjectsListener : ProjectActivity {
     override suspend fun execute(project: Project) {
         val lifetime = project.createLifetime()
         val tracker = ProjectLoadedTracker()
+        // Building projectLoaded params waits for the backend (the project's RootNamespace, see
+        // ProjectRootNamespace), so the sends run on one background thread, in the order the
+        // snapshots arrived, and only for the latest snapshot.
+        val executor = SequentialTaskExecutor.createSequentialApplicationPoolExecutor("Reqnroll projectLoaded")
+        val queue = LatestSnapshotQueue { executor.execute(it) }
 
         // RD reactive properties assert they're advised from the UI thread — a plain background
         // ProjectActivity coroutine isn't, and .advise() throws IllegalStateException("Wrong thread
@@ -53,6 +60,9 @@ class ReqnrollRunnableProjectsListener : ProjectActivity {
             project.solution.runnableProjectsModel.projects.advise(lifetime) { runnableProjects ->
                 val current = runnableProjects.orEmpty()
                 val currentFiles = current.map { it.projectFilePath }.toSet()
+                // Taken here, on the EDT, so tickets follow the order advise() fired in even when
+                // the deferred actions below run in another order.
+                val ticket = queue.newTicket()
 
                 // advise() fires immediately at project open, independent of and almost always
                 // before the server itself is started (see ReqnrollLspServerReadiness) — defer the
@@ -61,21 +71,49 @@ class ReqnrollRunnableProjectsListener : ProjectActivity {
                 // synchronously outside it, as an earlier version did) so a second advise() firing
                 // before the first's deferred action has run can't read half-updated tracking state.
                 ReqnrollLspServerReadiness.runWhenRunning(project) {
-                    tracker.removedSince(currentFiles).forEach { removedFile ->
-                        ReqnrollDebugLogger.verbose("projectUnloaded: $removedFile")
-                        ReqnrollNotificationSender.sendProjectUnloaded(project, ReqnrollProjectUnloadedParams(removedFile))
-                    }
+                    queue.runIfLatest(ticket) {
+                        if (project.isDisposed) return@runIfLatest
+                        tracker.removedSince(currentFiles).forEach { removedFile ->
+                            ReqnrollDebugLogger.verbose("projectUnloaded: $removedFile")
+                            ReqnrollNotificationSender.sendProjectUnloaded(project, ReqnrollProjectUnloadedParams(removedFile))
+                        }
 
-                    current.forEach { runnableProject ->
-                        val params = ReqnrollProjectBaseline.buildProjectLoadedParams(project, runnableProject)
-                        if (!tracker.shouldSend(runnableProject.projectFilePath, params)) return@forEach
+                        ReqnrollProjectBaseline.sendEachIsolated(
+                            current,
+                            isCancelled = { project.isDisposed },
+                            describe = { it.projectFilePath },
+                            project = project,
+                            failure = "projectLoaded",
+                        ) { runnableProject ->
+                            val params = ReqnrollProjectBaseline.buildProjectLoadedParams(project, runnableProject)
+                            if (!tracker.shouldSend(runnableProject.projectFilePath, params)) return@sendEachIsolated
 
-                        ReqnrollDebugLogger.verbose("projectLoaded: ${runnableProject.projectFilePath}")
-                        ReqnrollNotificationSender.sendProjectLoaded(project, params)
+                            ReqnrollDebugLogger.verbose("projectLoaded: ${runnableProject.projectFilePath}")
+                            ReqnrollNotificationSender.sendProjectLoaded(project, params)
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Runs work for a stream of snapshots on the executor it is given, skipping the work for any
+ * snapshot a newer one has replaced. [ReqnrollRunnableProjectsListener] gets the same project list
+ * many times in a row while a solution loads; with this, the backend is asked for each project's
+ * namespace once for the latest list rather than once per list. Given a sequential executor, the
+ * work also never overlaps. The executor is a parameter so tests can run the work by hand.
+ */
+internal class LatestSnapshotQueue(private val execute: (Runnable) -> Unit) {
+    private val latest = AtomicLong()
+
+    /** A ticket for a new snapshot; every ticket handed out earlier is now out of date. */
+    fun newTicket(): Long = latest.incrementAndGet()
+
+    /** Queues [work], which runs only if no newer ticket than [ticket] has been handed out by the time it starts. */
+    fun runIfLatest(ticket: Long, work: () -> Unit) {
+        execute(Runnable { if (latest.get() == ticket) work() })
     }
 }
 
@@ -88,8 +126,8 @@ class ReqnrollRunnableProjectsListener : ProjectActivity {
  * fixture.
  */
 internal class ProjectLoadedTracker {
-    // Touched from the UI thread (server already running) and from the LSP state-change callback
-    // thread (server still starting), so every operation is a single atomic map call.
+    // The listener only touches it from its sequential executor, but every operation is still a
+    // single atomic map call, so it stays safe for callers on several threads.
     private val lastSentParams = ConcurrentHashMap<String, ReqnrollProjectLoadedParams>()
 
     /**

@@ -43,17 +43,30 @@ import java.io.File
  *    — mirrors VS's own `LspProjectPreloadPusher` doc comment).
  */
 object ReqnrollProjectBaseline {
-    /** Sends a fresh `projectLoaded` + `projectFiles` baseline for every project currently in the runnable-projects snapshot.
-     * Sends `projectLoaded` synchronously (fast, no I/O) but offloads `sendProjectFilesBaseline`
-     * (which does a full filesystem walk) to a background thread so the caller's thread —
-     * typically the EDT — is not blocked on disk I/O. */
+    /**
+     * Sends a fresh `projectLoaded` + `projectFiles` baseline for every project currently in the
+     * runnable-projects snapshot. The snapshot is read on the caller's thread; everything else runs
+     * on a pooled thread, because `projectLoaded` waits for the backend to evaluate each project's
+     * `RootNamespace` (see [ProjectRootNamespace]) and `sendProjectFilesBaseline` walks the disk,
+     * and the caller's thread may be the EDT. Every `projectLoaded` is still sent before the
+     * first `projectFiles` baseline.
+     */
     fun pushForAllRunnableProjects(project: Project) {
         val runnableProjects = project.solution.runnableProjectsModel.projects.valueOrNull.orEmpty()
-        runnableProjects.forEach { runnableProject ->
-            ReqnrollDebugLogger.verbose("pushForAllRunnableProjects: projectLoaded ${runnableProject.projectFilePath}")
-            ReqnrollNotificationSender.sendProjectLoaded(project, buildProjectLoadedParams(project, runnableProject))
+        if (runnableProjects.isEmpty()) return
+        ApplicationManager.getApplication().executeOnPooledThread {
+            sendEachIsolated(
+                runnableProjects,
+                isCancelled = { project.isDisposed },
+                describe = { it.projectFilePath },
+                project = project,
+                failure = "projectLoaded",
+            ) { runnableProject ->
+                ReqnrollDebugLogger.verbose("pushForAllRunnableProjects: projectLoaded ${runnableProject.projectFilePath}")
+                ReqnrollNotificationSender.sendProjectLoaded(project, buildProjectLoadedParams(project, runnableProject))
+            }
+            sendProjectFilesBaselines(project, runnableProjects)
         }
-        sendProjectFilesBaselinesInBackground(project, runnableProjects)
     }
 
     /**
@@ -64,27 +77,34 @@ object ReqnrollProjectBaseline {
     fun sendProjectFilesBaselinesInBackground(project: Project, runnableProjects: List<RunnableProject>) {
         if (runnableProjects.isEmpty()) return
         ApplicationManager.getApplication().executeOnPooledThread {
-            sendEachIsolated(
-                runnableProjects,
-                isCancelled = { project.isDisposed },
-                describe = { it.projectFilePath },
-                project = project,
-            ) { sendProjectFilesBaseline(project, it) }
+            sendProjectFilesBaselines(project, runnableProjects)
         }
+    }
+
+    /** Sends the `reqnroll/projectFiles` baseline for each of [runnableProjects] on the calling thread; see [sendEachIsolated]. */
+    private fun sendProjectFilesBaselines(project: Project, runnableProjects: List<RunnableProject>) {
+        sendEachIsolated(
+            runnableProjects,
+            isCancelled = { project.isDisposed },
+            describe = { it.projectFilePath },
+            project = project,
+        ) { sendProjectFilesBaseline(project, it) }
     }
 
     /**
      * Runs [send] for each of [items] in order, stopping as soon as [isCancelled] reports true
-     * (the project was closed while the walk was queued or running) and containing any exception
-     * to the item that threw — logged as a Warning; platform cancellation still propagates — so one unreadable project folder does not
-     * cost every later project its baseline. `internal` and generic purely so it's unit-testable
-     * without a `Project` or `RunnableProject`.
+     * (the project was closed while the work was queued or running) and containing any exception
+     * to the item that threw — logged as a Warning that names [failure]; platform cancellation
+     * still propagates — so one unreadable project folder does not cost every later project its
+     * baseline. `internal` and generic purely so it's unit-testable without a `Project` or
+     * `RunnableProject`.
      */
     internal fun <T> sendEachIsolated(
         items: List<T>,
         isCancelled: () -> Boolean,
         describe: (T) -> String,
         project: Project? = null,
+        failure: String = "projectFiles baseline",
         send: (T) -> Unit,
     ) {
         for (item in items) {
@@ -95,12 +115,16 @@ object ReqnrollProjectBaseline {
                 // Platform cancellation must propagate, never be logged as a failure.
                 throw e
             } catch (e: Exception) {
-                ReqnrollDebugLogger.warn("projectFiles baseline failed for ${describe(item)}", e, project = project)
+                ReqnrollDebugLogger.warn("$failure failed for ${describe(item)}", e, project = project)
             }
         }
     }
 
-    /** Builds the `reqnroll/projectLoaded` params for a single [RunnableProject]. */
+    /**
+     * Builds the `reqnroll/projectLoaded` params for a single [RunnableProject]. Asks the backend
+     * for the project's `RootNamespace` and waits for the answer (see [ProjectRootNamespace]), so
+     * call it from a background thread, never the EDT.
+     */
     fun buildProjectLoadedParams(project: Project, runnableProject: RunnableProject): ReqnrollProjectLoadedParams {
         // Reqnroll test projects normally have a single output per TFM; multi-TFM projects are
         // a known follow-up (see ReqnrollProjectFilesParams.TargetFrameworkMoniker's own
@@ -114,9 +138,10 @@ object ReqnrollProjectBaseline {
             projectFolder = projectFolder,
             outputAssemblyPath = output?.exePath ?: "",
             targetFrameworkMoniker = targetFrameworkMoniker(runnableProject),
-            // Not available from RunnableProject; server uses this only to derive namespaces for
-            // scaffolded files, which isn't reachable from Rider yet anyway (no scaffolding UI).
-            defaultNamespace = "",
+            // The namespace Define Steps puts new step-definition classes in. Not part of
+            // RunnableProject, so it is read from the backend; "" when it cannot be read, and the
+            // server then uses the project name.
+            defaultNamespace = ProjectRootNamespace.resolve(project, runnableProject),
             // No dedicated Rider model class for resolved NuGet package references (Phase 0
             // finding) — reading obj/project.assets.json from disk is the planned follow-up
             // (see the plan doc's R5), not yet implemented.
