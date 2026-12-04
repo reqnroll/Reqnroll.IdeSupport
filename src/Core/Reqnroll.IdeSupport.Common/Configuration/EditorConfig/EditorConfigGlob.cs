@@ -309,5 +309,16 @@ internal static class EditorConfigGlob
 
     private static string RangeGroupName(int index) => "range" + index.ToString(CultureInfo.InvariantCulture);
 
-    private sealed record CompiledGlob(Regex? Regex, List<(long Min, long Max)> Ranges);
+    private sealed class CompiledGlob
+    {
+        public CompiledGlob(Regex? regex, List<(long Min, long Max)> ranges)
+        {
+            Regex = regex;
+            Ranges = ranges;
+        }
+
+        public Regex? Regex { get; }
+
+        public List<(long Min, long Max)> Ranges { get; }
+    }
 }
