@@ -155,10 +155,22 @@ public static class ProcessHelper
             $"{WorkingDirectory}> {ExecutablePath} {Arguments}";
     }
 
-    private class ProcessOutputCollector : IDisposable
+    /// <summary>
+    /// Collects a process's redirected output and signals when each stream reaches its end.
+    /// </summary>
+    /// <remarks>
+    /// The async stream readers raise their callbacks on thread-pool threads, and unsubscribing
+    /// in <see cref="Dispose"/> does not wait for a callback that has already started. Every
+    /// callback therefore takes <see cref="_sync"/> and returns once <see cref="_disposed"/> is
+    /// set, so a late end-of-stream callback can't call <see cref="EventWaitHandle.Set"/> on a
+    /// disposed handle — that throws on a thread-pool thread and ends the whole process.
+    /// </remarks>
+    internal sealed class ProcessOutputCollector : IDisposable
     {
         private readonly Process _process;
         private readonly IIdeSupportLogger _logger;
+        private readonly object _sync = new();
+        private bool _disposed;
 
         public ProcessOutputCollector(Process process, StringBuilder consoleOutBuilder,
             StringBuilder consoleErrorBuilder, IIdeSupportLogger logger)
@@ -184,32 +196,62 @@ public static class ProcessHelper
             _process.OutputDataReceived -= ProcessOnOutputDataReceived;
             _process.ErrorDataReceived -= ProcessOnErrorDataReceived;
 
-            OutputWaitHandle.Dispose();
-            ErrorWaitHandle.Dispose();
+            lock (_sync)
+            {
+                if (_disposed)
+                    return;
+                _disposed = true;
 
-            if (!_process.HasExited)
-                KillProcess();
+                OutputWaitHandle.Dispose();
+                ErrorWaitHandle.Dispose();
+            }
+
+            KillProcessIfRunning();
         }
 
-        private void ProcessOnOutputDataReceived(object sender, DataReceivedEventArgs e)
+        /// <summary>Handles one line of standard output; <see langword="null"/> marks the end of the stream.</summary>
+        internal void OnOutputData(string data) => OnData(data, ConsoleOutBuilder, OutputWaitHandle);
+
+        /// <summary>Handles one line of standard error; <see langword="null"/> marks the end of the stream.</summary>
+        internal void OnErrorData(string data) => OnData(data, ConsoleErrorBuilder, ErrorWaitHandle);
+
+        private void ProcessOnOutputDataReceived(object sender, DataReceivedEventArgs e) => OnOutputData(e.Data);
+
+        private void ProcessOnErrorDataReceived(object sender, DataReceivedEventArgs e) => OnErrorData(e.Data);
+
+        private void OnData(string data, StringBuilder builder, EventWaitHandle endOfStream)
         {
-            if (e.Data == null)
-                OutputWaitHandle.Set();
-            else
-                ConsoleOutBuilder.AppendLine(e.Data);
+            lock (_sync)
+            {
+                // After Dispose the caller has either seen both streams end or given up waiting
+                // (a timeout), and the wait handles are gone: drop late lines and signals.
+                if (_disposed)
+                    return;
+
+                if (data == null)
+                    endOfStream.Set();
+                else
+                    builder.AppendLine(data);
+            }
         }
 
-        private void ProcessOnErrorDataReceived(object sender, DataReceivedEventArgs e)
+        private void KillProcessIfRunning()
         {
-            if (e.Data == null)
-                // ReSharper disable once AccessToDisposedClosure
-                ErrorWaitHandle.Set();
-            else
-                ConsoleErrorBuilder.AppendLine(e.Data);
-        }
+            bool hasExited;
+            try
+            {
+                hasExited = _process.HasExited;
+            }
+            catch (InvalidOperationException)
+            {
+                // The process never started (Start threw). There is nothing to kill, and throwing
+                // here would replace the original exception as the using block unwinds.
+                return;
+            }
 
-        private void KillProcess()
-        {
+            if (hasExited)
+                return;
+
             try
             {
                 _process.Kill();

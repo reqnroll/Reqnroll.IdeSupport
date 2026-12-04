@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Text;
 using Reqnroll.IdeSupport.Common.Configuration.Model;
+using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.LSP.Server.Hosting;
 
 namespace Reqnroll.IdeSupport.LSP.Server.Tests.Hosting;
@@ -131,5 +133,65 @@ public class ProcessHelperTests
         try { act(); } catch (TimeoutException) { }
         stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(30),
             "a 1ms timeout must not let the process run to completion unbounded");
+    }
+
+    [Fact]
+    public void Collector_ignores_an_end_of_stream_callback_that_arrives_after_Dispose()
+    {
+        // The async stream reader can still be inside a callback when Dispose unsubscribes, so
+        // the end-of-stream signal may arrive after the wait handles are disposed. Setting a
+        // disposed handle throws on a thread-pool thread, which ends the LSP server process.
+        using var process = new Process();
+        var collector = new ProcessHelper.ProcessOutputCollector(process, new StringBuilder(), new StringBuilder(), null);
+        collector.Dispose();
+
+        var act = () =>
+        {
+            collector.OnOutputData(null);
+            collector.OnErrorData(null);
+        };
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void Collector_drops_lines_that_arrive_after_Dispose()
+    {
+        using var process = new Process();
+        var output = new StringBuilder();
+        var error = new StringBuilder();
+        var collector = new ProcessHelper.ProcessOutputCollector(process, output, error, null);
+        collector.OnOutputData("before");
+        collector.OnErrorData("before");
+        collector.Dispose();
+
+        collector.OnOutputData("after");
+        collector.OnErrorData("after");
+
+        output.ToString().Should().Be("before" + Environment.NewLine);
+        error.ToString().Should().Be("before" + Environment.NewLine);
+    }
+
+    [Fact]
+    public void Collector_Dispose_does_not_throw_or_warn_for_a_process_that_never_started()
+    {
+        // When Process.Start throws, the using block disposes the collector; Dispose must not
+        // replace the original exception with "No process is associated with this object", nor
+        // log a misleading "failed to kill" warning for a process that was never running.
+        using var process = new Process();
+        var logger = new CapturingLogger();
+        var collector = new ProcessHelper.ProcessOutputCollector(process, new StringBuilder(), new StringBuilder(), logger);
+
+        var act = () => collector.Dispose();
+
+        act.Should().NotThrow();
+        logger.Messages.Should().BeEmpty();
+    }
+
+    private sealed class CapturingLogger : IIdeSupportLogger
+    {
+        public TraceLevel Level => TraceLevel.Verbose;
+        public List<string> Messages { get; } = new();
+        public void Log(LogMessage message) => Messages.Add(message.Message);
     }
 }
