@@ -364,7 +364,7 @@ telemetry is turned off. It never includes file paths, step text, test
 names or source content. Exception messages are scrubbed of paths, URLs and quoted text, and
 the stack trace sent with an error keeps only frames from Reqnroll IDE Support itself: any other
 type, including your own, is replaced by `[external]`. The exception's own type name is sent as it is.
-The telemetry includes a sampled `PerfSample` event (operation label, duration and duration
+The telemetry includes a sampled `Perf.Sample` event (operation label, duration and duration
 bucket) sent for about 5% of operations by default. The full list of events
 and properties is in the
 [telemetry events inventory](https://github.com/reqnroll/Reqnroll.IdeSupport/blob/main/docs/Telemetry-Events-Inventory.md).
@@ -374,7 +374,7 @@ the IDE process; this works in Visual Studio, Rider and VS Code. VS Code also
 honors its own `telemetry.telemetryLevel` setting. Visual Studio and Rider do
 not currently consult their own IDE-level telemetry settings.
 
-`REQNROLL_PERF_TELEMETRY_SAMPLE` overrides only the `PerfSample` rate (a
+`REQNROLL_PERF_TELEMETRY_SAMPLE` overrides only the `Perf.Sample` rate (a
 fraction from 0 to 1; `0` or `off` disables just that event). To see exactly
 what would be sent, set `REQNROLL_TELEMETRY_DEBUG_LOG` to mirror every event
 to a local file.

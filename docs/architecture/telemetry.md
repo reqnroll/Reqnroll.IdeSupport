@@ -64,7 +64,7 @@ sequenceDiagram
 | **Transmitter** | The host component that sends to Application Insights: `TelemetryTransmitter` (Visual Studio), `telemetry.ts` / `TelemetryReporter` (VS Code), `RiderTelemetryTransmitter` (Rider). |
 | **Client-originated event** | An event that occurs before or independently of the server (install, upgrade, wizard) and is fired by the host. |
 | **Feature usage** | In-memory request counts flushed periodically as one `FeatureUsageSummary`, for passive features. |
-| **`PerfSample`** | A sampled duration event produced by the operation recorder. |
+| **`Perf.Sample`** | A sampled duration event produced by the operation recorder. |
 | **Stamping** | Adding `IdeClient`, `ServerVersion`, `SessionId`, `ClientSessionId` (server) and `Ide`, `IdeVersion`, `ExtensionVersion`, `ClientSessionId` (host). |
 
 ## 5. Key classes
@@ -77,7 +77,7 @@ sequenceDiagram
 | `LspTelemetryService`, `IdentityStampingLspTelemetryService`, `ILspTelemetryService`, `NullLspTelemetryService`, `FileLoggingLspTelemetryService` | `src/LSP/…LSP.Server/Telemetry` | Server-side emission and stamping. |
 | `LspErrorTelemetryService` | same | Forwards `MonitorError` as an `Error` event with filesystem paths redacted (`RedactPaths`). |
 | `IFeatureUsageCounters`, `FeatureUsageCatalog`, `FeatureUsageFlushService` | `…/Telemetry/FeatureUsage` | Passive usage counting. |
-| `IOperationDurationRecorder`, `PerformanceTelemetrySampler` | `…/Performance` | Duration recording and sampled `PerfSample`. |
+| `IOperationDurationRecorder`, `PerformanceTelemetrySampler` | `…/Performance` | Duration recording and sampled `Perf.Sample`. |
 | `TelemetryEventInterceptor` (VS), `registerTelemetry` in `telemetry.ts` (VS Code), `ReqnrollTelemetryEventInterceptor` (Rider) | per client | Forward `telemetry/event` to the transmitter. |
 
 ## 6. Behaviour and contracts
@@ -103,7 +103,9 @@ sequenceDiagram
 - Error events must scrub messages for file paths and identifying strings before transmission; the server does this
   (`RedactPaths` replaces Windows, UNC and POSIX paths with `<path>`) before the message leaves the process.
 - **Consent is not uniform across clients** (decision: [design-decisions.md §7](design-decisions.md)). The Beta is
-  opt-out in all three, controlled by `REQNROLL_TELEMETRY_ENABLED` alone. The final release gates per client: Rider
+  opt-out in all three, controlled by `REQNROLL_TELEMETRY_ENABLED`. VS Code also honours VS Code's own
+  `telemetry.telemetryLevel` today, because it sends through `TelemetryReporter` from `@vscode/extension-telemetry`
+  (`telemetry.ts`); Visual Studio and Rider consult no IDE-level setting yet. The final release gates per client: Rider
   requires persisted consent (opt-in, a marketplace requirement), VS Code also honors `vscode.env.isTelemetryEnabled`
   and `reqnroll.telemetry.enabled`, and Visual Studio uses its own plugin setting and deliberately ignores VS's
   `TelemetrySession.IsOptedIn`. In every client `REQNROLL_TELEMETRY_ENABLED` is a veto only (`0` always disables; it
@@ -148,7 +150,7 @@ sequenceDiagram
    (`telemetry/event` handler or transmitter), so each client's gate needs a test there. The local debug log
    (`REQNROLL_TELEMETRY_DEBUG_LOG`) is independent of consent and never leaves the machine.
 8. **Parse timing is not reported by clients any more.** Visual Studio no longer parses `.feature` files locally; the
-   sampled `PerfSample` for `didOpen`/`didChange` is the equivalent.
+   sampled `Perf.Sample` for `didOpen`/`didChange` is the equivalent.
 
 ## 8. Known limitations
 

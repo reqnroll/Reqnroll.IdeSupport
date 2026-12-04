@@ -45,7 +45,7 @@ Every event, ordered by name. "From" says where the event originates: the LSP se
 | `Command.GoToStepDefinition` | VS, VS Code, Rider | The user navigated from a step to its definition (VS Code: the picker command only). | 3 |
 | `Command.RenameStep` | Server | A step rename ran; sent for every outcome, rejections included. | 3 |
 | `Command.TagLink` | All clients | The user followed a clickable tag link. | 5 |
-| `Error.UnhandledException` | Server, VS Code, Rider | An exception was caught and reported. | 6 |
+| `Error.UnhandledException` | Server, VS, VS Code, Rider | An exception was caught and reported. | 6 |
 | `Error.VsWellKnownIdsMismatch` | VS | The start-up self-check found a hard-coded Visual Studio command identifier that no longer matches. | 6 |
 | `Lifecycle.Extension.Installed` | All clients | First activation after installation (sent whether or not a Reqnroll project is seen). | 4 |
 | `Lifecycle.Extension.Loaded` | All clients | The first Reqnroll project was detected in this IDE process. | 4 |
@@ -645,7 +645,7 @@ are held by the gate like other events.
 | `Project.Creation.Started` | `MonitorProjectTemplateWizardStarted` — "add new Reqnroll project" wizard opens | — |
 | `Project.Creation.Completed` | `MonitorProjectTemplateWizardCompleted` — wizard finishes | `SelectedDotNetFramework`, `SelectedUnitTestFramework` |
 | `Lifecycle.Link.Clicked` | `MonitorLinkClicked` — a link in extension UI (welcome/upgrade dialogs) is opened | `Source` (dialog/VM name), `URL` |
-| `Lifecycle.WelcomeDialog.Dismissed` / `Lifecycle.UpgradeDialog.Dismissed` | `MonitorWelcomeDialogDismissed` / `MonitorUpgradeDialogDismissed` — dialog closes | additional props (e.g. visited pages) |
+| `Lifecycle.WelcomeDialog.Dismissed` / `Lifecycle.UpgradeDialog.Dismissed` | `MonitorWelcomeDialogDismissed` / `MonitorUpgradeDialogDismissed` — dialog closes (`WelcomeService`) | Welcome: `ExtensionVersion` (the installed version). Upgrade: `OldExtensionVersion` (the version upgraded from), `NewExtensionVersion` (the installed version) |
 
 ¹ **Project settings props** (`GetProjectSettingsProps`): `ReqnrollVersion`,
 `ProjectTargetFramework`, `SingleFileGeneratorUsed` (design-time code-behind generation on),
@@ -777,7 +777,7 @@ names or relative paths ending in a source/config extension (`.feature`, `.cs`, 
 directory (`My File.feature`) keeps its first word; a bare name with an extension outside the list is not recognized.
 
 **Decision: reuse the `Error.UnhandledException` event rather than add one.** The property schema is identical, so
-existing error-rate and exception-type queries keep working; `ExceptionOrigin` (absent = server) separates the layers
+existing error-rate and exception-type queries keep working; `ExceptionOrigin` (absent = server or VS host) separates the layers
 and `IdeClient` the IDE. **Coverage:** VS Code covers activation, Reqnroll commands and the language-client transport
 error callback; it does *not* cover event handlers/providers outside those commands (e.g. CodeLens providers, the
 test-outcomes service, fire-and-forget promises), nor exceptions other extensions throw. Rider covers exceptions the plugin
@@ -785,11 +785,18 @@ catches and logs; it does *not* cover exceptions the plugin never catches (those
 reporting, not ours). A failed server start/handshake and an unexpected server exit are server lifecycle, not client
 exceptions, and are deliberately not duplicated here. The VS host already reports its own exceptions (next section).
 
-### VS host exception transmission (not an event name)
-The VS host transmits exceptions with Application Insights' `ExceptionTelemetry` (fatal when
-classified so via `TransmitFatalExceptionEvent`); the debug mirror records them as
-`"(exception) {Type}"` with `ExceptionType`/`Message`/`IsFatal` props. `Error.UnhandledException` is
-the server-side counterpart for LSP.Core exceptions.
+### `Error.UnhandledException` (Visual Studio host)
+The VS host (`TelemetryTransmitter`, VSSDK integration) sends its own exceptions as the same sanitised
+`Error.UnhandledException` event as the server, never as Application Insights' `ExceptionTelemetry`, which would
+carry the raw message, the full stack (with file names and line numbers) and the inner exceptions. Properties
+(`BuildSanitizedExceptionProps`): `ExceptionType` (full type name), `Message` (scrubbed by `TelemetryScrubber`, capped),
+`Source` and `StackFrames` (product frames only, from `ExceptionStackSanitizer`), and `IsFatal = True` when the
+exception is not one of the "normal" families (`IsNormalError`: timeouts, cancellations, `HttpRequestException`) or
+the caller reports it as fatal (`TransmitFatalExceptionEvent`). Inner exceptions and the raw stack are never read.
+Like server events, they carry no `ExceptionOrigin`, so a query that splits on that property alone (such as
+`error-rates.kql`) counts them as server exceptions; unlike server events, they carry no server `SessionId`. The
+local debug mirror records them as `"(exception) {Type}"` with the unscrubbed `ExceptionType`/`Message` and
+`IsFatal`; that file never leaves the machine.
 
 **Analytics use.** Error-rate by component: exception-type histogram, fatal vs normal split,
 “[normal error]” classification (`IsNormalError` — expected exception families excluded from
@@ -875,7 +882,7 @@ abrupt process death is accepted but detectable via `Sequence`.
 | Go-to-hooks: lookups vs navigations | `Lookup.FindHooks` (server) vs `Command.GoToHook` (clients) |
 | Go-to-step-definition: lookups vs navigations | `Lookup.FindStepDefinitions` (server; all IDEs) vs `Command.GoToStepDefinition` (client; Visual Studio, Rider and VS Code's picker command - F12/Ctrl+click in VS Code is not distinguishable from hover) |
 | Run CodeLens: resolves vs actual runs | `Lookup.ResolveTestTargets` / `Lookup.ResolveContainerTestTargets` (lookups) + `Project.TestRun.Completed` (completions) |
-| Crash/error rates | `Error.UnhandledException` (server; VS Code/Rider client code with `ExceptionOrigin = "Client"`) + VS `ExceptionTelemetry` |
+| Crash/error rates | `Error.UnhandledException` (server and VS host; VS Code/Rider client code with `ExceptionOrigin = "Client"`) |
 | Adoption lifecycle | All IDEs: `Lifecycle.Extension.Loaded`, `Lifecycle.Extension.Installed`, `Lifecycle.Extension.Upgraded`, `Lifecycle.Usage.Recorded`; VS only: wizard events; `Server.Session.Started` by distinct installation id (`ai.user.id`) as a cross-check |
 | Server health: start failures, crashes, restarts, time-to-ready | `Server.Process.StartFailed`, `Server.Process.ExitedUnexpectedly`, `Server.Process.ConnectionLost`, `Server.Process.Restarted` (clients); `Server.Session.Started` (`StartupMs`); Started without Ended per `SessionId` |
 | Project size snapshot (steps, hooks per type, binding classes, feature files) | `Project.Characteristics.Reported` |
@@ -890,10 +897,9 @@ abrupt process death is accepted but detectable via `Sequence`.
 - **Stack frames on `Error.UnhandledException`.** Events carry a bounded, sanitized `StackFrames` property (see §6): product frames reduced to
   `Namespace.Type.Method:line` (line from the shipped PDB), everything else `[external]`, first occurrence per stack per session
   only. Whether to keep, narrow or widen it is still open for the maintainers: fuller data (inner exceptions, unscrubbed paths, since
-  exceptions come only from our code) was weighed against keeping the opt-out event counts/names-only. The VS host's
-  `ExceptionTelemetry` path (`TransmitException`) is separate: Application Insights serializes the full exception there (stack with file
-  paths and line numbers), a **different, wider posture than the server path**. `ExceptionStackSanitizer` (Common, netstandard2.0) can be
-  reused to align the two.
+  exceptions come only from our code) was weighed against keeping the opt-out event counts/names-only. The VS host
+  (`TelemetryTransmitter.TransmitException`) already applies the same posture: it sends the sanitised `Error.UnhandledException` built
+  with `ExceptionStackSanitizer`, not Application Insights' `ExceptionTelemetry`.
 - **Client exception path.** VS Code and Rider report exceptions in their own client code as `Error.UnhandledException` (see §6):
   activation, commands and the language-client error callback in VS Code, caught-and-logged exceptions in Rider. Client events carry the
   same sanitized `StackFrames` as the server and a `ClientSessionId`.
