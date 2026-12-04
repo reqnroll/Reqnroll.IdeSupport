@@ -26,7 +26,7 @@ client → server method is registered server-side in
 
 | Method | Params | Purpose |
 |---|---|---|
-| `reqnroll/projectLoaded` | `ReqnrollProjectLoadedParams` — workspaceFolder, projectFile, projectFolder, outputAssemblyPath, targetFrameworkMoniker, defaultNamespace, packageReferences[] (packageId, version, installPath) | Project metadata push on load |
+| `reqnroll/projectLoaded` | `ReqnrollProjectLoadedParams` — workspaceFolder, projectFile, projectFolder, outputAssemblyPath, targetFrameworkMoniker, defaultNamespace (empty or omitted: the server uses the project name), packageReferences[] (packageId, version, installPath) | Project metadata push on load |
 | `reqnroll/projectUnloaded` | `ReqnrollProjectUnloadedParams` — projectFile | Project removed from workspace |
 | `reqnroll/projectFiles` | `ReqnrollProjectFilesParams` — projectFile, targetFrameworkMoniker, kind (`Baseline`/`Delta`), files[] (path, role, added) | Project file-membership sync |
 | `reqnroll/documentActivated` | `DocumentActivatedParams` — uri | VS tab-activation tracking (drives the didOpen skip-heuristic) |
