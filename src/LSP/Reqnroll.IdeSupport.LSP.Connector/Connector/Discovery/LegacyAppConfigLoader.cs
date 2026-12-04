@@ -29,12 +29,24 @@ internal static class LegacyAppConfigLoader
     }
     // ReSharper restore UnusedAutoPropertyAccessor.Local
 
+    // The entity-expansion limit .NET Framework 4.5.2 and later apply to XmlDocument.LoadXml.
+    private const long MaxCharactersFromEntities = 10_000_000;
+
     public static string? LoadConfiguration(FileDetails configFileDetails)
     {
         var configFileContent = File.ReadAllText(configFileDetails.FullName);
 
+        // The App.config is the user's file: never resolve an external DTD or entity from it, and cap
+        // entity expansion. DTDs are still parsed, as XmlDocument.LoadXml did.
         var configDocument = new XmlDocument { XmlResolver = null };
-        configDocument.LoadXml(configFileContent);
+        var readerSettings = new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Parse,
+            XmlResolver = null,
+            MaxCharactersFromEntities = MaxCharactersFromEntities,
+        };
+        using (var reader = XmlReader.Create(new StringReader(configFileContent), readerSettings))
+            configDocument.Load(reader);
         var specFlowNode = configDocument.SelectSingleNode("/configuration/specFlow");
         if (specFlowNode == null)
             return null;

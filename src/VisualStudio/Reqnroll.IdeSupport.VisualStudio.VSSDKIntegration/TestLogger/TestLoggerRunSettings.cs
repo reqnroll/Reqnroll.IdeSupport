@@ -101,14 +101,28 @@ internal static class TestLoggerRunSettings
 
     private static XmlDocument Clone(IXPathNavigable input)
     {
-        var doc = new XmlDocument();
+        // The run settings come from the user's solution: never resolve an external DTD or entity
+        // from them, and cap entity expansion. DTDs are still parsed, as XmlDocument.LoadXml did.
+        var doc = new XmlDocument { XmlResolver = null };
         var navigator = input.CreateNavigator();
         navigator.MoveToRoot();
         var xml = navigator.OuterXml;
         if (!string.IsNullOrWhiteSpace(xml))
-            doc.LoadXml(xml);
+        {
+            var readerSettings = new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Parse,
+                XmlResolver = null,
+                MaxCharactersFromEntities = MaxCharactersFromEntities,
+            };
+            using var reader = XmlReader.Create(new StringReader(xml), readerSettings);
+            doc.Load(reader);
+        }
         return doc;
     }
+
+    // The entity-expansion limit .NET Framework 4.5.2 and later apply to XmlDocument.LoadXml.
+    private const long MaxCharactersFromEntities = 10_000_000;
 
     private static XmlElement EnsureChild(XmlDocument doc, XmlNode parent, string name)
     {
