@@ -37,6 +37,15 @@ internal sealed class ServerToVsPump
     private readonly InterceptorPipeline    _receiveInterceptors;
     private readonly Func<bool>             _connectionDisposed;
     private readonly ILogger                _logger;
+
+    /// <summary>Serialises this pump's writes with <see cref="InjectToVsAsync"/>.</summary>
+    /// <remarks>
+    /// Never disposed, on purpose, for the same reason as <see cref="ServerChannel"/>'s write lock: nothing
+    /// uses its <see cref="SemaphoreSlim.AvailableWaitHandle"/>, so there is nothing to release, and
+    /// <see cref="InjectToVsAsync"/> runs from interceptors' background tasks that the owning pipe's
+    /// synchronous <see cref="LspInterceptingPipe.Dispose"/> does not wait for. Disposing it there would
+    /// turn their release into an <see cref="ObjectDisposedException"/>.
+    /// </remarks>
     private readonly SemaphoreSlim          _vsWriteLock = new(1, 1);
 
     /// <summary>Creates the pump over the server's stdout and the collaborators it routes through.</summary>

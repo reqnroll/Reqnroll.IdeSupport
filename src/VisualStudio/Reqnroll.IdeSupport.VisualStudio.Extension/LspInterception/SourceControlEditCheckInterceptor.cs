@@ -91,7 +91,9 @@ internal sealed class SourceControlEditCheckInterceptor : ILspMessageInterceptor
             "SourceControlEditCheckInterceptor: workspace/applyEdit changes read-only file(s) {Files}; asking source control before Visual Studio applies it.",
             string.Join(", ", readOnlyFiles));
 
-        LastCheck = Task.Run(() => CheckThenRouteAsync(body, id, readOnlyFiles));
+        // CancellationToken.None: the request is consumed here, so the check must run (and answer the
+        // server) even if this message's dispatch is cancelled.
+        LastCheck = Task.Run(() => CheckThenRouteAsync(body, id, readOnlyFiles), CancellationToken.None);
         return Task.FromResult(LspInterceptorResult.Consume);
     }
 

@@ -55,7 +55,7 @@ internal sealed class RenameNotAppliedInterceptor : ILspMessageInterceptor
         }
 
         // CancellationToken.None: the dialog belongs to the user, not to this message's dispatch.
-        LastReport = Task.Run(() => ReportAsync(text!));
+        LastReport = Task.Run(() => ReportAsync(text!), CancellationToken.None);
 
         // Passed through like the other reqnroll/* notifications; Visual Studio's client ignores it.
         return Task.FromResult(LspInterceptorResult.PassThrough);

@@ -37,7 +37,7 @@ namespace Reqnroll.IdeSupport.TestReporter.MTP;
 /// results still do.
 /// </para>
 /// </remarks>
-internal sealed class ReqnrollMtpReporter : ITestSessionLifetimeHandler, IDataConsumer
+internal sealed class ReqnrollMtpReporter : ITestSessionLifetimeHandler, IDataConsumer, IDisposable
 {
     internal const int ProtocolVersion = 1;
     internal const int MaxStdoutLength = 64 * 1024;
@@ -118,6 +118,14 @@ internal sealed class ReqnrollMtpReporter : ITestSessionLifetimeHandler, IDataCo
         _sink.Dispose();
         return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// Closes the connection to the IDE. MTP disposes its data consumers once the session has ended,
+    /// after <see cref="OnTestSessionFinishingAsync"/> has already closed it (and may dispose the same
+    /// extension more than once); this covers a session that ends without that hook running. Safe to
+    /// call more than once.
+    /// </summary>
+    public void Dispose() => _sink.Dispose();
 
     /// <summary>
     /// <paramref name="canceled"/> comes from <see cref="ITestSessionContext.CancellationToken"/>, which

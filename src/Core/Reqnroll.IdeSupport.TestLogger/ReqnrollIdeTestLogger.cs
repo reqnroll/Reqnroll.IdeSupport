@@ -39,7 +39,7 @@ namespace Reqnroll.IdeSupport.TestLogger;
 /// </remarks>
 [FriendlyName(FriendlyName)]
 [ExtensionUri(ExtensionUri)]
-public sealed class ReqnrollIdeTestLogger : ITestLoggerWithParameters
+public sealed class ReqnrollIdeTestLogger : ITestLoggerWithParameters, IDisposable
 {
     /// <summary>The <c>friendlyName</c> the IDE puts on the injected <c>&lt;Logger&gt;</c> element.</summary>
     public const string FriendlyName = "ReqnrollIde";
@@ -122,12 +122,20 @@ public sealed class ReqnrollIdeTestLogger : ITestLoggerWithParameters
 
         events.TestRunStart += (_, e) => _sink.Write(FormatRunStart(e));
         events.TestResult += (_, e) => _sink.Write(FormatResult(e.Result));
+        // The end of the run is where the connection is closed: vstest's logger manager never
+        // disposes the loggers it creates, so Dispose below cannot be relied on for that.
         events.TestRunComplete += (_, e) =>
         {
             _sink.Write(FormatRunComplete(e));
             _sink.Dispose();
         };
     }
+
+    /// <summary>
+    /// Closes the connection to the IDE. Normally already done when the run completes; this covers a host
+    /// that disposes its loggers without raising <c>TestRunComplete</c>. Safe to call more than once.
+    /// </summary>
+    public void Dispose() => _sink.Dispose();
 
     /// <summary>Upper bound on the test identities listed in <c>runStart</c>; beyond it the IDE just gets the count.</summary>
     public const int MaxRunStartTests = 500;

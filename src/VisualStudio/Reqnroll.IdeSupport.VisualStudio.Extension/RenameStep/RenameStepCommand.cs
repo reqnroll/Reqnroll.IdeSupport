@@ -60,7 +60,7 @@ internal sealed class RenameStepCommand : Command
             if (service is null)
             {
                 _logger.LogWarning("RenameStepCommand: LSP server not yet initialized.");
-                await VsUtils.ShowStatusBarMessageAsync("Reqnroll: LSP server not yet initialized.");
+                await VsUtils.ShowStatusBarMessageAsync("Reqnroll: LSP server not yet initialized.", cancellationToken);
                 return;
             }
 
@@ -87,7 +87,7 @@ internal sealed class RenameStepCommand : Command
             if (targets is null || targets.Targets.Count == 0)
             {
                 _logger.LogInformation("RenameStepCommand: no renameable targets at cursor position.");
-                await VsUtils.ShowStatusBarMessageAsync("Reqnroll: No step definition found to rename at this position.");
+                await VsUtils.ShowStatusBarMessageAsync("Reqnroll: No step definition found to rename at this position.", cancellationToken);
                 return;
             }
 
@@ -174,7 +174,7 @@ internal sealed class RenameStepCommand : Command
             catch (RenameFailedException ex)
             {
                 // Any other server failure: already logged by the service; generic message only.
-                await VsUtils.ShowStatusBarMessageAsync($"Reqnroll: {ex.Message}");
+                await VsUtils.ShowStatusBarMessageAsync($"Reqnroll: {ex.Message}", cancellationToken);
                 return;
             }
 
@@ -184,7 +184,7 @@ internal sealed class RenameStepCommand : Command
             // that request with ContentModified), so the edit lands a moment after this
             // message is shown.
             _logger.LogInformation("RenameStepCommand: rename accepted by server; edit arrives via workspace/applyEdit.");
-            await VsUtils.ShowStatusBarMessageAsync("Reqnroll: Step renamed successfully.");
+            await VsUtils.ShowStatusBarMessageAsync("Reqnroll: Step renamed successfully.", cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -194,7 +194,7 @@ internal sealed class RenameStepCommand : Command
         {
             // The target lookup failed - say so rather than "no step definition found".
             _logger.LogWarning("RenameStepCommand: request failed: {Reason}", reason);
-            await VsUtils.ShowStatusBarMessageAsync($"Reqnroll: Rename Step failed - {reason}.");
+            await VsUtils.ShowStatusBarMessageAsync($"Reqnroll: Rename Step failed - {reason}.", CancellationToken.None);
         }
         catch (Exception ex)
         {

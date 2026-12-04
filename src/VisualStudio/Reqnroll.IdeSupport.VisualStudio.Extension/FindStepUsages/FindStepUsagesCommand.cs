@@ -63,7 +63,7 @@ internal sealed class FindStepUsagesCommand : Command
                 _logger.LogWarning(
                     "FindStepUsagesCommand: LSP server not yet initialized (service={ServiceState}, renderer={RendererState}).",
                     service is null ? "null" : "set", renderer is null ? "null" : "set");
-                await VsUtils.ShowStatusBarMessageAsync("Reqnroll: LSP server not yet initialized — open a .feature file to activate it.");
+                await VsUtils.ShowStatusBarMessageAsync("Reqnroll: LSP server not yet initialized — open a .feature file to activate it.", cancellationToken);
                 return;
             }
 
@@ -90,7 +90,7 @@ internal sealed class FindStepUsagesCommand : Command
             {
                 _logger.LogInformation(
                     "FindStepUsagesCommand: caret is not on a binding at {FileUri}:{LineNum} — nothing to show.", fileUri, lineNum);
-                await VsUtils.ShowStatusBarMessageAsync("Reqnroll: The caret is not on a step definition binding.");
+                await VsUtils.ShowStatusBarMessageAsync("Reqnroll: The caret is not on a step definition binding.", cancellationToken);
                 return;
             }
 
@@ -114,7 +114,7 @@ internal sealed class FindStepUsagesCommand : Command
         {
             // Say the request failed, rather than present it as an empty answer.
             _logger.LogWarning("FindStepUsagesCommand: request failed: {Reason}", reason);
-            await VsUtils.ShowStatusBarMessageAsync($"Reqnroll: Find Step Usages failed - {reason}.");
+            await VsUtils.ShowStatusBarMessageAsync($"Reqnroll: Find Step Usages failed - {reason}.", CancellationToken.None);
         }
         catch (Exception ex)
         {

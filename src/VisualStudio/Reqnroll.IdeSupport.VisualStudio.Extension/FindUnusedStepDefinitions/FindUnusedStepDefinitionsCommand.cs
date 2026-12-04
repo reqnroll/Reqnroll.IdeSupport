@@ -58,7 +58,7 @@ internal sealed class FindUnusedStepDefinitionsCommand : Command
                 _logger.LogWarning(
                     "FindUnusedStepDefinitionsCommand: LSP server not yet initialized (service={ServiceState}, renderer={RendererState}).",
                     service is null ? "null" : "set", renderer is null ? "null" : "set");
-                await VsUtils.ShowStatusBarMessageAsync("Reqnroll: LSP server not yet initialized — open a .feature file to activate it.");
+                await VsUtils.ShowStatusBarMessageAsync("Reqnroll: LSP server not yet initialized — open a .feature file to activate it.", cancellationToken);
                 return;
             }
 
@@ -79,7 +79,7 @@ internal sealed class FindUnusedStepDefinitionsCommand : Command
         {
             // Say the request failed, rather than present it as an empty answer.
             _logger.LogWarning("FindUnusedStepDefinitionsCommand: request failed: {Reason}", reason);
-            await VsUtils.ShowStatusBarMessageAsync($"Reqnroll: Find Unused Step Definitions failed - {reason}.");
+            await VsUtils.ShowStatusBarMessageAsync($"Reqnroll: Find Unused Step Definitions failed - {reason}.", CancellationToken.None);
         }
         catch (Exception ex)
         {
