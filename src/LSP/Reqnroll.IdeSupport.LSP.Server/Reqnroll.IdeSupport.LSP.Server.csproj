@@ -17,6 +17,25 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Reqnroll.IdeSupport.LSP.Core\Reqnroll.IdeSupport.LSP.Core.csproj" />
+    <!-- Restore-only reference to the connector. NuGet restore walks every ProjectReference, so
+         restoring this project (or any project that references it) also restores the connector
+         and the NetFX projects it references; without it, a restore of a single project leaves
+         the connector without obj\project.assets.json and the BuildConnector target below fails
+         with NETSDK1004. The metadata keeps the reference out of the build itself:
+         BuildReference=false - the BuildConnector target stays the only build of the connector
+                                (with its own global properties), so the reference neither
+                                builds it a second time nor asks its multi-targeted outer build
+                                for GetTargetPath (MSB4057).
+         ReferenceOutputAssembly=false - nothing from the connector is compiled against, and
+                                NuGet leaves it out of this project's dependency graph, so it
+                                does not flow to projects that reference this one.
+         SkipGetTargetFrameworkProperties=true - no nearest-TFM lookup against the connector.
+         Private=false        - nothing is copied to this project's output or publish folder. -->
+    <ProjectReference Include="..\Reqnroll.IdeSupport.LSP.Connector\Connector\Connector.csproj"
+                      BuildReference="false"
+                      ReferenceOutputAssembly="false"
+                      SkipGetTargetFrameworkProperties="true"
+                      Private="false" />
   </ItemGroup>
 
   <!-- Expose internal workspace/project mutators (Update, AddOrUpdateProject, RemoveProject)
@@ -36,9 +55,10 @@
   </ItemGroup>
 
   <!-- Build-order dependency on the multi-targeted connector.
-       ProjectReference cannot be used here because multi-targeted projects (.csproj with
-       <TargetFrameworks>) do not expose the "GetTargetPath" MSBuild target at the outer
-       build level, causing MSB4057 when the server (single-targeted) tries to reference them.
+       A building ProjectReference cannot be used here because multi-targeted projects (.csproj
+       with <TargetFrameworks>) do not expose the "GetTargetPath" MSBuild target at the outer
+       build level, causing MSB4057 when the server (single-targeted) tries to reference them
+       (the connector ProjectReference above is restore-only for that reason).
        An explicit MSBuild task call in a BeforeTargets="Build" target is the correct
        pattern: it triggers the connector's outer build, which dispatches each TFM inner
        build and runs CustomAfterBuild (which stages the connector outputs into this
