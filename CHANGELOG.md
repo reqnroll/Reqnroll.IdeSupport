@@ -25,6 +25,7 @@ an entry.
 - **Visual Studio:** The LSP inspector log is no longer written by default. Set the `REQNROLLVS_TRACE_SERVER` environment variable to `messages` to turn it on. (#1364 by @clrudolphi)
 - **VS Code:** Building a project no longer makes the extension reload the project once for every file the build writes under `bin/` or `obj/`. (#1234 by @clrudolphi)
 - **Rider:** The plugin now targets Rider 2026.3. If you are still on Rider 2026.2, keep the last plugin version built for it. (#1426 by @clrudolphi)
+- **Rider:** Usage statistics are now off by default. They are sent only when the `REQNROLL_TELEMETRY_ENABLED` environment variable is set to `1`. (#1239 by @clrudolphi)
 - **All IDEs:** Usage statistics are no longer sent for a solution or workspace that has no Reqnroll project, or for its projects that do not use Reqnroll. (#1247, #1331 by @clrudolphi)
 - **Visual Studio, Rider:** The anonymous id sent with usage statistics is now kept per machine, in `%LOCALAPPDATA%\Reqnroll` on Windows, instead of following you to other machines. (#1246 by @clrudolphi)
 
