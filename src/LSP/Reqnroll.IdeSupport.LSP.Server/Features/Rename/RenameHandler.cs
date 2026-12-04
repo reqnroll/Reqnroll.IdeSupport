@@ -39,8 +39,6 @@ public sealed class RenameHandler
     private readonly IIdeSupportLogger               _logger;
     private readonly IDocumentBufferService        _documentBuffer;
     private readonly RenameSessionManager          _sessionManager;
-    private readonly ICSharpFileTextCache          _csharpFileTextCache;
-    private readonly ICSharpBindingDiscoveryService _csharpDiscoveryService;
     private readonly ILanguageServerFacade         _languageServer;
     private readonly ClientIdeContext              _clientIdeContext;
     private readonly ILspTelemetryService?         _telemetryService;
@@ -75,8 +73,6 @@ public sealed class RenameHandler
         _logger          = logger;
         _documentBuffer  = documentBuffer;
         _sessionManager  = new RenameSessionManager();
-        _csharpFileTextCache = csharpFileTextCache;
-        _csharpDiscoveryService = csharpDiscoveryService;
         _languageServer  = languageServer;
         _clientIdeContext = clientIdeContext;
         _fileSystem      = fileSystem;

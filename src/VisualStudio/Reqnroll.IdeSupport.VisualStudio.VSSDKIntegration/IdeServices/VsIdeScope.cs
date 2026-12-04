@@ -163,21 +163,4 @@ public class VsIdeScope : IVsIdeScope
         projectScope.InitializeServices();
         return projectScope;
     }
-
-    private bool HasFeatureFiles(Project project)
-    {
-        ThreadHelper.ThrowIfNotOnUIThread();
-        try
-        {
-            if (!VsUtils.IsSolutionProject(project))
-                return false;
-            return VsUtils.GetPhysicalFileProjectItems(project)
-                .Any(pi => VsUtils.GetFilePath(pi).IsOfType(".feature"));
-        }
-        catch (Exception e)
-        {
-            Logger.LogDebugException(e);
-            return false;
-        }
-    }
 }

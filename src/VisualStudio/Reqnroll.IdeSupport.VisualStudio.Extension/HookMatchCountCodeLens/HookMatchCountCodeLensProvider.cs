@@ -45,19 +45,16 @@ internal sealed class HookMatchCountCodeLensProvider : ExtensionPart, ICodeLensP
 {
     private readonly StepCodeLensState _state;
     private readonly FindMatchingScenariosState _findMatchingScenariosState;
-    private readonly ILogger<HookMatchCountCodeLensProvider> _logger;
     private readonly ILoggerFactory _loggerFactory;
 
     /// <summary>Creates the provider over the shared runtime state holders.</summary>
     public HookMatchCountCodeLensProvider(
         StepCodeLensState                        state,
         FindMatchingScenariosState               findMatchingScenariosState,
-        ILogger<HookMatchCountCodeLensProvider>  logger,
         ILoggerFactory                            loggerFactory)
     {
         _state                      = state;
         _findMatchingScenariosState = findMatchingScenariosState;
-        _logger                     = logger;
         _loggerFactory              = loggerFactory;
     }
 

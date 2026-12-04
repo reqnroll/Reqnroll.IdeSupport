@@ -32,7 +32,6 @@ public class BindingImporter
     private readonly Dictionary<string, string> _sourceFiles;
     private readonly ReqnrollTagExpressionParser _tagExpressionParser = new();
     private readonly Dictionary<string, string> _typeNames;
-    private readonly IFileSystemForIDE _fileSystem;
     private readonly ISourceFileResolver _sourceFileResolver;
     private readonly HashSet<string> _unresolvedSourceFiles = new(StringComparer.OrdinalIgnoreCase);
 
@@ -49,7 +48,6 @@ public class BindingImporter
         _sourceFiles = sourceFiles;
         _typeNames = typeNames;
         _logger = logger;
-        _fileSystem = fileSystem;
         _sourceFileResolver = sourceFileResolver ?? new LocalOnlySourceFileResolver(fileSystem);
     }
 

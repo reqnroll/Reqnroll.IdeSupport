@@ -12,13 +12,11 @@ namespace Reqnroll.IdeSupport.VisualStudio.Wizards.VsIntegration;
 /// </summary>
 public class VsWizardDialogService : IWizardDialogService
 {
-    private readonly IVsUIShell _vsUiShell;
     private readonly ITelemetryService? _telemetryService;
 
     /// <summary>Creates the service, optionally wiring up telemetry for dialog link clicks.</summary>
-    public VsWizardDialogService(IVsUIShell vsUiShell, ITelemetryService? telemetryService = null)
+    public VsWizardDialogService(ITelemetryService? telemetryService = null)
     {
-        _vsUiShell = vsUiShell;
         _telemetryService = telemetryService;
     }
 
