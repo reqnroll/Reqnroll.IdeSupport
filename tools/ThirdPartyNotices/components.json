@@ -199,31 +199,20 @@
       "files": ["Microsoft.ApplicationInsights.dll"]
     },
     {
-      "name": "NuGet Visual Studio extensibility APIs",
-      "url": "https://github.com/NuGet/NuGet.Client",
-      "license": "Apache-2.0",
-      "copyright": ["(c) Microsoft Corporation. All rights reserved."],
-      "packages": ["nuget:NuGet.VisualStudio", "nuget:NuGet.VisualStudio.Contracts"],
-      "files": ["NuGet.VisualStudio.dll", "NuGet.VisualStudio.Contracts.dll"]
-    },
-    {
       "name": "Visual Studio Extensibility SDK",
       "url": "https://aka.ms/vsextensibility",
       "license": "LicenseRef-Microsoft-VisualStudio-AddOns",
       "copyright": ["(c) Microsoft Corporation. All rights reserved."],
-      "note": "Microsoft.VisualStudio.Extensibility, Microsoft.VisualStudio.ProjectSystem.Query and\nMicrosoft.VisualStudio.Linux.ConnectionManager.Store, in the Visual Studio extension only.",
+      "note": "Microsoft.VisualStudio.Extensibility, Microsoft.VisualStudio.Extensibility.Contracts and\nMicrosoft.VisualStudio.Extensibility.Framework, in the Visual Studio extension only.",
       "packages": [
         "nuget:Microsoft.VisualStudio.Extensibility",
         "nuget:Microsoft.VisualStudio.Extensibility.Contracts",
-        "nuget:Microsoft.VisualStudio.Extensibility.Editor.Contracts",
-        "nuget:Microsoft.VisualStudio.Extensibility.Framework",
-        "nuget:Microsoft.VisualStudio.ProjectSystem.Query",
-        "nuget:Microsoft.VisualStudio.Linux.ConnectionManager.Store"
+        "nuget:Microsoft.VisualStudio.Extensibility.Framework"
       ],
       "files": [
-        "Microsoft.VisualStudio.Extensibility*.dll",
-        "Microsoft.VisualStudio.ProjectSystem.Query.dll",
-        "Microsoft.VisualStudio.Linux.ConnectionManager.Store.dll"
+        "Microsoft.VisualStudio.Extensibility.dll",
+        "Microsoft.VisualStudio.Extensibility.Contracts.dll",
+        "Microsoft.VisualStudio.Extensibility.Framework.dll"
       ]
     },
     {
