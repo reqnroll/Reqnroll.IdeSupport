@@ -12,6 +12,12 @@ updates:
     directory: '/'
     schedule:
       interval: 'weekly'
+    ignore:
+      # The server's Gherkin parser and the Rider plugin's io.cucumber:gherkin
+      # (gradle entry below) must stay on the same version, so the editor and
+      # the server agree on the grammar and the dialect keywords. Move both by
+      # hand, together.
+      - dependency-name: 'Gherkin'
     groups:
       nuget-dependencies:
         patterns:
@@ -38,6 +44,11 @@ updates:
     directory: '/src/Rider'
     schedule:
       interval: 'weekly'
+    ignore:
+      # Must stay on the same version as the server's Gherkin NuGet package
+      # (nuget entry above), so the editor and the server agree on the grammar
+      # and the dialect keywords. Move both by hand, together.
+      - dependency-name: 'io.cucumber:gherkin'
     groups:
       gradle-dependencies:
         patterns:

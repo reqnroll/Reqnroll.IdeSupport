@@ -33,6 +33,7 @@ an entry.
 - **VS Code:** The extension states that it does not run in Restricted Mode, so for a folder you have not trusted the Extensions view shows it as disabled, with the reason. (#1232 by @clrudolphi)
 - **All IDEs:** Usage statistics are no longer sent for a solution or workspace that has no Reqnroll project, or for its projects that do not use Reqnroll. (#1247, #1331 by @clrudolphi)
 - **Visual Studio, Rider:** The anonymous id sent with usage statistics is now kept per machine, in `%LOCALAPPDATA%\Reqnroll` on Windows, instead of following you to other machines. (#1246 by @clrudolphi)
+- **Visual Studio:** New Reqnroll projects use Reqnroll 3.3.4, Microsoft.NET.Test.Sdk 18.12.0, MSTest 4.5.3, NUnit3TestAdapter 6.4.0 and TUnit 1.90.3. (#1515 by @clrudolphi)
 - **All IDEs:** The comment at the top of the test-outcome reporter files the extensions write into a test project's `obj` folder (`<Project>.csproj.reqnroll-ide.targets` and the generated reporter sources) no longer mentions an issue number. Existing files are updated the next time the project is loaded or built. (#1510 by @clrudolphi)
 
 ### Fixed
