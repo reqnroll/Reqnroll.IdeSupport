@@ -70,6 +70,9 @@ on:
       - '.github/workflows/ci.yml'
       - '.github/workflows/test-lsp.yml'
       - '.github/actions/setup-rider-gradle-env/**'
+      - 'THIRD-PARTY-NOTICES.txt'
+      - 'tools/ThirdPartyNotices.ps1'
+      - 'tools/ThirdPartyNotices/**'
   pull_request:
     paths:
       - 'src/Core/**'
@@ -85,6 +88,9 @@ on:
       - '.github/workflows/ci.yml'
       - '.github/workflows/test-lsp.yml'
       - '.github/actions/setup-rider-gradle-env/**'
+      - 'THIRD-PARTY-NOTICES.txt'
+      - 'tools/ThirdPartyNotices.ps1'
+      - 'tools/ThirdPartyNotices/**'
   workflow_dispatch:
     inputs:
       telemetry_env:
@@ -190,6 +196,9 @@ jobs:
               - 'tests/Reqnroll.SampleProjectGenerator.Core/**'
               - '.github/workflows/ci.yml'
               - '.github/workflows/test-lsp.yml'
+              - 'THIRD-PARTY-NOTICES.txt'
+              - 'tools/ThirdPartyNotices.ps1'
+              - 'tools/ThirdPartyNotices/**'
             vscode:
               - 'src/Core/**'
               - 'src/LSP/**'
@@ -197,6 +206,9 @@ jobs:
               - 'tests/Core/**'
               - '.github/workflows/ci.yml'
               - '.github/workflows/test-lsp.yml'
+              - 'THIRD-PARTY-NOTICES.txt'
+              - 'tools/ThirdPartyNotices.ps1'
+              - 'tools/ThirdPartyNotices/**'
             rider:
               - 'src/Core/**'
               - 'src/LSP/**'
@@ -205,6 +217,9 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/workflows/test-lsp.yml'
               - '.github/actions/setup-rider-gradle-env/**'
+              - 'THIRD-PARTY-NOTICES.txt'
+              - 'tools/ThirdPartyNotices.ps1'
+              - 'tools/ThirdPartyNotices/**'
             # Whether the LSP layer test-lsp.yml builds/tests actually changed. Drives
             # the lsp job's skip-tests input: false here means re-running
             # unit-test-lsp/spec-test-lsp would just re-validate unchanged code, so
@@ -312,6 +327,14 @@ jobs:
             exit 1
           }
           Write-Host "VSIX Identity Version: $actual"
+
+      # The VSIX must carry THIRD-PARTY-NOTICES.txt, and every third-party binary in it (the extension's
+      # own dependencies, the LSP server and its .NET runtime) must have a notice in it.
+      - name: Check third-party notices
+        shell: pwsh
+        run: |
+          $vsix = Get-Item "src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/bin/${{ env.CONFIGURATION }}/net481/*.vsix"
+          ./tools/ThirdPartyNotices.ps1 Check -Package $vsix.FullName -NoticesEntry THIRD-PARTY-NOTICES.txt
 
       # The VSIX tooling names the file after the project; stage a copy under the consolidated
       # package name (issue #911) so the artifact carries it.
@@ -595,6 +618,17 @@ jobs:
           echo "VSIX version: $actual"
         working-directory: ${{ env.VSCODE_DIR }}
 
+      # The .vsix must carry THIRD-PARTY-NOTICES.txt (copied in by vscode:prepublish), and it must cover
+      # every third-party binary in it (the LSP server for each RID and its .NET runtime) and every npm
+      # package esbuild bundles into out/extension.js.
+      - name: Check third-party notices
+        shell: pwsh
+        run: >-
+          ./tools/ThirdPartyNotices.ps1 Check
+          -Package "${{ env.VSCODE_DIR }}/Reqnroll.IdeSupport.VSCode.${{ needs.changes.outputs.build_version }}.vsix"
+          -NoticesEntry extension/THIRD-PARTY-NOTICES.txt
+          -NpmLock "${{ env.VSCODE_DIR }}/package-lock.json"
+
       - name: Upload VSIX artifact
         uses: actions/upload-artifact@v7
         with:
@@ -861,6 +895,14 @@ jobs:
             exit 1
           fi
         working-directory: ${{ env.RIDER_DIR }}
+
+      # The plugin zip must carry THIRD-PARTY-NOTICES.txt, and it must cover every third-party binary in
+      # it (the jars in lib/, the LSP server for each RID and its .NET runtime).
+      - name: Check third-party notices
+        shell: pwsh
+        run: |
+          $zip = Get-Item "${{ env.RIDER_DIR }}/build/distributions/*.zip"
+          ./tools/ThirdPartyNotices.ps1 Check -Package $zip.FullName -NoticesEntry reqnroll-ide-support-rider/THIRD-PARTY-NOTICES.txt
 
       - name: Verify plugin
         run: >-

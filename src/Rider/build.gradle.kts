@@ -501,6 +501,12 @@ tasks.withType<PrepareSandboxTask>().configureEach {
         }
     }
 
+    // Licences of the third-party components the plugin bundles (the jars in lib/, the LSP server and
+    // its .NET runtime), made by tools/ThirdPartyNotices.ps1. CI checks the built zip against it.
+    from(File(repoRoot, "THIRD-PARTY-NOTICES.txt")) {
+        into(project.name)
+    }
+
     val externalMtpDir = externalMtpReporterBuildDir
     if (externalMtpDir == null) {
         dependsOn(publishMtpReporter)
