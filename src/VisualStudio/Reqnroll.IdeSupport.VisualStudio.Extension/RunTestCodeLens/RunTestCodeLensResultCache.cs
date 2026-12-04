@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Threading;
+using Reqnroll.IdeSupport.Common.ProjectSystem;
 using Reqnroll.IdeSupport.VisualStudio.RunTestCodeLens;
 using Reqnroll.IdeSupport.VisualStudio.Utilities;
 
@@ -70,7 +71,31 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.RunTestCodeLens;
 internal sealed class RunTestCodeLensResultCache
 {
     /// <summary>One line's worth of shared computation — keyed by file plus line, not file alone.</summary>
-    internal readonly record struct Key(string FileUri, int Line);
+    /// <remarks>
+    /// Compares the file by its <see cref="FileKey"/>, so every spelling of one file's URI names one key
+    /// and <see cref="InvalidateFile"/> drops its lines whichever spelling it is given.
+    /// </remarks>
+    internal readonly record struct Key(string FileUri, int Line)
+    {
+        /// <summary>The document URI, as supplied.</summary>
+        /// <remarks>Get-only, so a <c>with</c> expression cannot change it out from under <see cref="FileKey"/>.</remarks>
+        public string FileUri { get; } = FileUri;
+
+        /// <summary>The <see cref="Common.ProjectSystem.FileKey"/> of <see cref="FileUri"/>, built once at construction.</summary>
+        public FileKey FileKey { get; } = FileKey.FromUri(FileUri);
+
+        /// <summary>Compares the files by <see cref="FileKey"/> and the lines exactly.</summary>
+        public bool Equals(Key other) => FileKey.Equals(other.FileKey) && Line == other.Line;
+
+        /// <summary>Hashes consistently with <see cref="Equals(Key)"/>.</summary>
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                return FileKey.GetHashCode() * 397 ^ Line;
+            }
+        }
+    }
 
     private sealed class Entry
     {
@@ -204,7 +229,8 @@ internal sealed class RunTestCodeLensResultCache
     /// <summary>Drops every cached/in-flight result for every line of <paramref name="fileUri"/>, cancelling each computation.</summary>
     public void InvalidateFile(string fileUri)
     {
-        foreach (var key in _entries.Keys.Where(k => k.FileUri == fileUri).ToList())
+        var fileKey = FileKey.FromUri(fileUri);
+        foreach (var key in _entries.Keys.Where(k => k.FileKey == fileKey).ToList())
             InvalidateKey(key);
     }
 

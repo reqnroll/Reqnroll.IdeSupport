@@ -136,6 +136,31 @@ public class RunTestCodeLensResultCacheTests
     }
 
     [Fact]
+    public async Task Two_spellings_of_one_files_uri_share_one_result()
+    {
+        var resolver = new CountingResolver();
+        var sut = CreateSut(resolver);
+
+        await sut.GetTargetsAsync("file:///C:/proj/Test.feature", 3, CancellationToken.None);
+        await sut.GetTargetsAsync("file:///c%3A/proj/test.feature", 3, CancellationToken.None);
+
+        resolver.CallCount.Should().Be(1, "both URIs name the same file and line");
+    }
+
+    [Fact]
+    public async Task InvalidateFile_drops_the_files_lines_whichever_spelling_of_its_uri_it_is_given()
+    {
+        var resolver = new CountingResolver();
+        var sut = CreateSut(resolver);
+
+        await sut.GetTargetsAsync("file:///C:/proj/Test.feature", 3, CancellationToken.None);
+        sut.InvalidateFile("file:///c%3A/proj/test.feature");
+        await sut.GetTargetsAsync("file:///C:/proj/Test.feature", 3, CancellationToken.None);
+
+        resolver.CallCount.Should().Be(2, "the invalidation names the same file under another spelling");
+    }
+
+    [Fact]
     public async Task One_callers_cancellation_does_not_abort_the_shared_computation_for_other_waiters()
     {
         // Regression coverage for the core correctness requirement: the shared computation must run
