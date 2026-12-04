@@ -80,6 +80,46 @@ public class TelemetryScrubberTests
     }
 
     [Fact]
+    public void ScrubMessage_keeps_a_result_of_exactly_the_maximum_length_whole()
+    {
+        // The raw message is longer than the cap; only the scrubbed result is exactly at it.
+        const string prefix = "Could not load ";
+        const string suffix = " from <path>";
+        var filler = new string('x', TelemetryScrubber.MaxMessageLength - prefix.Length - suffix.Length);
+        var expected = prefix + filler + suffix;
+
+        var scrubbed = TelemetryScrubber.ScrubMessage(prefix + filler + @" from C:\Users\alice\Acme.Steps.dll");
+
+        scrubbed.Should().Be(expected);
+        scrubbed!.Length.Should().Be(TelemetryScrubber.MaxMessageLength);
+    }
+
+    [Fact]
+    public void ScrubMessage_ignores_text_past_the_input_cap()
+    {
+        // The first path runs right up to the input cap, so the second path lies wholly past it: the
+        // message is cut before scrubbing, and nothing past the cut reaches the result.
+        const string firstPath = @"C:\Users\alice\";
+        var inputCap = 4 * TelemetryScrubber.MaxMessageLength;
+        var message = firstPath + new string('a', inputCap - firstPath.Length) + " /home/bob/secret.feature";
+
+        TelemetryScrubber.ScrubMessage(message).Should().Be("<path>");
+    }
+
+    [Fact]
+    public void ScrubMessage_scrubs_a_message_of_exactly_the_input_cap_to_its_last_character()
+    {
+        // The closing quote is the last character allowed in; cutting it off would leave the quoted text unredacted.
+        const string firstPath = @"C:\Users\alice\";
+        const string quoted = " 'Acme payroll secret'";
+        var inputCap = 4 * TelemetryScrubber.MaxMessageLength;
+        var message = firstPath + new string('a', inputCap - firstPath.Length - quoted.Length) + quoted;
+        message.Length.Should().Be(inputCap);
+
+        TelemetryScrubber.ScrubMessage(message).Should().Be("<path> <text>");
+    }
+
+    [Fact]
     public void ScrubMessage_is_idempotent()
     {
         var once = TelemetryScrubber.ScrubMessage("Could not load 'Acme.X' from C:\\Users\\alice\\x.dll");
@@ -105,5 +145,26 @@ public class TelemetryScrubberTests
         scrubbed["Operation"].Should().Be("textDocument/definition");
         scrubbed["Count"].Should().Be(3);
         props["Message"].Should().Be("Bad 'Acme.Step'", "the input dictionary is never mutated");
+    }
+
+    [Fact]
+    public void ScrubProperties_scrubs_every_free_text_property_when_all_are_present()
+    {
+        // Each property is scrubbed into the same copy, so scrubbing a later one must not bring back
+        // the raw value of an earlier one.
+        var props = new Dictionary<string, object?>
+        {
+            ["ErrorMessage"] = @"Could not read C:\Users\alice\Payroll.feature",
+            ["Message"] = "Step 'Acme pays bob' failed in /home/bob/work/Steps.cs",
+            [TelemetryScrubber.StackFramesKey] = @"Acme.Steps.Pay at C:\Users\carol\src\Steps.cs",
+        };
+
+        var scrubbed = TelemetryScrubber.ScrubProperties(props);
+
+        scrubbed["ErrorMessage"].Should().Be("Could not read <path>");
+        scrubbed["Message"].Should().Be("Step <text> failed in <path>");
+        scrubbed[TelemetryScrubber.StackFramesKey].Should().Be("Acme.Steps.Pay at <path>");
+        foreach (var value in scrubbed.Values)
+            value.Should().BeOfType<string>().Which.Should().NotContainAny("alice", "bob", "carol", "Payroll", "Users", "home");
     }
 }
