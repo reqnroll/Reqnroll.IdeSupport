@@ -4,14 +4,11 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 
 /**
- * Probes whether `files.watcherExclude` suppresses
- * delivery of events from the exact `vscode.workspace.createFileSystemWatcher(new
- * vscode.RelativePattern(outputDir, '*.dll'))` construction `ProjectManager.watchProjectOutputPath`
- * uses (projectManager.ts:330-332)? Mirrors that construction against a throwaway bin/ directory
- * under the open workspace, toggling the exclude on and off via the *user* (Global) settings scope
- * — that's the scope the "common workspace/user default" concern actually refers to, and
- * it writes to the isolated `.vscode-test/user-data` profile rather than the repo's own
- * `.vscode/settings.json`.
+ * Checks that a `vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(outputDir,
+ * '*.dll'))` watcher over a throwaway bin/ directory under the open workspace delivers a create
+ * event when `files.watcherExclude` does not cover bin/. The exclude is set in the *user* (Global)
+ * settings scope, which writes to the isolated `.vscode-test/user-data` profile rather than the
+ * repo's own `.vscode/settings.json`.
  *
  * Skipped on CI: real OS-level file-watch delivery for a freshly created nested directory does
  * not appear to work at all (not just slowly) inside this repo's `xvfb-run` + headless-Electron
@@ -22,7 +19,7 @@ import * as vscode from 'vscode';
  */
 const suiteFn = process.env.CI ? suite.skip : suite;
 
-suiteFn('files.watcherExclude vs RelativePattern watcher (issue #31 / Q9)', function () {
+suiteFn('files.watcherExclude vs RelativePattern watcher', function () {
   this.timeout(30_000);
 
   const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
@@ -87,27 +84,5 @@ suiteFn('files.watcherExclude vs RelativePattern watcher (issue #31 / Q9)', func
     const fired = await waitForWatcherEvent(outputDir, path.join(outputDir, 'App.dll'));
 
     assert.strictEqual(fired, true, 'Expected the watcher to fire when bin/ is not excluded');
-  });
-
-  test('diagnostic: default files.watcherExclude value (unmodified)', () => {
-    const inspected = vscode.workspace.getConfiguration().inspect('files.watcherExclude');
-    console.log(
-      `[Q9 DEFAULT] files.watcherExclude defaultValue=${JSON.stringify(inspected?.defaultValue)}`,
-    );
-  });
-
-  test('Q9: watcher behavior when files.watcherExclude excludes **/bin/**', async () => {
-    await vscode.workspace
-      .getConfiguration()
-      .update('files.watcherExclude', { '**/bin/**': true }, vscode.ConfigurationTarget.Global);
-    await new Promise((resolve) => setTimeout(resolve, 500)); // let the exclude change settle
-
-    const outputDir = path.join(testRoot, 'with-exclude', 'bin', 'Debug', 'net8.0');
-    const fired = await waitForWatcherEvent(outputDir, path.join(outputDir, 'App.dll'));
-
-    console.log(
-      `[Q9 RESULT] RelativePattern(outputDir, '*.dll') watcher under ` +
-        `files.watcherExclude('**/bin/**': true): fired=${fired}`,
-    );
   });
 });
