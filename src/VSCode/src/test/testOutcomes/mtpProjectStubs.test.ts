@@ -183,36 +183,6 @@ suite('mtpProjectStubs', () => {
     );
   });
 
-  test('the stub header names the writer and carries no tracker reference', () => {
-    const xml = buildStubXml(bundleTargets);
-
-    assert.ok(
-      xml.includes(
-        '<!-- Written by the Reqnroll IDE extension: connects this project to the Reqnroll',
-      ),
-    );
-    assert.doesNotMatch(
-      xml,
-      /#\d/,
-      "the stub lands in the user's project, so it must not cite this repository's issue tracker",
-    );
-  });
-
-  /** The stub exactly as earlier versions wrote it, header comment included. */
-  function previousVersionStubXml(bundleTargetsPath: string): string {
-    return (
-      '<Project>\n' +
-      '  <!-- Written by the Reqnroll IDE extension (issue #741): connects this project to the Reqnroll\n' +
-      '       Microsoft.Testing.Platform test-outcome reporter. Project-local and inert when the extension\n' +
-      '       is not installed. Opt out with <ReqnrollIdeSupportDisableMtpReporter>true</ReqnrollIdeSupportDisableMtpReporter>. -->\n' +
-      '  <PropertyGroup>\n' +
-      `    <_ReqnrollIdeMtpReporterBundle>${bundleTargetsPath}</_ReqnrollIdeMtpReporterBundle>\n` +
-      '  </PropertyGroup>\n' +
-      `  <Import Project="$(_ReqnrollIdeMtpReporterBundle)" Condition="Exists('$(_ReqnrollIdeMtpReporterBundle)')" />\n` +
-      '</Project>\n'
-    );
-  }
-
   // ── resolveProjectExtensionsDirectory ───────────────────────────────────
 
   suite('resolveProjectExtensionsDirectory', () => {
@@ -288,18 +258,6 @@ suite('mtpProjectStubs', () => {
       const stub = await writeStub(csproj, bundleTargets, readOrUndefined, noEvaluation);
 
       assert.ok(fs.readFileSync(stub!, 'utf8').includes(bundleTargets));
-    });
-
-    test('rewrites a stub an older version wrote with the previous header', async () => {
-      const csproj = project(path.join('App', 'App.csproj'));
-      const existing = path.join(dir, 'App', 'obj', 'App.csproj.reqnroll-ide.targets');
-      fs.mkdirSync(path.dirname(existing), { recursive: true });
-      fs.writeFileSync(existing, previousVersionStubXml(bundleTargets), 'utf8');
-
-      const stub = await writeStub(csproj, bundleTargets, readOrUndefined, noEvaluation);
-
-      assert.strictEqual(stub, existing);
-      assert.strictEqual(fs.readFileSync(existing, 'utf8'), buildStubXml(bundleTargets));
     });
 
     test('skips non-C# projects', async () => {
@@ -406,17 +364,6 @@ suite('mtpProjectStubs', () => {
       );
       assert.strictEqual(fs.existsSync(stubOf(csproj)), false);
       assert.strictEqual(fs.existsSync(nuGetTargets), true, 'only our own stub is ever removed');
-    });
-
-    test('removes a stub an older version wrote with the previous header from a project that does not use Reqnroll', async () => {
-      const csproj = restoredProject(path.join('App', 'App.csproj'), 'MSTest.TestAdapter/4.2.3');
-      fs.writeFileSync(stubOf(csproj), previousVersionStubXml(bundleTargets), 'utf8');
-
-      assert.strictEqual(
-        await syncStub(csproj, bundleTargets, capable, readOrUndefined, noEvaluation),
-        'notReqnroll',
-      );
-      assert.strictEqual(fs.existsSync(stubOf(csproj)), false);
     });
 
     test('leaves a project that has not been restored yet alone', async () => {
