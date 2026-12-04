@@ -55,7 +55,7 @@ public class VsProjectScope : IProjectScope
     /// <summary>The project's full file path.</summary>
     public string ProjectFullName { get; }
     /// <summary>The project's default namespace, or <see langword="null"/> if it could not be resolved.</summary>
-    public string DefaultNamespace { get { ThreadHelper.ThrowIfNotOnUIThread(); return GetDefaultNamespace(); } }
+    public string DefaultNamespace { get { ThreadHelper.ThrowIfNotOnUIThread(); return VsUtils.GetDefaultNamespace(_project); } }
 
     /// <summary>The IDE scope that owns this project scope.</summary>
     public IIdeScope IdeScope { get; }
@@ -101,19 +101,6 @@ public class VsProjectScope : IProjectScope
     {
         foreach (var disposableProperty in Properties.Values.OfType<IDisposable>())
             disposableProperty.Dispose();
-    }
-
-    private string GetDefaultNamespace()
-    {
-        ThreadHelper.ThrowIfNotOnUIThread();
-        try
-        {
-            return _project.Properties.Item("DefaultNamespace")?.Value as string;
-        }
-        catch (Exception)
-        {
-            return null;
-        }
     }
 
     private NuGetPackageReference[] GetPackageReferences()

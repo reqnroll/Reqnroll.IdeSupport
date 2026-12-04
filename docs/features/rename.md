@@ -240,7 +240,9 @@ text as step text. It keeps the anchors and the source of every unedited segment
 **C# attribute resolution.** At rename time the handler reads the `.cs` file (document buffer if open, else disk), parses it
 through the shared syntax-tree cache, finds the method matching the registry's recorded location, walks its attributes to the
 one whose expression matches, and extracts the literal's span, kind (regular versus verbatim/raw, deciding escaping) and raw
-text. This is fast (single file, typically under 50 ms) and always reflects what the user sees, including unsaved edits.
+text. A raw literal (`"""..."""`) keeps its delimiters and indentation and its content is written unescaped; when the new
+text cannot be written raw (a line break, a quote run as long as the delimiter, or a single-line literal starting or ending
+with a quote) a regular literal with the same value is written instead. This is fast (single file, typically under 50 ms) and always reflects what the user sees, including unsaved edits.
 
 **Edit shape.** `WorkspaceEditBuilder` reads the client's `workspace.workspaceEdit` capabilities once per rename and emits an
 annotated `DocumentChanges` edit when the client advertises both `documentChanges` and `changeAnnotationSupport` (VS Code), else
