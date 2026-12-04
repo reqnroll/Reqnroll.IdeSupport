@@ -68,19 +68,30 @@ public class BindingImporter
     /// rather than calling <see cref="TryGetAttributeSourceLine(string,string,ScenarioBlock,IFileSystemForIDE)"/>
     /// (which parses the file itself) per step definition.
     /// Returns null when the file cannot be read or parsed.</summary>
-    public static SyntaxNode TryParseSourceFile(string sourceFilePath, IFileSystemForIDE fileSystem)
+    /// <param name="sourceFilePath">The C# source file to parse.</param>
+    /// <param name="fileSystem">The file system to read it from.</param>
+    /// <param name="logger">
+    /// Receives a verbose line with the reason when the file cannot be read or parsed. The caller
+    /// decides how loudly to report the missing result; this records why it is missing.
+    /// </param>
+    public static SyntaxNode TryParseSourceFile(string sourceFilePath, IFileSystemForIDE fileSystem,
+        IIdeSupportLogger logger = null)
     {
         try
         {
             if (!fileSystem.File.Exists(sourceFilePath))
+            {
+                logger?.LogVerbose($"Binding source file '{sourceFilePath}' does not exist; it cannot be parsed.");
                 return null;
+            }
 
             var sourceText = fileSystem.File.ReadAllText(sourceFilePath);
             var syntaxTree = CSharpSyntaxTree.ParseText(sourceText, new CSharpParseOptions(kind: SourceCodeKind.Regular));
             return syntaxTree.GetRoot();
         }
-        catch
+        catch (Exception ex)
         {
+            logger?.LogDebugException(ex, $"Could not read or parse binding source file '{sourceFilePath}'.");
             return null;
         }
     }
