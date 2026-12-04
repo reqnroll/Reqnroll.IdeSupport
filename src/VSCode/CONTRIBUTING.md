@@ -25,15 +25,16 @@
 src/VSCode/               ← this directory (TypeScript extension)
   src/
     extension.ts          ← entry point (activate / deactivate)
-    projectManager.ts     ← reqnroll/projectLoaded notifications
-    msbuildEvaluator.ts   ← dotnet msbuild property evaluation
-    lspInspectorLogger.ts ← optional JSON-RPC file logger
+    lsp/
+      projectManager.ts     ← reqnroll/projectLoaded notifications
+      msbuildEvaluator.ts   ← dotnet msbuild property evaluation
+      lspInspectorLogger.ts ← optional JSON-RPC file logger
     statusBar.ts          ← LSP server status bar item
     testOutcomes/         ← LSP-server outcome pipeline VS Code leg (#700/#702, opt-in)
     test/                 ← Mocha suite (runs in an Extension Development Host)
   syntaxes/               ← TextMate grammar (.tmLanguage.json)
   scripts/
-    publish-server.sh      ← publishes the LSP server for all RIDs
+    publish-server.sh      ← publishes the LSP server for one RID (default win-x64)
     publish-testlogger.sh  ← publishes the bundled TestLogger (no RID needed)
     publish-mtpreporter.sh ← publishes the bundled TestReporter.MTP (no RID needed)
     build-vsix.sh          ← packages the .vsix
@@ -65,7 +66,9 @@ cd src/VSCode
 npm run build:server
 ```
 
-This runs `scripts/publish-server.sh`, which publishes the server for your host platform into `src/VSCode/server/<rid>/`.
+This runs `scripts/publish-server.sh`, which publishes the server for `win-x64` into
+`src/VSCode/server/win-x64/`. On another platform pass its RID, e.g.
+`npm run build:server -- linux-x64` or `npm run build:server -- osx-arm64`.
 
 ### 1b. Build the TestLogger (opt-in feature, LSP-server outcome pipeline #700/#702)
 
@@ -159,14 +162,21 @@ npm run format:check    # check only (used in CI)
 
 `npm ci`/`npm install` also installs a repo-root git `pre-commit` hook (via `husky` +
 `lint-staged`, configured under `lint-staged` in `package.json`) that runs `prettier --write` on
-staged `.ts` files automatically. This exists because `npm run format:check` is unreliable to
-eyeball on a Windows checkout: `.gitattributes`' `text=auto` normalizes `.ts` files to CRLF in
-the working copy, so `prettier --check` flags essentially every file (touched or not) with a
-false positive from the line-ending conversion alone — real violations get lost in that noise.
-The hook sidesteps it entirely: `prettier --write` always normalizes to LF on disk before
-staging, regardless of what the working copy had, so a real formatting issue can't slip through
-to CI the way it otherwise can on Windows. If you ever need to skip it (e.g. a WIP commit),
-`HUSKY=0 git commit ...` disables it for that one command.
+staged `.ts` files automatically, so a formatting issue is fixed before it reaches CI. If you
+ever need to skip it (e.g. a WIP commit), `HUSKY=0 git commit ...` disables it for that one
+command.
+
+`.prettierrc` sets `"endOfLine": "lf"`, so `.gitattributes` checks out `src/VSCode/**/*.ts` with
+LF on every platform, whatever `core.autocrlf` says. Without that rule, Git for Windows' default
+`core.autocrlf=true` would give CRLF working copies and `npm run format:check` would flag every
+file. A clone made before that rule was added keeps its CRLF files until they are checked out
+again. To refresh them, run this from the repo root. It overwrites the files under
+`src/VSCode/src`, so commit or stash any changes there first:
+
+```sh
+git rm -r --cached -q src/VSCode/src
+git restore --source=HEAD --staged --worktree src/VSCode/src
+```
 
 ### 7. Packaging
 
@@ -175,7 +185,9 @@ cd src/VSCode
 npm run build:vsix
 ```
 
-This publishes the server for all six RIDs and packages the `.vsix` in one step. Requires Docker or cross-compilation support for non-host RIDs.
+This publishes the server for one RID (`win-x64` unless you pass another, e.g.
+`npm run build:vsix -- linux-x64`) and packages the `.vsix` in one step. The `.vsix` CI builds
+bundles all six RIDs (see [CI](#ci)).
 
 The bundled LSP server is published `Release` by default (`publish-server.sh`'s configuration
 argument defaults to `Release`) — quiet logging unless `reqnroll.trace.server` is raised, as
@@ -238,7 +250,7 @@ wire-level trace and the server's log verbosity are driven by two separate setti
 
 - The wire-level trace (`InitializeParams.Trace` at startup, `$/setTrace` on later changes) is
   handled entirely by `vscode-languageclient` itself, via the `LogOutputChannel` returned from
-  `createTraceChannel()` (`src/lspInspectorLogger.ts`) — `reqnroll.trace.server` `off` maps to
+  `createTraceChannel()` (`src/lsp/lspInspectorLogger.ts`) — `reqnroll.trace.server` `off` maps to
   `vscode.LogLevel.Off` (client sends `trace: "off"`), anything else to `vscode.LogLevel.Trace`
   (client sends `trace: "messages"`/`"verbose"` matching the setting). No `--trace` CLI flag is
   involved.
