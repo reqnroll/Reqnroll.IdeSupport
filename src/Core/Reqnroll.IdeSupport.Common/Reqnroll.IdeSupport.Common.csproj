@@ -23,6 +23,7 @@
   </ItemGroup>
     
   <ItemGroup>
+    <!-- Same version as LSP.Core and as io.cucumber:gherkin in src/Rider/build.gradle.kts; Dependabot ignores both. -->
     <PackageReference Include="Gherkin" Version="39.1.0" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="9.0.0" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
