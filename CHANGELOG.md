@@ -15,6 +15,9 @@ an entry.
 
 - **Visual Studio:** Go to Step Definition and Go to Hooks now open a step definition or hook from a referenced binding assembly whose source is not on this machine (a DLL or NuGet package named in `reqnroll.json`), using Visual Studio's own Source Link, embedded source or decompilation. (#1402 by @clrudolphi)
 - **VS Code:** Breakpoints can be set on steps in `.feature` files. When you debug a test with the C# debugger, it stops at the step, and Step Into goes to the step definition. (#453 by @clrudolphi)
+- **Rider:** Breakpoints can be set on steps in `.feature` files. When you debug a test, Rider stops at the step, and Step Into (F7) goes to the step definition instead of stepping over the step. (#1335 by @clrudolphi)
+- **Rider:** Scenarios in `.feature` files get Rider's own test gutter marks, with its Run/Debug menu and pass/fail icons, and failed steps are marked after a run started from Rider's Unit Tests window or gutter. The Run lens is hidden where a gutter mark is shown, except on `Rule` lines. (#1340 by @clrudolphi)
+- **Rider:** `.feature` files are coloured as soon as they open, before the language server is ready, and get comment/uncomment and spellchecking. (#1335 by @clrudolphi)
 - **All IDEs:** The "Define step(s)" quick fix can now copy the generated step definitions to the clipboard instead of creating or changing a file. (#1400 by @clrudolphi)
 - **All IDEs:** Formatting can keep repeated step keywords as written (a second `Given` is no longer changed to `And`): set `gherkin_normalize_repeated_keywords = false` in `.editorconfig`. (#1314 by @clrudolphi)
 - **VS Code, Rider:** The Marketplace pages show what changed in each release (the Changelog tab in VS Code, "What's New" for Rider). (#1255 by @clrudolphi)
@@ -25,6 +28,8 @@ an entry.
 - **Visual Studio:** The LSP inspector log is no longer written by default. Set the `REQNROLLVS_TRACE_SERVER` environment variable to `messages` to turn it on. (#1364 by @clrudolphi)
 - **VS Code:** Building a project no longer makes the extension reload the project once for every file the build writes under `bin/` or `obj/`. (#1234 by @clrudolphi)
 - **Rider:** The plugin now targets Rider 2026.3. If you are still on Rider 2026.2, keep the last plugin version built for it. (#1426 by @clrudolphi)
+- **Rider:** The language server restarts by itself after a crash, instead of leaving Reqnroll stopped until you click Restart. (#1290 by @clrudolphi)
+- **VS Code:** The extension states that it does not run in Restricted Mode, so for a folder you have not trusted the Extensions view shows it as disabled, with the reason. (#1232 by @clrudolphi)
 - **All IDEs:** Usage statistics are no longer sent for a solution or workspace that has no Reqnroll project, or for its projects that do not use Reqnroll. (#1247, #1331 by @clrudolphi)
 - **Visual Studio, Rider:** The anonymous id sent with usage statistics is now kept per machine, in `%LOCALAPPDATA%\Reqnroll` on Windows, instead of following you to other machines. (#1246 by @clrudolphi)
 
@@ -64,12 +69,17 @@ an entry.
 - **Rider:** Hook lenses appear on the first `.feature` file opened, and clicking a lens after editing lines above it navigates to the right place. (#1334 by @clrudolphi)
 - **Rider:** A project is no longer sent to the language server twice, or skipped, when a solution loads. (#988 by @clrudolphi)
 - **Rider:** Loading a solution skips `node_modules` and `.git` folders and carries on when one project fails. (#993 by @clrudolphi)
+- **Visual Studio:** The Run CodeLens on a scenario added before the first build shows "Run Scenario" after the build, instead of staying blank until a test outcome changed. (#1252 by @clrudolphi)
+- **VS Code:** Rename Step says "lookup failed" with the reason when the language server request fails, instead of acting as if there were no step there, and CodeLens retries a request the server rejected because the file was still changing. (#1185 by @clrudolphi)
+- **All IDEs:** The usage counts over step definitions update after a closed `.feature` file changes, for example after Rename Step, instead of keeping the old counts. (#1359 by @clrudolphi)
+- **All IDEs:** Optional text in a Cucumber expression, such as the `(s)` in `I have {int} cucumber(s)`, is treated as fixed text and not as a parameter when steps are matched and renamed. (#1228 by @clrudolphi)
+- **All IDEs:** Completion no longer fails when the editor asks for it at a position past the end of the line. (#1227 by @clrudolphi)
+- **All IDEs:** A step definition that matches a step in more than one context (for example a `Background` step used by scenarios with different tags) is listed once, not once per context. (#1421 by @clrudolphi)
 
 ## [2026.2] - 2026-10-25
 
 ### Changed
 
-- **Rider:** The language server restarts by itself after a crash, instead of leaving Reqnroll stopped until you click Restart. (#1290 by @clrudolphi)
 - **Rider:** The Run Test and Run Scenarios lenses save unsaved changes before running, so a run no longer uses the old file content. (#1147 by @clrudolphi)
 
 ### Fixed
