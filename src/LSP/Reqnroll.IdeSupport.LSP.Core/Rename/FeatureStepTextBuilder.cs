@@ -151,10 +151,11 @@ public static class FeatureStepTextBuilder
     /// <paramref name="stepText"/> and injects them into the parameter slots of
     /// <paramref name="newExpression"/>, via <see cref="StepExpressionParameters.ReplaceSlotsWithValues"/>
     /// — the same slot model <see cref="TryBuildViaOutlinePlaceholders"/> uses, rather than a
-    /// second, independent scan for slot boundaries. For a regex, static text with no literal
+    /// second, independent scan for slot boundaries. An optional group that did not take part in
+    /// the match fills its slot with an empty value. For a regex, static text with no literal
     /// form that the rename left as it was in <paramref name="oldExpression"/> takes the step's own
-    /// text for it. Returns <c>null</c> when the regex is absent, does not match, or yields no
-    /// captures, or when the new static text has no step text, so the caller can try another
+    /// text for it. Returns <c>null</c> when the regex is absent, does not match, or has no
+    /// parameter slots, or when the new static text has no step text, so the caller can try another
     /// strategy.
     /// </summary>
     private static string? TryBuildViaRegex(string newExpression, string? oldExpression, Regex? regex, string stepText)
@@ -166,28 +167,19 @@ public static class FeatureStepTextBuilder
         if (!match.Success || match.Groups.Count <= 1)
             return null;
 
-        // Only outermost groups correspond to parameter slots; a group nested inside another
-        // captured group would otherwise add an extra value and shift every later one.
-        var capturedGroups = new List<Group>();
-        Group? outer = null;
-        for (int i = 1; i < match.Groups.Count; i++)
-        {
-            var group = match.Groups[i];
-            if (!group.Success)
-                continue;
-            if (outer != null && group.Index >= outer.Index && group.Index + group.Length <= outer.Index + outer.Length)
-                continue;
-            outer = group;
-            capturedGroups.Add(group);
-        }
-
-        if (capturedGroups.Count == 0)
+        var slotGroupNumbers = SlotGroupNumbers(regex);
+        if (slotGroupNumbers == null || slotGroupNumbers.Count == 0)
             return null;
+
+        // Every slot gets a value, even when its group did not take part in the match; skipping
+        // it would move every later value one slot to the left.
+        var slotGroups = slotGroupNumbers.ConvertAll(n => match.Groups[n]);
+        var capturedValues = slotGroups.ConvertAll(g => g.Success ? g.Value : string.Empty);
 
         var result = ComposeStepText(
             newExpression,
-            capturedGroups.ConvertAll(g => g.Value),
-            i => UnchangedSegmentStepText(i, newExpression, oldExpression, capturedGroups, stepText));
+            capturedValues,
+            i => UnchangedSegmentStepText(i, newExpression, oldExpression, slotGroups, stepText));
         return string.IsNullOrEmpty(result) ? null : result;
     }
 
@@ -221,6 +213,69 @@ public static class FeatureStepTextBuilder
         var start = index == 0 ? 0 : slotGroups[index - 1].Index + slotGroups[index - 1].Length;
         var end = index == slotGroups.Count ? stepText.Length : slotGroups[index].Index;
         return end >= start ? stepText.Substring(start, end - start) : null;
+    }
+
+    /// <summary>
+    /// Returns the number of the capturing group behind each parameter slot of
+    /// <paramref name="regex"/>, in slot order. Slots are found with the same scan as
+    /// <see cref="StepExpressionParameters.ExtractSlots"/>, so only outermost groups are slots; the
+    /// groups nested inside a slot are numbered but are not slots of their own. A group that did
+    /// not take part in a match has no position, so nesting has to come from the pattern rather
+    /// than from the match. Returns <c>null</c> when the slots cannot be mapped to groups
+    /// reliably: a slot is not an unnamed capturing group, or the scan does not account for every
+    /// numbered group of the regex (e.g. a parenthesis inside a character class).
+    /// </summary>
+    private static List<int>? SlotGroupNumbers(Regex regex)
+    {
+        var pattern = regex.ToString();
+        var slotGroupNumbers = new List<int>();
+        var nextGroupNumber = 1;
+        var i = 0;
+        while (i < pattern.Length)
+        {
+            var slotLength = StepExpressionParameters.SlotLengthAt(pattern, i);
+            if (slotLength > 0)
+            {
+                // A slot that is not an unnamed capturing group ("{2}", "(?>...)") has no group
+                // number of its own.
+                if (pattern[i] != '(' || pattern[i + 1] == '?')
+                    return null;
+                slotGroupNumbers.Add(nextGroupNumber);
+                nextGroupNumber += CountNumberedGroups(pattern, i, slotLength);
+                i += slotLength;
+            }
+            else
+            {
+                i++;
+            }
+        }
+
+        // Named groups are numbered after all unnamed ones, so the unnamed groups the scan counted
+        // must be exactly the regex's numbered groups 1..N.
+        var unnamedGroupCount = 0;
+        foreach (var name in regex.GetGroupNames())
+        {
+            if (int.TryParse(name, out var number) && number > 0)
+                unnamedGroupCount++;
+        }
+
+        return nextGroupNumber - 1 == unnamedGroupCount ? slotGroupNumbers : null;
+    }
+
+    /// <summary>
+    /// Counts the unnamed capturing groups — unescaped <c>(</c> not followed by <c>?</c> — in
+    /// <paramref name="length"/> characters of <paramref name="pattern"/> from <paramref name="start"/>.
+    /// </summary>
+    private static int CountNumberedGroups(string pattern, int start, int length)
+    {
+        var count = 0;
+        for (int j = start; j < start + length; j++)
+        {
+            if (pattern[j] == '(' && !StepExpressionParameters.IsEscaped(pattern, j) &&
+                (j + 1 >= pattern.Length || pattern[j + 1] != '?'))
+                count++;
+        }
+        return count;
     }
 
     /// <summary>
@@ -315,10 +370,12 @@ public static class FeatureStepTextBuilder
     /// can be preserved around whatever static wording the user typed. Returns <see
     /// langword="null"/> when a parameter value can no longer be found verbatim in the edited
     /// text — i.e. the user changed a parameter value rather than the step's wording, which
-    /// this flow does not support. For a regex expression the static text is compared as the
-    /// step text it matches, and the result keeps the regex's anchors and the source of every
-    /// segment the user left unchanged; edited text is escaped. Also returns <see
-    /// langword="null"/> when the regex's static text has no single literal form to compare.
+    /// this flow does not support. An empty parameter value has no text to search for and is
+    /// placed by the unedited text around it instead (see <see cref="LocateEmptyValue"/>). For a
+    /// regex expression the static text is compared as the step text it matches, and the result
+    /// keeps the regex's anchors and the source of every segment the user left unchanged; edited
+    /// text is escaped. Also returns <see langword="null"/> when the regex's static text has no
+    /// single literal form to compare.
     /// </summary>
     public static string? DeriveExpressionFromEditedText(string oldExpression, string oldStepText, string newStepText)
     {
@@ -341,8 +398,9 @@ public static class FeatureStepTextBuilder
         if (regionEnd < regionStart)
             return null;
 
-        // Extract each parameter value from the original concrete text, in order.
+        // Extract each parameter value, and where it starts, from the original concrete text, in order.
         var values = new List<string>();
+        var valueStarts = new List<int>();
         var cursor = regionStart;
         for (int i = 1; i < oldSegments.Count - 1; i++)
         {
@@ -353,9 +411,11 @@ public static class FeatureStepTextBuilder
             if (idx < 0)
                 return null;
             values.Add(oldStepText.Substring(cursor, idx - cursor));
+            valueStarts.Add(cursor);
             cursor = idx + seg.Length;
         }
         values.Add(oldStepText.Substring(cursor, regionEnd - cursor));
+        valueStarts.Add(cursor);
 
         var slots = StepExpressionParameters.ExtractSlots(oldExpression);
         if (slots.Count != values.Count)
@@ -365,10 +425,11 @@ public static class FeatureStepTextBuilder
         // static segments around them.
         var searchFrom = 0;
         var newSegments = new List<string>();
-        foreach (var value in values)
+        for (int i = 0; i < values.Count; i++)
         {
+            var value = values[i];
             int idx = value.Length == 0
-                ? searchFrom
+                ? LocateEmptyValue(oldStepText, newStepText, valueStarts[i], searchFrom)
                 : newStepText.IndexOf(value, searchFrom, StringComparison.Ordinal);
             if (idx < 0)
                 return null;
@@ -422,6 +483,38 @@ public static class FeatureStepTextBuilder
         if (trailingAnchor)
             result.Append('$');
         return result.ToString();
+    }
+
+    /// <summary>
+    /// Locates, in <paramref name="newStepText"/>, an empty parameter value that started at
+    /// <paramref name="oldIndex"/> in <paramref name="oldStepText"/>. An empty value has no text
+    /// to search for, so it is placed by the unedited text around it: at the same offset from the
+    /// start when the edit left everything before it unchanged, otherwise at the same offset from
+    /// the end when the edit left everything after it unchanged. Returns -1 when neither holds or
+    /// the position falls before <paramref name="searchFrom"/>, the end of the previous value.
+    /// </summary>
+    private static int LocateEmptyValue(string oldStepText, string newStepText, int oldIndex, int searchFrom)
+    {
+        var maxCommon = Math.Min(oldStepText.Length, newStepText.Length);
+
+        var commonPrefix = 0;
+        while (commonPrefix < maxCommon && oldStepText[commonPrefix] == newStepText[commonPrefix])
+            commonPrefix++;
+
+        var commonSuffix = 0;
+        while (commonSuffix < maxCommon &&
+               oldStepText[oldStepText.Length - 1 - commonSuffix] == newStepText[newStepText.Length - 1 - commonSuffix])
+            commonSuffix++;
+
+        int idx;
+        if (oldIndex <= commonPrefix)
+            idx = oldIndex;
+        else if (oldStepText.Length - oldIndex <= commonSuffix)
+            idx = newStepText.Length - (oldStepText.Length - oldIndex);
+        else
+            return -1;
+
+        return idx >= searchFrom ? idx : -1;
     }
 
     private static readonly System.Text.RegularExpressions.Regex PlaceholderPattern

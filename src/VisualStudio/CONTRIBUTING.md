@@ -127,7 +127,7 @@ for the full naming/format convention shared across every log in this family):
   `LspInspectorLogger` on the `LspInterceptingPipe`, one line per message, flushed on every write and
   never rotated, so it grows quickly on a large `.feature` file. This is the source of truth for what
   actually crossed the wire (legend negotiation, semanticTokens requests/responses, custom `reqnroll/*`
-  traffic) — [lsp-inspector-tool](https://github.com/microsoft/lsp-inspector) compatible format.
+  traffic) — [lsp-inspector-tool](https://github.com/microsoft/language-server-protocol-inspector) compatible format.
   When it is off the logger is not constructed, so no file is created and nothing depends on it.
 - `reqnroll-lsp-connector-<date>-<pid>.log` — the **out-of-process Connector's** own log, one file
   per discovery-run child process. Unlike the logs above, this one usually doesn't exist: it's
