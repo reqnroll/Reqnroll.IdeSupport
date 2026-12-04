@@ -463,6 +463,16 @@ SOFTWARE.
 
 -------------------------------------------------------------------------------
 
+nonrecursive-glob-match
+https://github.com/isaacs/nonrecursive-glob-match
+License: Blue Oak Model License 1.0.0
+
+Isaac Z. Schlueter <i@izs.me>
+
+The full text of the Blue Oak Model License 1.0.0 is at the end of this file.
+
+-------------------------------------------------------------------------------
+
 NuGet Visual Studio extensibility APIs
 https://github.com/NuGet/NuGet.Client
 License: Apache License 2.0

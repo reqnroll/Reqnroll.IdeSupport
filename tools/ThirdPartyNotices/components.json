@@ -304,6 +304,13 @@
       "packages": ["npm:minimatch"]
     },
     {
+      "name": "nonrecursive-glob-match",
+      "url": "https://github.com/isaacs/nonrecursive-glob-match",
+      "license": "BlueOak-1.0.0",
+      "copyright": ["Isaac Z. Schlueter <i@izs.me>"],
+      "packages": ["npm:@isaacs/nonrecursive-glob-match"]
+    },
+    {
       "name": "sax-js",
       "url": "https://github.com/isaacs/sax-js",
       "license": "BlueOak-1.0.0",
