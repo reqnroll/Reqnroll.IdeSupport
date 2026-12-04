@@ -101,12 +101,14 @@ export function escapeForMsbuildXml(value: string): string {
 
 /**
  * The stub's content: the bundle path in a property (escaped, and never inside a quoted condition
- * literal), imported through that property, and nothing else. Exported for testing.
+ * literal), imported through that property, and nothing else. A stub is recognised by its file name
+ * ({@link STUB_FILE_SUFFIX}), never by its content, so a stub an older version wrote with different
+ * wording is refreshed or removed like any other. Exported for testing.
  */
 export function buildStubXml(bundleTargetsPath: string): string {
   return (
     '<Project>\n' +
-    '  <!-- Written by the Reqnroll IDE extension (issue #741): connects this project to the Reqnroll\n' +
+    '  <!-- Written by the Reqnroll IDE extension: connects this project to the Reqnroll\n' +
     '       Microsoft.Testing.Platform test-outcome reporter. Project-local and inert when the extension\n' +
     '       is not installed. Opt out with <ReqnrollIdeSupportDisableMtpReporter>true</ReqnrollIdeSupportDisableMtpReporter>. -->\n' +
     '  <PropertyGroup>\n' +

@@ -106,6 +106,41 @@ class MtpProjectStubsTest {
     }
 
     @Test
+    fun `the stub header names the writer and carries no tracker reference`() {
+        val xml = MtpProjectStubs.buildStubXml(bundleTargets)
+
+        assertTrue(xml.contains("<!-- Written by the Reqnroll IDE extension: connects this project to the Reqnroll"))
+        assertFalse(Regex("#\\d").containsMatchIn(xml), "the stub lands in the user's project, so it must not cite this repository's issue tracker")
+    }
+
+    @Test
+    fun `writeStub rewrites a stub an older version wrote with the previous header`() {
+        val root = tempDir()
+        val csproj = project(root, "App/App.csproj")
+        val existing = File(root, "App/obj/App.csproj.reqnroll-ide.targets").apply {
+            parentFile.mkdirs()
+            writeText(previousVersionStubXml(bundleTargets))
+        }
+
+        val stub = assertNotNull(MtpProjectStubs.writeStub(csproj.path, bundleTargets, evaluate = noEvaluation))
+
+        assertEquals(existing.absoluteFile, stub.absoluteFile)
+        assertEquals(MtpProjectStubs.buildStubXml(bundleTargets), stub.readText())
+    }
+
+    /** The stub exactly as earlier versions wrote it, header comment included. */
+    private fun previousVersionStubXml(bundleTargetsPath: String): String =
+        "<Project>\n" +
+            "  <!-- Written by the Reqnroll IDE extension (issue #741): connects this project to the Reqnroll\n" +
+            "       Microsoft.Testing.Platform test-outcome reporter. Project-local and inert when the extension\n" +
+            "       is not installed. Opt out with <ReqnrollIdeSupportDisableMtpReporter>true</ReqnrollIdeSupportDisableMtpReporter>. -->\n" +
+            "  <PropertyGroup>\n" +
+            "    <_ReqnrollIdeMtpReporterBundle>$bundleTargetsPath</_ReqnrollIdeMtpReporterBundle>\n" +
+            "  </PropertyGroup>\n" +
+            "  <Import Project=\"\$(_ReqnrollIdeMtpReporterBundle)\" Condition=\"Exists('\$(_ReqnrollIdeMtpReporterBundle)')\" />\n" +
+            "</Project>\n"
+
+    @Test
     fun `non-CSharp projects get no stub`() {
         val root = tempDir()
         val vbproj = project(root, "App/App.vbproj")

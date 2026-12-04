@@ -113,8 +113,8 @@ internal sealed class VsFacingSessionManager : IDisposable
         }
 
         _logger.LogDebug(
-            "VsFacingSessionManager: started session #{SessionId} (issue #156: no longer handing back a " +
-            "cached, possibly-dead pipe on repeat CreateServerConnectionAsync calls).", sessionId);
+            "VsFacingSessionManager: started session #{SessionId} with fresh VS-facing pipes; every " +
+            "CreateServerConnectionAsync call gets its own pipes, never a cached, possibly-dead one.", sessionId);
 
         return new VsFacingSession(
             new DuplexPipeAdapter(newToVsPipe.Reader, newFromVsPipe.Writer),

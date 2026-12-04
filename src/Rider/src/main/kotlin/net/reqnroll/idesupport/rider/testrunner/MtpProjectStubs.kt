@@ -34,11 +34,13 @@ internal object MtpProjectStubs {
      * The stub: the bundle path in a property, imported through that property. The path is MSBuild-escaped
      * (`%` `$` `@` `;`) and XML-escaped, and never appears inside a quoted condition literal: the
      * plugin's install path contains the user name, and a name such as O'Brien, or a path with `&` or
-     * `$`, must not turn the stub into a file that breaks every build of the project.
+     * `$`, must not turn the stub into a file that breaks every build of the project. A stub is
+     * recognised by its file name ([STUB_FILE_SUFFIX]), never by its content, so a stub an older
+     * version wrote with different wording is refreshed like any other.
      */
     fun buildStubXml(bundleTargetsPath: String): String =
         "<Project>\n" +
-            "  <!-- Written by the Reqnroll IDE extension (issue #741): connects this project to the Reqnroll\n" +
+            "  <!-- Written by the Reqnroll IDE extension: connects this project to the Reqnroll\n" +
             "       Microsoft.Testing.Platform test-outcome reporter. Project-local and inert when the extension\n" +
             "       is not installed. Opt out with <ReqnrollIdeSupportDisableMtpReporter>true</ReqnrollIdeSupportDisableMtpReporter>. -->\n" +
             "  <PropertyGroup>\n" +

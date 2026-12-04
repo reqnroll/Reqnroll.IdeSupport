@@ -27,6 +27,7 @@ an entry.
 - **Rider:** The plugin now targets Rider 2026.3. If you are still on Rider 2026.2, keep the last plugin version built for it. (#1426 by @clrudolphi)
 - **All IDEs:** Usage statistics are no longer sent for a solution or workspace that has no Reqnroll project, or for its projects that do not use Reqnroll. (#1247, #1331 by @clrudolphi)
 - **Visual Studio, Rider:** The anonymous id sent with usage statistics is now kept per machine, in `%LOCALAPPDATA%\Reqnroll` on Windows, instead of following you to other machines. (#1246 by @clrudolphi)
+- **All IDEs:** The comment at the top of the test-outcome reporter files the extensions write into a test project's `obj` folder (`<Project>.csproj.reqnroll-ide.targets` and the generated reporter sources) no longer mentions an issue number. Existing files are updated the next time the project is loaded or built. (#1510 by @clrudolphi)
 
 ### Fixed
 

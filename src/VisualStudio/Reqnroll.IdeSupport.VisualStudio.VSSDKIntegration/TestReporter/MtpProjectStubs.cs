@@ -74,11 +74,13 @@ public static class MtpProjectStubs
     /// (<c>%</c> <c>$</c> <c>@</c> <c>;</c>) and XML-escaped, and never appears inside a quoted
     /// condition literal: the extension's install path contains the Windows user name, and a name such
     /// as O'Brien, or a path with <c>&amp;</c> or <c>$</c>, must not turn the stub into a file that breaks
-    /// every build of the project.
+    /// every build of the project. A stub is recognised by its file name (<see cref="StubFileSuffix"/>),
+    /// never by its content, so a stub an older version wrote with different wording is refreshed or
+    /// removed like any other.
     /// </summary>
     public static string BuildStubXml(string bundleTargetsPath) =>
         "<Project>" + Environment.NewLine +
-        "  <!-- Written by the Reqnroll IDE extension (issue #741): connects this project to the Reqnroll" + Environment.NewLine +
+        "  <!-- Written by the Reqnroll IDE extension: connects this project to the Reqnroll" + Environment.NewLine +
         "       Microsoft.Testing.Platform test-outcome reporter. Project-local and inert when the extension" + Environment.NewLine +
         "       is not installed. Opt out with <ReqnrollIdeSupportDisableMtpReporter>true</ReqnrollIdeSupportDisableMtpReporter>. -->" + Environment.NewLine +
         "  <PropertyGroup>" + Environment.NewLine +

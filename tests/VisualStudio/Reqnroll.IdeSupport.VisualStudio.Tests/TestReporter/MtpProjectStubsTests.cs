@@ -59,6 +59,16 @@ public sealed class MtpProjectStubsTests : IDisposable
         System.Xml.Linq.XDocument.Parse(xml).Should().NotBeNull("the stub must stay well-formed XML");
     }
 
+    [Fact]
+    public void BuildStubXml_header_names_the_writer_and_carries_no_tracker_reference()
+    {
+        var xml = MtpProjectStubs.BuildStubXml(BundleTargets);
+
+        xml.Should().Contain("<!-- Written by the Reqnroll IDE extension: connects this project to the Reqnroll");
+        System.Text.RegularExpressions.Regex.IsMatch(xml, @"#\d").Should().BeFalse(
+            "the stub lands in the user's project, so it must not cite this repository's issue tracker");
+    }
+
     // ── ResolveProjectExtensionsDirectory ────────────────────────────────────
 
     [Fact]
@@ -128,6 +138,42 @@ public sealed class MtpProjectStubsTests : IDisposable
 
         File.ReadAllText(stub).Should().Contain(BundleTargets).And.NotContain(@"C:\old\");
     }
+
+    [Fact]
+    public void TryWriteStub_rewrites_a_stub_an_older_version_wrote_with_the_previous_header()
+    {
+        var project = CreateProject(@"App\App.csproj");
+        var stub = Path.Combine(CreateDir(@"App\obj"), "App.csproj.reqnroll-ide.targets");
+        File.WriteAllText(stub, PreviousVersionStubXml(BundleTargets));
+
+        MtpProjectStubs.TryWriteStub(project, BundleTargets, _logger, ReadOrNull, NoEvaluation).Should().Be(stub);
+
+        File.ReadAllText(stub).Should().Be(MtpProjectStubs.BuildStubXml(BundleTargets));
+    }
+
+    [Fact]
+    public void TrySyncStub_removes_a_stub_an_older_version_wrote_with_the_previous_header()
+    {
+        var project = CreateRestoredProject(@"App\App.csproj", "MSTest.TestAdapter/4.2.3");
+        var stub = Path.Combine(_dir, "App", "obj", "App.csproj.reqnroll-ide.targets");
+        File.WriteAllText(stub, PreviousVersionStubXml(BundleTargets));
+
+        MtpProjectStubs.TrySyncStub(project, BundleTargets, _logger, ReadOrNull, NoEvaluation).Should().Be(MtpStubSyncResult.NotReqnroll);
+
+        File.Exists(stub).Should().BeFalse();
+    }
+
+    /// <summary>The stub exactly as earlier versions wrote it, header comment included.</summary>
+    private static string PreviousVersionStubXml(string bundleTargetsPath) =>
+        "<Project>" + Environment.NewLine +
+        "  <!-- Written by the Reqnroll IDE extension (issue #741): connects this project to the Reqnroll" + Environment.NewLine +
+        "       Microsoft.Testing.Platform test-outcome reporter. Project-local and inert when the extension" + Environment.NewLine +
+        "       is not installed. Opt out with <ReqnrollIdeSupportDisableMtpReporter>true</ReqnrollIdeSupportDisableMtpReporter>. -->" + Environment.NewLine +
+        "  <PropertyGroup>" + Environment.NewLine +
+        $"    <_ReqnrollIdeMtpReporterBundle>{bundleTargetsPath}</_ReqnrollIdeMtpReporterBundle>" + Environment.NewLine +
+        "  </PropertyGroup>" + Environment.NewLine +
+        "  <Import Project=\"$(_ReqnrollIdeMtpReporterBundle)\" Condition=\"Exists('$(_ReqnrollIdeMtpReporterBundle)')\" />" + Environment.NewLine +
+        "</Project>" + Environment.NewLine;
 
     [Theory]
     [InlineData(@"App\App.vbproj")]

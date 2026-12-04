@@ -179,7 +179,7 @@ internal sealed class CodeLensRefreshInterceptor : ILspMessageInterceptor, IDisp
                     _logger.LogWarning(
                         "CodeLensRefreshInterceptor: more than {Max} CodeLens invalidations in {WindowMs}ms — " +
                         "suppressing further invalidation until the window rolls over. This suggests a " +
-                        "refresh/reconnect feedback loop (issue #156); C# lenses will stay stale until the next build.",
+                        "refresh/reconnect feedback loop between VS and the server; C# lenses will stay stale until the next build.",
                         MaxInvalidationsPerWindow, RateWindowMs);
                 }
                 return;
