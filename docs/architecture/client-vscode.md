@@ -5,7 +5,7 @@
 
 ## 1. Purpose and scope
 
-A TypeScript extension (`src/VSCode`, built on `vscode-languageclient` v10) that launches the server, bridges VS Code's
+A TypeScript extension (`src/VSCode`, built on `vscode-languageclient` v12) that launches the server, bridges VS Code's
 workspace to the server's project model, and adds the few things LSP cannot express. Nearly all Gherkin intelligence is
 in the server. For the other clients and the per-feature tiers, see [ide-clients.md](ide-clients.md).
 
