@@ -144,6 +144,40 @@ change. Shared projects are not sent; their files are listed in each importing p
 hot-reload, by design). Each call gets a fresh local pipe pair; the connection to the real server process is untouched
 by the swap. `VsSessionRouter` drops a response whose owning session was abandoned.
 
+**Crash recovery and relaunch.** The extension has no restart policy of its own. It starts a new server process
+whenever Visual Studio's LSP host asks for a connection and the current process is gone:
+
+1. When the server process exits, the `Exited` handler in `LspServerConnectionService` reports
+   `ServerProcessExitedUnexpectedly`, with the runtime's stderr crash report from `CrashReportCollector`, unless VS
+   ended the session with `shutdown`/`exit` (`ShutdownHandshakeInterceptor`) or the service has been disposed. The
+   VS-facing connection then closes, and VS's LSP host sees the JSON-RPC connection drop.
+2. VS stops its client and initializes it again, which calls `CreateServerConnectionAsync`. `GetConnectionAsync` finds
+   the current process dead (`EnsureServerStarted`), discards that generation and launches the next one, reporting
+   `ServerProcessRestarted` with reason `ProcessExited` (a crash) or `SessionEnded` (VS ended the session, as it does
+   when a solution closes). The new generation gets its own preload push (`LspProjectPreloadPusher`), and VS re-opens
+   its documents against it.
+3. `ServerRelaunchHold` delays that launch when Windows or VS may be shutting down: 3 s after an exit with code
+   `0x40010004` (the process was terminated from outside), 30 s after Windows announces that the user session is
+   ending. If the service is disposed during the hold, nothing is launched.
+4. If a launch fails (no process or no pipe), `GetConnectionAsync` returns `null`, `ReqnrollLanguageClient` sets
+   `Enabled = false`, and the provider stays disabled for the rest of the VS session.
+
+How often VS asks again is decided by VS's own host, not by this extension. Decompiling
+`RemoteLanguageClientInstance.OnRpcDisconnected` in `Microsoft.VisualStudio.LanguageServer.Client.Implementation.dll`
+(file version 18.12.55.24224, Visual Studio 18.12) shows:
+
+- After each disconnect VS makes up to **5 initialize attempts in a row**, about 100 ms apart, each bounded by
+  15 minutes.
+- A successful attempt resets the count. There is **no time window and no limit on the total**: a server that crashes
+  after every successful start is relaunched each time.
+- If 5 attempts in a row fail, VS reports the initialization failure (`OnServerInitializeFailedAsync` on its
+  client) and does not restart that client again after later disconnects.
+
+This is VS's internal behaviour, not a documented contract, so it can change between VS versions. It has not been
+exercised live with a server that keeps crashing; a single crash (exit code 1) and a `0x40010004` termination have been
+seen to relaunch. VS Code (the `vscode-languageclient` default error handler) and Rider (`ServerRestartPolicy`: at most
+4 restarts in any 3 minutes, 1 s apart) stop restarting a server that keeps crashing; Visual Studio does not.
+
 **Semantic tokens.** `SemanticTokensClassificationInterceptor` captures `reqnroll/semanticTokens`, caches them in
 `SemanticTokenClassificationStore`, and `GherkinSemanticClassifier` emits spans with `IdeSupportClassifications`.
 A push either carries the complete token set, which replaces what the store holds, or only the tokens on
@@ -195,6 +229,8 @@ The log level defaults to Warning for an installed extension and Verbose in deve
 - The Document Outline window is not populated; navigation-bar dropdowns are.
 - Rename change annotations are not supported (the edit is applied natively from a pushed `workspace/applyEdit`).
 - Whether Visual Studio applies a multi-file rename edit as one undo transaction has not been verified.
+- There is no cap on server restarts: a server that crashes after every successful start is relaunched each time (see
+  **Crash recovery and relaunch** in section 6).
 
 ## 9. Testing
 

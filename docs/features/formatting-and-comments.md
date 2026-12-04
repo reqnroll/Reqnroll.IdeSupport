@@ -6,8 +6,10 @@
 ## 1. Purpose and scope
 
 - **Format Document (F11).** Re-indents the whole feature file: consistent indentation per nesting level, normalized
-  spacing around keywords, blank lines between scenarios. Settings come from `.editorconfig` (`indent_size`,
-  `indent_style`, `end_of_line`). Format Selection is supported too.
+  spacing around keywords, blank lines between scenarios. The `gherkin_*` settings come from `.editorconfig`; the indent
+  unit comes from the request's `FormattingOptions` (`tabSize`, `insertSpaces`), which Visual Studio fills from the view's
+  indent size and tabs/spaces setting (so `indent_size`/`indent_style` in `.editorconfig` apply there); line endings are
+  those already in the document. Format Selection is supported too.
 - **Table formatting (F12).** Typing `|` or pressing Enter inside a data or Examples table pads the columns so pipes
   align; a row missing its final trailing pipe gets one. Format Document aligns tables as well.
 - **Comment / uncomment (F13).** A shortcut (Ctrl+/ and the usual per-IDE bindings) toggles `#` comments on the selected

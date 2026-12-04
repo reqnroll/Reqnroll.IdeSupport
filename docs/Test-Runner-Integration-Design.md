@@ -396,7 +396,7 @@ has from its Gherkin parse.
    packaging, so Rider keeps its own execution. *(The `.feature` breakpoints work added such a backend module,
    which every plugin build bundles. Its `FeatureTestGutterStage` puts Rider's own test gutter
    marks on Feature, Scenario and Examples-row lines, for the tests Rider already discovered in `.feature.cs`, so
-   runs and debug sessions go through the Unit Tests window; see Phase 10 of `docs/Rider-Gherkin-PSI-Plan.md`.
+   runs and debug sessions go through the Unit Tests window; see Phase 10 of `docs/Archive/Rider-Gherkin-PSI-Plan.md`.
    Rule lines, which have no test element, keep the plugin's own execution.)*
 8. **Visual Studio's glyph reflection is guarded.** The Test Explorer proxy types used to read outcomes are
    `internal`, so the bridge degrades to "no glyph" on any failure and Run/Debug (public API only) is unaffected.

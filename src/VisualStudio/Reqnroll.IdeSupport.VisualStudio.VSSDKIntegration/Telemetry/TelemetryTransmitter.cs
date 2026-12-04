@@ -370,7 +370,12 @@ public class TelemetryTransmitter : ITelemetryTransmitter, IAsyncDisposable
         try
         {
             var flush = Task.Run(() => _telemetryClient.Flush());
-            if (await Task.WhenAny(flush, Task.Delay(FlushTimeout)).ConfigureAwait(false) != flush)
+            // Cancelled once the race is decided, so a flush that wins does not leave the timeout's
+            // timer running.
+            using var timeoutCts = new CancellationTokenSource();
+            var finished = await Task.WhenAny(flush, Task.Delay(FlushTimeout, timeoutCts.Token)).ConfigureAwait(false);
+            timeoutCts.Cancel();
+            if (finished != flush)
             {
                 // Abandon the still-running flush; observe its eventual fault so it is never unobserved.
                 _ = flush.ContinueWith(t => _ = t.Exception, CancellationToken.None,

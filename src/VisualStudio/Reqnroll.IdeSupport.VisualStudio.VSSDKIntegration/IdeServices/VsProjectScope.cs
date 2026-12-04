@@ -62,13 +62,6 @@ public class VsProjectScope : IProjectScope
     /// <summary>The NuGet package references installed in this project.</summary>
     public IEnumerable<NuGetPackageReference> PackageReferences { get { ThreadHelper.ThrowIfNotOnUIThread(); return GetPackageReferences(); } }
 
-    //public void AddFile(string targetFilePath, string template)
-    //{
-    //    //TODO: handle template parameters
-    //    IdeScope.FileSystem.File.WriteAllText(targetFilePath, template);
-    //    _project.ProjectItems.AddFromFile(targetFilePath);
-    //}
-
     /// <summary>Counts the project's <c>.feature</c> files, or returns <see langword="null"/> if enumeration fails.</summary>
     public int? GetFeatureFileCount()
     {

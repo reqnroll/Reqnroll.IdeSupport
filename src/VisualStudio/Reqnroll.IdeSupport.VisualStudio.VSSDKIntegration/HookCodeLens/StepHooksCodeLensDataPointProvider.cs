@@ -8,6 +8,7 @@ using Microsoft.VisualStudio.Language.CodeLens;
 using Microsoft.VisualStudio.Language.CodeLens.Remoting;
 using Microsoft.VisualStudio.Utilities;
 using Reqnroll.IdeSupport.VisualStudio.LineCodeLens;
+using Reqnroll.IdeSupport.VisualStudio.Logging;
 using Reqnroll.IdeSupport.VisualStudio.WellKnownIds;
 
 namespace Reqnroll.IdeSupport.VisualStudio.HookCodeLens;
@@ -54,7 +55,7 @@ internal sealed class StepHooksCodeLensDataPointProvider : IAsyncCodeLensDataPoi
         var fileUri = HookCodeLensDataPointProvider.TryGetFileUri(descriptor.FilePath) ?? descriptor.FilePath;
 
         IAsyncCodeLensDataPoint dataPoint =
-            new HookCodeLensDataPoint(descriptor, _callbackService, fileUri, line, isStepHooksLens: true);
+            new HookCodeLensDataPoint(descriptor, _callbackService, fileUri, line, isStepHooksLens: true, CodeLensHostLogger.Instance);
         return Task.FromResult(dataPoint);
     }
 }

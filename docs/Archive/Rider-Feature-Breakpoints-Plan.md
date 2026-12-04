@@ -1,5 +1,10 @@
 # Rider: breakpoints in `.feature` files — implementation plan
 
+> **ARCHIVED (2026-12-03).** The work is merged (#1335) and live-checked on Rider 2026.3. The design as built is in
+> [client-rider.md](../architecture/client-rider.md). The parts not built (the per-release backend smoke test, EAP
+> publishing and an owner per Rider release) are tracked in #1544 and #1545. Superseded in scope by
+> [Rider-Gherkin-PSI-Plan.md](Rider-Gherkin-PSI-Plan.md), also archived. Not maintained.
+
 Status: **backend module, Gradle wiring and the closed-range build are implemented and committed on
 `feature/453-rider-gherkin-psi`; nothing has run in a live Rider yet.** The CI matrix, the per-release backend
 smoke test and Marketplace publishing below are not built; the changelog-rendered change notes are. Facts marked
@@ -20,8 +25,8 @@ as designed ([§9](#9-verification-plan)). The notes below still name 2026.2.3.1
 > updated for it. Mentions of a frontend-only or older-Rider leg elsewhere in this plan are historical.
 
 Related: GitHub issue #453 (VS Code half shipped separately), open questions
-[O6 and O9](LSP-IDE-Support-Open-Questions.md), and the limitations list in
-[Test-Runner-Integration-Design §12](Test-Runner-Integration-Design.md).
+[O6 and O9](../LSP-IDE-Support-Open-Questions.md), and the limitations list in
+[Test-Runner-Integration-Design §12](../Test-Runner-Integration-Design.md).
 
 ## 1. Goal and scope
 

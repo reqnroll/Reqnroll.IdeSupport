@@ -318,7 +318,7 @@ val publishServer by tasks.registering(Exec::class) {
 // ── Rider backend module (.feature breakpoints) ──
 //
 // A small .NET module that runs in Rider's ReSharper backend process and lets the debugger offer
-// breakpoints in .feature files (see docs/Rider-Feature-Breakpoints-Plan.md). Unlike the Kotlin code, it is
+// breakpoints in .feature files (see docs/Archive/Rider-Feature-Breakpoints-Plan.md). Unlike the Kotlin code, it is
 // compiled against one Rider SDK version (`riderSdkVersion`), the same release the Kotlin code targets (see the
 // top of this file). Every build bundles it; it needs the .NET SDK, and NuGet restores the JetBrains.Rider.SDK
 // package. The test sandbox leaves it out: the Kotlin tests run no ReSharper backend.
@@ -499,6 +499,12 @@ tasks.withType<PrepareSandboxTask>().configureEach {
         from(externalLoggerDir) {
             into("${project.name}/testlogger")
         }
+    }
+
+    // Licences of the third-party components the plugin bundles (the jars in lib/, the LSP server and
+    // its .NET runtime), made by tools/ThirdPartyNotices.ps1. CI checks the built zip against it.
+    from(File(repoRoot, "THIRD-PARTY-NOTICES.txt")) {
+        into(project.name)
     }
 
     val externalMtpDir = externalMtpReporterBuildDir

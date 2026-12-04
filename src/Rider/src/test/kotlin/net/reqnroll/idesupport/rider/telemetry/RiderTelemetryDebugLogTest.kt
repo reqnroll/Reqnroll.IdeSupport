@@ -4,7 +4,7 @@ import com.google.gson.JsonParser
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 // Mirrors Reqnroll.IdeSupport.Common.Tests.Logging.TelemetryDebugLogTests and VS Code's
@@ -76,7 +76,18 @@ class RiderTelemetryDebugLogTest {
 
     @Test
     fun `NullTelemetryDebugLog record is a no-op`() {
-        assertFalse(NullTelemetryDebugLog is FileTelemetryDebugLog)
-        NullTelemetryDebugLog.record("server", "ignored")
+        // A disabled value resolves to the shared null sink, and recording through it leaves the file an
+        // enabled sink would write to exactly as it was.
+        val sink = RiderTelemetryDebugLog.fromValue("false")
+        assertSame(NullTelemetryDebugLog, sink)
+
+        val defaultFile = RiderTelemetryDebugLog.defaultPath()
+        val existedBefore = defaultFile.exists()
+        val lengthBefore = defaultFile.length()
+
+        sink.record("server", "ignored", mapOf("Key" to "Value"), enabled = true, transmitted = false, error = "e")
+
+        assertEquals(existedBefore, defaultFile.exists())
+        assertEquals(lengthBefore, defaultFile.length())
     }
 }

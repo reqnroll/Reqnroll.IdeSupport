@@ -157,6 +157,39 @@ public class ReqnrollIdeTestLoggerTests
     }
 
     [Fact]
+    public async Task Disposing_after_the_run_completed_keeps_the_runComplete_line_and_does_not_throw()
+    {
+        using var ide = new FakeIde();
+        var events = new FakeEvents();
+        var logger = new ReqnrollIdeTestLogger();
+        logger.Initialize(events, new Dictionary<string, string?> { [ReqnrollIdeTestLogger.EndpointParameter] = ide.Endpoint });
+
+        events.RaiseResult(Result(Case("A", "A", "A()"), TestOutcome.Passed));
+        events.RaiseComplete(1);
+        logger.Dispose();
+        logger.Dispose();
+
+        var lines = await ide.Lines.WaitAsync(TimeSpan.FromSeconds(10));
+        lines.Select(l => Parse(l).GetProperty("type").GetString()).Should().Equal("hello", "result", "runComplete");
+    }
+
+    [Fact]
+    public async Task Disposing_a_run_that_never_completed_closes_the_connection()
+    {
+        using var ide = new FakeIde();
+        var events = new FakeEvents();
+        var logger = new ReqnrollIdeTestLogger();
+        logger.Initialize(events, new Dictionary<string, string?> { [ReqnrollIdeTestLogger.EndpointParameter] = ide.Endpoint });
+
+        events.RaiseResult(Result(Case("A", "A", "A()"), TestOutcome.Passed));
+        logger.Dispose();
+
+        // The IDE sees the connection end without a runComplete line, which it treats as an aborted run.
+        var lines = await ide.Lines.WaitAsync(TimeSpan.FromSeconds(10));
+        lines.Select(l => Parse(l).GetProperty("type").GetString()).Should().Equal("hello", "result");
+    }
+
+    [Fact]
     public void Without_an_endpoint_or_file_the_logger_is_inert()
     {
         var events = new FakeEvents();

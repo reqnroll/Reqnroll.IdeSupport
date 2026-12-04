@@ -71,6 +71,41 @@ section that fits: `### Added`, `### Changed`, `### Deprecated`, `### Removed`, 
 A pull request that changes `src/` without changing `CHANGELOG.md` fails the **Changelog** check. If the
 change has nothing a user can see, add the `internal` label to the pull request instead.
 
+## Third-party notices
+
+The Visual Studio VSIX, the VS Code `.vsix` and the Rider plugin zip each ship
+[`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt), with the licence and copyright notice of every
+third-party component they bundle: the NuGet packages of the extensions and of the LSP server, the
+self-contained .NET runtime, the npm packages esbuild bundles into the VS Code extension and the jars in
+the Rider plugin. The file is made from [`tools/ThirdPartyNotices/components.json`](tools/ThirdPartyNotices/components.json),
+so do not edit it by hand.
+
+Each package job in CI checks the package it built (`Check third-party notices`): the file must be in it,
+unchanged, and every third-party binary in it must belong to a component in `components.json`. Binaries
+are matched through the `deps.json` of the LSP server and connectors, and otherwise by file name. When a
+dependency you add makes the check fail:
+
+1. Add a component to `components.json`, or add the new package or file to the component it belongs to
+   (one component per upstream project, so Roslyn's two packages share one):
+   - `name`, `url`: the project's name and home page.
+   - `license`: the `id` of an entry in `licenses`. Add the licence there first if it is new, with its
+     text in `tools/ThirdPartyNotices/licenses/`. `perComponent: true` prints the text under each
+     component, after its copyright notice (MIT and other short licences); otherwise it is printed once
+     at the end of the file.
+   - `copyright`: the copyright line(s) from the package's own licence file, or from its nuspec,
+     `package.json` or pom when it has none.
+   - `packages`: `nuget:<id>`, `npm:<name>` or `maven:<group>:<artifact>`; `*` matches any text.
+   - `files`: the file names it ships under (`*` allowed), for binaries without a `deps.json`, such as
+     the Visual Studio extension's, the .NET Framework connector's and Rider's jars. An exact name or id
+     wins over a pattern, so `System.IO.Abstractions` is not taken for part of .NET by `System.*`.
+2. Run `pwsh tools/ThirdPartyNotices.ps1 Build` and commit `THIRD-PARTY-NOTICES.txt` with it.
+3. Check the package locally:
+   `pwsh tools/ThirdPartyNotices.ps1 Check -Package <package> -NoticesEntry <path of the file in it> -Report`.
+   `-Report` lists the component each binary was matched to.
+
+The **Third-party notices** workflow runs the tool's tests and `pwsh tools/ThirdPartyNotices.ps1 Test`,
+which fails when `THIRD-PARTY-NOTICES.txt` is not what `components.json` renders.
+
 ## Build versions
 
 Every IDE package is versioned `<ReqnrollIdeSupportMainVersion>.<build number>`. `ReqnrollIdeSupportMainVersion` lives in

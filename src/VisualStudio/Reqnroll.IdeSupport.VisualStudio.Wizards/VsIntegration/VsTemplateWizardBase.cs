@@ -80,8 +80,7 @@ public abstract class VsTemplateWizardBase<TWizard> : IWizard
         _wizard = ResolveWizard(dte);
         if (_wizard == null) return;
 
-        var vsUiShell = VsUtils.SafeResolveMefDependency<Microsoft.VisualStudio.Shell.Interop.IVsUIShell>(dte);
-        var dialogService = new VsWizardDialogService(vsUiShell);
+        var dialogService = new VsWizardDialogService();
         var telemetry = new VsWizardTelemetry(ideScope.TelemetryService);
 
         _wizardContext = new VsWizardContext(

@@ -11,6 +11,12 @@ constant, `nameof(...)`, a concatenation or an interpolated string, the rename i
 [Bindings that use constants or other non-literal arguments](../troubleshooting.md#bindings-that-use-constants-or-other-non-literal-arguments).
 ```
 
+Only a step definition whose source file is part of the open solution or workspace can be
+renamed. For one that comes from a referenced assembly (a DLL or NuGet package) whose source is
+not on this machine, has no source information, or lies outside the solution, the rename is
+refused and the reason is shown; rename it in the project that declares it. When a step matches
+several step definitions and only some of them can be renamed, the others are not offered.
+
 ::::{tab-set}
 
 ```{tab-item} Visual Studio
@@ -35,6 +41,12 @@ right-click → **Rename Step...** (in the Reqnroll group of the editor context 
 picker to choose which binding to rename.
 
 ![](rename-step/rename-step-vs-picker.gif)
+
+**Read-only files**
+
+If the rename needs to change files that are read-only (for example, not checked out from
+source control), Visual Studio asks about all of them at once before changing anything. If you
+decline, or the files cannot be made writable, nothing is renamed and a dialog explains why.
 ```
 
 ```{tab-item} VS Code

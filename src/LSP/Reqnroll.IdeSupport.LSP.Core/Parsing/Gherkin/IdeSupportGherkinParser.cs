@@ -41,7 +41,7 @@ public class IdeSupportGherkinParser
         parserErrors = new List<ParserException>();
         try
         {
-            gherkinDocument = Parse(reader, "foo.feature"); //TODO: remove unused path
+            gherkinDocument = Parse(reader, "foo.feature");
             return true;
         }
         catch (ParserException parserException)
@@ -180,8 +180,6 @@ public class IdeSupportGherkinParser
             CheckForDuplicateExamples(reqnrollDocument.Feature, errors);
 
             CheckForMissingExamples(reqnrollDocument.Feature, errors);
-
-            CheckForRulesPreSpecFlow31(reqnrollDocument.Feature, errors);
         }
 
         // collect
@@ -189,11 +187,6 @@ public class IdeSupportGherkinParser
             throw errors[0];
         if (errors.Count > 1)
             throw new CompositeParserException(errors.ToArray());
-    }
-
-    private void CheckForRulesPreSpecFlow31(Feature feature, List<ParserException> errors)
-    {
-        //TODO: Show error when Rule keyword is used in SpecFlow v3.0 or earlier
     }
 
     private void CheckForDuplicateScenarios(Feature feature, List<ParserException> errors)

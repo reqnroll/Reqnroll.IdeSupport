@@ -20,10 +20,6 @@ public static class GherkinAstExtensions
                     yield return ruleStepsContainer;
     }
 
-    /// <summary>Returns the direct child nodes that are scenarios (including scenario outlines).</summary>
-    public static IEnumerable<Scenario> ScenarioDefinitions(this IHasChildren container)
-        => container.Children.OfType<Scenario>();
-
     /// <summary>Returns every scenario (including scenario outlines) in a feature or rule, descending into nested Rule blocks.</summary>
     public static IEnumerable<Scenario> FlattenScenarioDefinitions(this IHasChildren featureOrRule)
         => featureOrRule.FlattenStepsContainers().OfType<Scenario>();
@@ -51,15 +47,6 @@ public static class GherkinAstExtensions
 
         return null;
     }
-
-    /// <summary>Returns all keywords in the dialect that introduce a top-level block (Feature, Background, Scenario, Scenario Outline, Examples).</summary>
-    public static string[] GetBlockKeywords(this GherkinDialect gherkinDialect) =>
-        gherkinDialect.FeatureKeywords
-            .Concat(gherkinDialect.BackgroundKeywords)
-            .Concat(gherkinDialect.ScenarioKeywords)
-            .Concat(gherkinDialect.ScenarioOutlineKeywords)
-            .Concat(gherkinDialect.ExamplesKeywords)
-            .ToArray();
 
     /// <summary>
     /// Returns the rows of <paramref name="hasRows"/>, or an empty sequence when the node is an

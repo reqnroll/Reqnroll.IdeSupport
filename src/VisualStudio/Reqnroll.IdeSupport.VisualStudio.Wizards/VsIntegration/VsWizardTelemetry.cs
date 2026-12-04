@@ -44,8 +44,6 @@ public class VsWizardTelemetry : IWizardTelemetry, IWizardTelemetryLogger
 
     // OriginalProjectSettings is a record — we construct a minimal stub
     // just to satisfy the ITelemetryService signatures that expect it.
-    // TODO: Once MonitorCommandAdd* is refactored to accept a plain label
-    // string this adapter can be simplified.
     private static OriginalProjectSettings MapSettings(WizardProjectSettings wps)
         {
         var kind = wps.IsReqnrollProject || wps.IsSpecFlowProject ? 

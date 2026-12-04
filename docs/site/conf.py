@@ -24,7 +24,8 @@ extensions = [
 ]
 
 templates_path = ['_templates']
-exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
+# OUTLINE.md and README.md are notes for maintainers, not pages of the site.
+exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store', 'OUTLINE.md', 'README.md']
 
 master_doc = 'index'
 

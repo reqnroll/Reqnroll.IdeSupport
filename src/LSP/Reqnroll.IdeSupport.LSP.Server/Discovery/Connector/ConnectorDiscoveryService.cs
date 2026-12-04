@@ -353,7 +353,7 @@ public sealed class ConnectorDiscoveryService : IConnectorDiscoveryService
         var fileKey = FileKey.FromPath(sourceFile);
         if (!parsedFiles.TryGetValue(fileKey, out var root))
         {
-            root = BindingImporter.TryParseSourceFile(sourceFile, fileSystem);
+            root = BindingImporter.TryParseSourceFile(sourceFile, fileSystem, logger);
             parsedFiles[fileKey] = root;
 
             if (root == null)
