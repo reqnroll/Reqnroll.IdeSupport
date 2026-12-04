@@ -299,6 +299,24 @@ public static class VsUtils
         }
     }
 
+    /// <summary>
+    /// Returns the project's "DefaultNamespace" property (MSBuild <c>RootNamespace</c>), or
+    /// <see langword="null"/> when the project system does not expose it or the read fails.
+    /// </summary>
+    public static string GetDefaultNamespace(Project project)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        try
+        {
+            return project.Properties.Item("DefaultNamespace")?.Value as string;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex, $"{nameof(VsUtils)}.{nameof(GetDefaultNamespace)}");
+            return null;
+        }
+    }
+
     /// <summary>Returns the project's "TargetFrameworkMonikers" property (multi-targeting), or <see langword="null"/> on failure.</summary>
     public static string GetTargetFrameworkMonikers(Project project)
     {
