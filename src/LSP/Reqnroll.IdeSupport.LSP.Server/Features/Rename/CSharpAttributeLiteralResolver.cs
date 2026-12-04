@@ -1,6 +1,7 @@
 ﻿using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
 using OmniSharp.Extensions.LanguageServer.Protocol;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 using Reqnroll.IdeSupport.Common;
@@ -48,18 +49,27 @@ internal sealed class CSharpAttributeLiteralResolver
     /// <summary>
     /// Computes the LSP range of a string literal's inner text, i.e. its <see cref="LiteralExpressionSyntax.Token"/>
     /// span with the surrounding quote characters excluded (2 leading characters for a verbatim
-    /// string's <c>@"</c>, 1 otherwise; 1 trailing character for the closing <c>"</c>).
+    /// string's <c>@"</c>, 1 otherwise; 1 trailing character for the closing <c>"</c>). For a raw
+    /// string literal it is the content between the delimiters, see <see cref="GetRawLiteralContent"/>.
     /// </summary>
     public static LspRange GetLiteralInnerRange(LiteralExpressionSyntax literal)
     {
-        var tokenText = literal.Token.Text;
-        var leadingQuoteLength = tokenText.StartsWith("@\"", StringComparison.Ordinal) ? 2 : 1;
-        const int trailingQuoteLength = 1;
+        TextSpan innerSpan;
+        if (GetRawLiteralContent(literal.Token) is { } raw)
+        {
+            innerSpan = raw.Content;
+        }
+        else
+        {
+            var tokenText = literal.Token.Text;
+            var leadingQuoteLength = tokenText.StartsWith("@\"", StringComparison.Ordinal) ? 2 : 1;
+            const int trailingQuoteLength = 1;
 
-        var fullSpan = literal.Token.Span;
-        var innerSpan = new Microsoft.CodeAnalysis.Text.TextSpan(
-            fullSpan.Start + leadingQuoteLength,
-            fullSpan.Length - leadingQuoteLength - trailingQuoteLength);
+            var fullSpan = literal.Token.Span;
+            innerSpan = new TextSpan(
+                fullSpan.Start + leadingQuoteLength,
+                fullSpan.Length - leadingQuoteLength - trailingQuoteLength);
+        }
 
         var lineSpan = literal.SyntaxTree!.GetLineSpan(innerSpan);
         var startPos = lineSpan.StartLinePosition;
@@ -100,9 +110,11 @@ internal sealed class CSharpAttributeLiteralResolver
         // includes the @ prefix) would drop the prefix - turning @"^I have (\\d+) cukes$" into an
         // invalid-escape compile error - and emit escaped quotes unescaped, corrupting
         // literals like "click \"OK\"". The replaced span is the whole token, so the emitted
-        // text must include the @ prefix itself.
+        // text must include the @ prefix itself. A raw literal keeps its delimiters and
+        // indentation, and its content is written unescaped (see FormatRawLiteral).
         var isVerbatim = literalArgument.Token.Text.StartsWith("@\"", StringComparison.Ordinal);
-        var newText = CSharpStringLiteral.Format(finalText, isVerbatim);
+        var newText = FormatRawLiteral(literalArgument.Token, finalText)
+            ?? CSharpStringLiteral.Format(finalText, isVerbatim);
 
         _logger.LogVerbose($"CSharpAttributeLiteralResolver: BuildEdit — returning edit at ({startPos.Line},{startPos.Character})-({endPos.Line},{endPos.Character}): '{newText}'");
 
@@ -115,6 +127,81 @@ internal sealed class CSharpAttributeLiteralResolver
             },
             NewText = newText
         };
+    }
+
+    /// <summary>
+    /// Locates the content of a raw string literal (<c>"""..."""</c>) as written in the document,
+    /// or returns <see langword="null"/> when <paramref name="token"/> is not a raw string literal.
+    /// For a single-line raw literal the content lies between the opening and closing quote runs.
+    /// For a multi-line raw literal it starts on the line after the opening delimiter, past the
+    /// indentation that the closing delimiter's line sets (the compiler removes it from every
+    /// content line), and ends at the line break before the closing delimiter's line.
+    /// </summary>
+    private static (TextSpan Content, int QuoteCount, bool IsMultiLine)? GetRawLiteralContent(SyntaxToken token)
+    {
+        var isMultiLine = token.IsKind(SyntaxKind.MultiLineRawStringLiteralToken);
+        if (!isMultiLine && !token.IsKind(SyntaxKind.SingleLineRawStringLiteralToken))
+            return null;
+
+        var text = token.Text;
+        var quoteCount = 0;
+        while (quoteCount < text.Length && text[quoteCount] == '"')
+            quoteCount++;
+
+        if (!isMultiLine)
+        {
+            var length = Math.Max(0, text.Length - 2 * quoteCount);
+            return (new TextSpan(token.SpanStart + quoteCount, length), quoteCount, false);
+        }
+
+        var lineBreaks = new[] { '\r', '\n' };
+        var openingBreak = text.IndexOfAny(lineBreaks, quoteCount);
+        var closingBreak = text.LastIndexOfAny(lineBreaks);
+        if (openingBreak < 0 || closingBreak <= openingBreak)
+            return (new TextSpan(token.SpanStart + quoteCount, 0), quoteCount, true);
+
+        var contentStart = openingBreak + (text[openingBreak] == '\r' && openingBreak + 1 < text.Length && text[openingBreak + 1] == '\n' ? 2 : 1);
+        var contentEnd = closingBreak > 0 && text[closingBreak] == '\n' && text[closingBreak - 1] == '\r'
+            ? closingBreak - 1
+            : closingBreak;
+        // Skip the indentation, but only the whitespace actually written on the first content line:
+        // a blank first line must not push the start into the next line.
+        var indentLength = text.Length - quoteCount - (closingBreak + 1);
+        var indentEnd = contentStart;
+        while (indentEnd < contentEnd && indentEnd - contentStart < indentLength && text[indentEnd] is ' ' or '\t')
+            indentEnd++;
+        contentStart = indentEnd;
+
+        return (new TextSpan(token.SpanStart + contentStart, contentEnd - contentStart), quoteCount, true);
+    }
+
+    /// <summary>
+    /// Re-emits a raw string literal with <paramref name="text"/> as its content, keeping the
+    /// original delimiters, line breaks and indentation; raw content is written unescaped, so a
+    /// regex <c>\d</c> stays <c>\d</c>. Returns <see langword="null"/> when <paramref name="token"/>
+    /// is not a raw literal, or when the result would not be the same raw literal with the new
+    /// value: its content spans several lines (the written text then differs from the value by the
+    /// removed indentation), or <paramref name="text"/> is blank, holds a line break or a run of
+    /// quotes as long as the delimiter, or (single-line only) starts or ends with a quote. The
+    /// caller then writes a regular literal, which has the same value.
+    /// </summary>
+    private static string? FormatRawLiteral(SyntaxToken token, string text)
+    {
+        if (GetRawLiteralContent(token) is not { } raw)
+            return null;
+
+        var tokenText = token.Text;
+        var contentStart = raw.Content.Start - token.SpanStart;
+        if (tokenText.Substring(contentStart, raw.Content.Length) != token.ValueText)
+            return null;
+
+        if (string.IsNullOrWhiteSpace(text) ||
+            text.IndexOfAny(['\r', '\n']) >= 0 ||
+            text.Contains(new string('"', raw.QuoteCount), StringComparison.Ordinal) ||
+            (!raw.IsMultiLine && (text[0] == '"' || text[^1] == '"')))
+            return null;
+
+        return tokenText.Substring(0, contentStart) + text + tokenText.Substring(contentStart + raw.Content.Length);
     }
 
     /// <summary>
