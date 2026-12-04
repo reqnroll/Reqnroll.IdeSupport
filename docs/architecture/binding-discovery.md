@@ -62,7 +62,7 @@ sequenceDiagram
     F->>D: refresh for the project whose output path matches
     D->>D: is this a Reqnroll test project?
     D->>K: run (assembly path)
-    K-->>D: BindingDiscoveryResult
+    K-->>D: DiscoveryResult
     D->>P: replace the full registry (hash-match is a no-op)
     P-->>P: raise BindingRegistryChanged
 ```
@@ -78,7 +78,7 @@ for builds: its client hooks `DTE.Events.BuildEvents.OnBuildDone` directly.
 | **Registry** | `ProjectBindingRegistry`: the project's bindings. `Invalid` until the first discovery completes. |
 | **Roslyn patch** | A per-file replacement of bindings layered on the current registry. |
 | **Connector** | `Reqnroll.IdeSupport.LSP.Connector`: the out-of-process reflection scanner. |
-| **Discovery result** | `BindingDiscoveryResult`: the Connector's JSON output. |
+| **Discovery result** | `DiscoveryResult` (`Reqnroll.IdeSupport.LSP.Connector.Models`): the Connector's JSON output. |
 | **Last-good hash** | The assembly hash the registry was last built from; a rebuild changes it. |
 | **Scope** | A binding's `[Scope]` restriction (tag, feature title, scenario title). |
 | **Alternatives scope** | `BindingScope.Alternatives`: several scopes OR-ed. |

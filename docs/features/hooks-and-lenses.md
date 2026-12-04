@@ -77,7 +77,7 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant T as HookCodeLensTagger (devenv.exe)
+    participant T as LineKeyedCodeLensTagger from FeatureCodeLensTaggerProvider (devenv.exe)
     participant OOP as Data-point providers (ServiceHub host)
     participant DP as HookCodeLensDataPoint
     participant L as HookCodeLensCallbackListener (devenv.exe)
@@ -85,7 +85,7 @@ sequenceDiagram
 
     T->>S: textDocument/codeLens (via HookCodeLensRedirect)
     S-->>T: own-level and step-hooks lenses
-    T->>T: one line-scoped HookCodeLensTag per Feature:/Scenario: line, TagsChanged
+    T->>T: merge with the Run lens placements, one LineCodeLensTag per Feature:/Scenario: line, TagsChanged
     OOP->>DP: both providers create a data point for the same tag
     DP->>L: ICodeLensCallbackService GetLenses(fileUri)
     L->>S: textDocument/codeLens (same bridge)
