@@ -4,7 +4,7 @@ using System.Linq;
 namespace Reqnroll.IdeSupport.Common.Configuration.Model;
 
 /// <summary>TraceabilityConfiguration</summary>
-public class TraceabilityConfiguration
+public sealed class TraceabilityConfiguration
 {
     /// <summary>Gets or sets the tag links.</summary>
     public TagLinkConfiguration[] TagLinks { get; set; } = new TagLinkConfiguration[0];
@@ -45,7 +45,7 @@ public class TraceabilityConfiguration
     #region Equality
 
     /// <summary>Determines whether this instance has the same tag links as <paramref name="other"/>.</summary>
-    protected bool Equals(TraceabilityConfiguration other) =>
+    private bool Equals(TraceabilityConfiguration other) =>
         (TagLinks ?? Array.Empty<TagLinkConfiguration>()).SequenceEqual(other.TagLinks ?? Array.Empty<TagLinkConfiguration>());
 
     /// <summary>Determines whether <paramref name="obj"/> is a <see cref="TraceabilityConfiguration"/> with the same tag links.</summary>

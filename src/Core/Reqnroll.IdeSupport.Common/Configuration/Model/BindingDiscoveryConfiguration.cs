@@ -1,7 +1,7 @@
 ﻿namespace Reqnroll.IdeSupport.Common.Configuration.Model;
 
 /// <summary>BindingDiscoveryConfiguration</summary>
-public class BindingDiscoveryConfiguration
+public sealed class BindingDiscoveryConfiguration
 {
     /// <summary>Gets or sets the connector path.</summary>
     public string? ConnectorPath { get; set; } = null;
@@ -19,7 +19,7 @@ public class BindingDiscoveryConfiguration
     #region Equality
 
     /// <summary>Determines whether this instance has the same connector path as <paramref name="other"/>.</summary>
-    protected bool Equals(BindingDiscoveryConfiguration other)
+    private bool Equals(BindingDiscoveryConfiguration other)
     {
         return ConnectorPath == other.ConnectorPath;
     }

@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 namespace Reqnroll.IdeSupport.Common.Configuration.Model;
 
 /// <summary>ReqnrollConfiguration</summary>
-public class ReqnrollConfiguration
+public sealed class ReqnrollConfiguration
 {
     /// <summary>Gets or sets the is reqnroll project.</summary>
     public bool? IsReqnrollProject { get; set; }
@@ -38,7 +38,7 @@ public class ReqnrollConfiguration
     #region Equality
 
     /// <summary>Determines whether this instance has the same setting values as <paramref name="other"/>.</summary>
-    protected bool Equals(ReqnrollConfiguration other) => IsReqnrollProject == other.IsReqnrollProject &&
+    private bool Equals(ReqnrollConfiguration other) => IsReqnrollProject == other.IsReqnrollProject &&
                                                           string.Equals(Version, other.Version) &&
                                                           string.Equals(ConfigFilePath, other.ConfigFilePath) &&
                                                           (Traits ?? Array.Empty<ReqnrollProjectTraits>()).SequenceEqual(other.Traits ?? Array.Empty<ReqnrollProjectTraits>());

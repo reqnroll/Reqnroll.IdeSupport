@@ -158,6 +158,49 @@ public class InlayHintServiceTests
         hint.Tooltip.Should().Contain("N.RowOneSteps.M").And.Contain("N.RowTwoSteps.M");
     }
 
+    private static FeatureBindingMatchSet MatchSetWithItems(params MatchResultItem[] items)
+    {
+        var snapshot = Snap("Feature: F\nScenario: S\n\tGiven a step\n");
+        var range = GherkinRange.FromPoint(snapshot, startOffset: "Feature: F\nScenario: S\n\tGiven ".Length, length: "a step".Length);
+        var result = MatchResult.CreateMultiMatch(items);
+        var match = new StepBindingMatch(DocumentId, range, result);
+        return new FeatureBindingMatchSet(DocumentId, ProjectOwner.Unknown, 1, 0, new[] { match });
+    }
+
+    [Fact]
+    public void The_same_binding_reached_as_two_instances_produces_one_Binding_hint()
+    {
+        // A step definition reached through two registries arrives as two instances with one BindingId.
+        var first = Binding("a step", "N.Steps.M");
+        var second = Binding("a step", "N.Steps.M");
+
+        var hints = CreateSut().Build(MatchSetWithItems(
+            MatchResultItem.CreateMatch(first, ParameterMatch.NotMatch),
+            MatchResultItem.CreateMatch(second, ParameterMatch.NotMatch)));
+
+        var hint = hints.Should().ContainSingle().Subject;
+        hint.Kind.Should().Be(GherkinInlayHintKind.Binding);
+        hint.Label.Should().Be("→ Steps.M");
+    }
+
+    [Fact]
+    public void Ambiguous_candidates_count_the_same_binding_reached_as_two_instances_once()
+    {
+        var first = Binding("ambiguous step", "N.M1");
+        var firstAgain = Binding("ambiguous step", "N.M1");
+        var other = Binding("ambiguous step", "N.M2");
+
+        var hints = CreateSut().Build(MatchSetWithItems(
+            MatchResultItem.CreateMatch(first, ParameterMatch.NotMatch).CloneToAmbiguousItem(),
+            MatchResultItem.CreateMatch(firstAgain, ParameterMatch.NotMatch).CloneToAmbiguousItem(),
+            MatchResultItem.CreateMatch(other, ParameterMatch.NotMatch).CloneToAmbiguousItem()));
+
+        var hint = hints.Should().ContainSingle().Subject;
+        hint.Kind.Should().Be(GherkinInlayHintKind.Ambiguous);
+        hint.Label.Should().Be("→ 2 matches");
+        hint.Tooltip.Should().Be("N.M1()\nN.M2()");
+    }
+
     [Fact]
     public void Multiple_steps_each_produce_their_own_hint_at_their_own_range()
     {

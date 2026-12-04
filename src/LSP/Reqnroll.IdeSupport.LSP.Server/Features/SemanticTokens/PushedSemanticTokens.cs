@@ -6,18 +6,42 @@ namespace Reqnroll.IdeSupport.LSP.Server.Features.SemanticTokens;
 /// What to send the client for one <c>reqnroll/semanticTokens</c> push: the complete token set, only the
 /// tokens on a changed line range, or nothing because the client already holds exactly these tokens.
 /// </summary>
-/// <param name="Data">The LSP relative-encoded tokens to send (the full set, or just those on the changed lines).</param>
-/// <param name="StartLine">First line (inclusive) the client must replace, or null when <paramref name="Data"/> is the full set.</param>
-/// <param name="EndLine">Last line (inclusive) the client must replace, or null when <paramref name="Data"/> is the full set.</param>
-/// <param name="TokenCount">Number of tokens in the complete set the client holds after applying this push.</param>
-/// <param name="Unchanged">True when the client already holds these tokens and no notification is needed.</param>
-public readonly record struct SemanticTokenPush(
-    int[] Data,
-    int? StartLine,
-    int? EndLine,
-    int TokenCount,
-    bool Unchanged)
+/// <remarks>
+/// A class, not a record: it holds an array, which a record would compare by reference, and nothing
+/// compares two pushes.
+/// </remarks>
+public sealed class SemanticTokenPush
 {
+    /// <summary>Creates a push.</summary>
+    /// <param name="data">The LSP relative-encoded tokens to send (the full set, or just those on the changed lines).</param>
+    /// <param name="startLine">First line (inclusive) the client must replace, or null when <paramref name="data"/> is the full set.</param>
+    /// <param name="endLine">Last line (inclusive) the client must replace, or null when <paramref name="data"/> is the full set.</param>
+    /// <param name="tokenCount">Number of tokens in the complete set the client holds after applying this push.</param>
+    /// <param name="unchanged">True when the client already holds these tokens and no notification is needed.</param>
+    public SemanticTokenPush(int[] data, int? startLine, int? endLine, int tokenCount, bool unchanged)
+    {
+        Data = data;
+        StartLine = startLine;
+        EndLine = endLine;
+        TokenCount = tokenCount;
+        Unchanged = unchanged;
+    }
+
+    /// <summary>The LSP relative-encoded tokens to send (the full set, or just those on the changed lines).</summary>
+    public int[] Data { get; }
+
+    /// <summary>First line (inclusive) the client must replace, or null when <see cref="Data"/> is the full set.</summary>
+    public int? StartLine { get; }
+
+    /// <summary>Last line (inclusive) the client must replace, or null when <see cref="Data"/> is the full set.</summary>
+    public int? EndLine { get; }
+
+    /// <summary>Number of tokens in the complete set the client holds after applying this push.</summary>
+    public int TokenCount { get; }
+
+    /// <summary>True when the client already holds these tokens and no notification is needed.</summary>
+    public bool Unchanged { get; }
+
     /// <summary>True when only the tokens on <see cref="StartLine"/>..<see cref="EndLine"/> are carried.</summary>
     public bool IsRanged => StartLine.HasValue;
 }
@@ -201,7 +225,7 @@ public sealed class PushedSemanticTokens : IPushedSemanticTokens
         }
 
         if (to < 0)
-            return new SemanticTokenPush(Array.Empty<int>(), null, null, current.Length, Unchanged: true);
+            return new SemanticTokenPush(Array.Empty<int>(), null, null, current.Length, unchanged: true);
 
         var slice = current
             .Where(t => t.Line >= from && t.Line <= to)
@@ -210,11 +234,11 @@ public sealed class PushedSemanticTokens : IPushedSemanticTokens
 
         baseline.RangedSinceFull++;
         return new SemanticTokenPush(
-            SemanticTokensService.DeltaEncode(slice).ToArray(), from, to, current.Length, Unchanged: false);
+            SemanticTokensService.DeltaEncode(slice).ToArray(), from, to, current.Length, unchanged: false);
     }
 
     private static SemanticTokenPush Full(int[] encodedTokens, int tokenCount)
-        => new(encodedTokens, null, null, tokenCount, Unchanged: false);
+        => new(encodedTokens, null, null, tokenCount, unchanged: false);
 
     private static Token[] DecodeAbsolute(int[] data)
     {

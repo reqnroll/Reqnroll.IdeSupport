@@ -3,7 +3,7 @@
 namespace Reqnroll.IdeSupport.LSP.Connector.Models;
 
 /// <summary>StepScope</summary>
-public class StepScope
+public sealed class StepScope
 {
     /// <summary>Gets or sets the tag.</summary>
     public string Tag { get; set; }
@@ -17,7 +17,7 @@ public class StepScope
     #region Equality
 
     /// <summary>Gets or sets the equals.</summary>
-    protected bool Equals(StepScope other) => string.Equals(Tag, other.Tag) &&
+    private bool Equals(StepScope other) => string.Equals(Tag, other.Tag) &&
                                               string.Equals(FeatureTitle, other.FeatureTitle) &&
                                               string.Equals(ScenarioTitle, other.ScenarioTitle) &&
                                               string.Equals(Error, other.Error);

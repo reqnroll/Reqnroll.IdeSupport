@@ -3,7 +3,7 @@
 namespace Reqnroll.IdeSupport.LSP.Connector.Models;
 
 /// <summary>Hook</summary>
-public class Hook
+public sealed class Hook
 {
     /// <summary>Gets or sets the type.</summary>
     public string Type { get; set; }
@@ -30,7 +30,7 @@ public class Hook
     #region Equality
 
     /// <summary>Gets or sets the equals.</summary>
-    protected bool Equals(Hook other)
+    private bool Equals(Hook other)
     {
         return Type == other.Type && HookOrder == other.HookOrder && Method == other.Method && Equals(Scope, other.Scope) && Error == other.Error && SourceLocation == other.SourceLocation &&
                Equals(MethodIdentity, other.MethodIdentity);

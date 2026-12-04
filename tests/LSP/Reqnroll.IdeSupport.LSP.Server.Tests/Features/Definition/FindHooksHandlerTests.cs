@@ -141,7 +141,13 @@ public class FindHooksHandlerTests
             scope: null, hookType, hookOrder: null, error: null);
 
     private static FindHooksParams IncludingUnresolved(FindHooksParams request) =>
-        request with { IncludeUnresolved = true };
+        new()
+        {
+            TextDocument      = request.TextDocument,
+            Position          = request.Position,
+            OwnLevelOnly      = request.OwnLevelOnly,
+            IncludeUnresolved = true,
+        };
 
     // ── Hooks with no local source, navigable by method identity ──────────
 

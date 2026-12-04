@@ -6,13 +6,26 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 namespace Reqnroll.IdeSupport.LSP.Server.Features.Definition;
 
 /// <summary>
-/// Request params for the custom <c>reqnroll/findHooks</c> request. Extends the standard
-/// position params with an optional flag set by the hook-count CodeLens
+/// Request params for the custom <c>reqnroll/findHooks</c> request. Has the shape of the standard
+/// <see cref="TextDocumentPositionParams"/> plus an optional flag set by the hook-count CodeLens
 /// so that clicking a lens shows exactly the hooks it counted, instead of the cumulative list
 /// a manual "Go to Hooks" invocation from the cursor still returns.
 /// </summary>
-public sealed record FindHooksParams : TextDocumentPositionParams
+/// <remarks>
+/// Declares the position members itself rather than deriving from
+/// <see cref="TextDocumentPositionParams"/>, which is a record: a settable DTO is a class here, and a
+/// class cannot derive from a record. The JSON shape is the same.
+/// </remarks>
+public sealed class FindHooksParams
 {
+    /// <summary>The document the position is in.</summary>
+    [JsonProperty("textDocument")]
+    public TextDocumentIdentifier TextDocument { get; set; } = null!;
+
+    /// <summary>The position inside the document.</summary>
+    [JsonProperty("position")]
+    public Position Position { get; set; } = null!;
+
     /// <summary>
     /// When <see langword="true"/>, restricts results to hook types native to the resolved
     /// context level (see <see cref="Reqnroll.IdeSupport.LSP.Core.Bindings.HookMatching.GetOwnLevelHookTypes"/>)

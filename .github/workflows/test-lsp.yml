@@ -97,13 +97,6 @@ jobs:
           restore-keys: |
             nuget-${{ runner.os }}-
 
-      - name: Restore Connector
-        # Reqnroll.IdeSupport.LSP.Server.csproj's BuildConnector target invokes Connector.csproj
-        # via a direct <MSBuild Targets="Build"> task call (not a ProjectReference — multi-targeted
-        # projects don't expose GetTargetPath at the outer build level), so `dotnet restore` on the
-        # server project never reaches it. Restore it explicitly first.
-        run: dotnet restore ${{ env.CONNECTOR_PROJECT }}
-
       - name: Restore LSP.Core
         run: dotnet restore ${{ env.LSP_CORE_PROJECT }}
 
@@ -144,12 +137,6 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
           restore-keys: |
             nuget-${{ runner.os }}-
-
-      - name: Restore Connector
-        # Reqnroll.IdeSupport.LSP.Server.Tests references LSP.Server, which pulls in the
-        # BuildConnector target — see build-lsp's identical step for why this needs an
-        # explicit restore.
-        run: dotnet restore ${{ env.CONNECTOR_PROJECT }}
 
       - name: Restore LSP.Core.Tests
         run: dotnet restore ${{ env.LSP_CORE_TESTS_PROJECT }}
@@ -237,9 +224,6 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
           restore-keys: |
             nuget-${{ runner.os }}-
-
-      - name: Restore Connector
-        run: dotnet restore ${{ env.CONNECTOR_PROJECT }}
 
       - name: Restore LSP.Server.Specs
         run: dotnet restore ${{ env.LSP_SERVER_SPECS_PROJECT }}

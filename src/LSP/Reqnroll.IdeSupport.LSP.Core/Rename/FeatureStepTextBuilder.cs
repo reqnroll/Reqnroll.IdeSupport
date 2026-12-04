@@ -189,7 +189,8 @@ public static class FeatureStepTextBuilder
     /// can be preserved around whatever static wording the user typed. Returns <see
     /// langword="null"/> when a parameter value can no longer be found verbatim in the edited
     /// text — i.e. the user changed a parameter value rather than the step's wording, which
-    /// this flow does not support.
+    /// this flow does not support. An empty parameter value has no text to search for and is
+    /// placed by the unedited text around it instead (see <see cref="LocateEmptyValue"/>).
     /// </summary>
     public static string? DeriveExpressionFromEditedText(string oldExpression, string oldStepText, string newStepText)
     {
@@ -210,8 +211,9 @@ public static class FeatureStepTextBuilder
         if (regionEnd < regionStart)
             return null;
 
-        // Extract each parameter value from the original concrete text, in order.
+        // Extract each parameter value, and where it starts, from the original concrete text, in order.
         var values = new List<string>();
+        var valueStarts = new List<int>();
         var cursor = regionStart;
         for (int i = 1; i < oldSegments.Count - 1; i++)
         {
@@ -222,9 +224,11 @@ public static class FeatureStepTextBuilder
             if (idx < 0)
                 return null;
             values.Add(oldStepText.Substring(cursor, idx - cursor));
+            valueStarts.Add(cursor);
             cursor = idx + seg.Length;
         }
         values.Add(oldStepText.Substring(cursor, regionEnd - cursor));
+        valueStarts.Add(cursor);
 
         var slots = StepExpressionParameters.ExtractSlots(oldExpression);
         if (slots.Count != values.Count)
@@ -234,10 +238,11 @@ public static class FeatureStepTextBuilder
         // static segments around them.
         var searchFrom = 0;
         var newSegments = new List<string>();
-        foreach (var value in values)
+        for (int i = 0; i < values.Count; i++)
         {
+            var value = values[i];
             int idx = value.Length == 0
-                ? searchFrom
+                ? LocateEmptyValue(oldStepText, newStepText, valueStarts[i], searchFrom)
                 : newStepText.IndexOf(value, searchFrom, StringComparison.Ordinal);
             if (idx < 0)
                 return null;
@@ -254,6 +259,38 @@ public static class FeatureStepTextBuilder
                 result.Append(slots[i]);
         }
         return result.ToString();
+    }
+
+    /// <summary>
+    /// Locates, in <paramref name="newStepText"/>, an empty parameter value that started at
+    /// <paramref name="oldIndex"/> in <paramref name="oldStepText"/>. An empty value has no text
+    /// to search for, so it is placed by the unedited text around it: at the same offset from the
+    /// start when the edit left everything before it unchanged, otherwise at the same offset from
+    /// the end when the edit left everything after it unchanged. Returns -1 when neither holds or
+    /// the position falls before <paramref name="searchFrom"/>, the end of the previous value.
+    /// </summary>
+    private static int LocateEmptyValue(string oldStepText, string newStepText, int oldIndex, int searchFrom)
+    {
+        var maxCommon = Math.Min(oldStepText.Length, newStepText.Length);
+
+        var commonPrefix = 0;
+        while (commonPrefix < maxCommon && oldStepText[commonPrefix] == newStepText[commonPrefix])
+            commonPrefix++;
+
+        var commonSuffix = 0;
+        while (commonSuffix < maxCommon &&
+               oldStepText[oldStepText.Length - 1 - commonSuffix] == newStepText[newStepText.Length - 1 - commonSuffix])
+            commonSuffix++;
+
+        int idx;
+        if (oldIndex <= commonPrefix)
+            idx = oldIndex;
+        else if (oldStepText.Length - oldIndex <= commonSuffix)
+            idx = newStepText.Length - (oldStepText.Length - oldIndex);
+        else
+            return -1;
+
+        return idx >= searchFrom ? idx : -1;
     }
 
     private static readonly System.Text.RegularExpressions.Regex PlaceholderPattern
