@@ -23,6 +23,8 @@ Examples:
 # A multi-targeted project is discovered against the one target framework the IDE announces for
 # it, as the legacy Visual Studio extension did. The IDE announces the same project file again when
 # that choice changes, and the server then discovers against the newly announced output.
+# Each wait is on the other framework's step becoming unbound: until discovery lands no step is
+# reported as undefined, so "is reported as bound" alone passes before discovery has run.
 Scenario: A multi-targeted project is discovered against the target framework the IDE announces
 	Given the LSP server is started
 	When the project is announced with the prebuilt bindings fixture's net481 output
@@ -34,8 +36,8 @@ Scenario: A multi-targeted project is discovered against the target framework th
 			Given a step only the net481 build defines
 			Given a step only the net10.0 build defines
 		"""
-	Then the feature step "a step only the net481 build defines" is reported as bound within 60 seconds
-	And the feature step "a step only the net10.0 build defines" is reported as unbound
+	Then the feature step "a step only the net10.0 build defines" is reported as unbound within 60 seconds
+	And the feature step "a step only the net481 build defines" is reported as bound
 	When the project is announced with the prebuilt bindings fixture's net10.0 output
-	Then the feature step "a step only the net10.0 build defines" is reported as bound within 60 seconds
-	And the feature step "a step only the net481 build defines" is reported as unbound within 30 seconds
+	Then the feature step "a step only the net481 build defines" is reported as unbound within 60 seconds
+	And the feature step "a step only the net10.0 build defines" is reported as bound
