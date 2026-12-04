@@ -271,4 +271,238 @@ public class FeatureStepTextBuilderTests
 
         result.Should().BeNull();
     }
+
+    // ── Several parameters on the static-segment path: placeholders and concrete values mixed,
+    //    so neither the regex (it cannot match "<count>") nor the outline-placeholder strategy
+    //    (one placeholder, three slots) can stand in for a wrong static-segment result. ────────
+
+    private const string ThreeParamOldExpression = "the {int} of {string} weigh {word}";
+    private const string ThreeParamNewExpression = "the {int} of {string} now weigh {word}";
+    private static readonly Regex ThreeParamRegex = new("^the (-?\\d+) of (?:\"([^\"]*)\"|'([^']*)') weigh ([^\\s]+)$");
+
+    [Fact]
+    public void Build_three_params_preserve_placeholder_and_values_in_order()
+    {
+        var result = FeatureStepTextBuilder.Build(
+            ThreeParamNewExpression, ThreeParamOldExpression, ThreeParamRegex,
+            "the <count> of \"apples\" weigh <weight>");
+
+        result.Should().Be("the <count> of \"apples\" now weigh <weight>");
+    }
+
+    [Fact]
+    public void Build_three_params_interior_static_text_no_longer_matching_falls_through_to_new_expression()
+    {
+        // Prefix and suffix still match, but the interior " of " is gone, so the parameter values
+        // cannot be located and static-segment substitution must give up rather than guess.
+        var result = FeatureStepTextBuilder.Build(
+            ThreeParamNewExpression, ThreeParamOldExpression, ThreeParamRegex,
+            "the <count> from \"apples\" weigh <weight>");
+
+        result.Should().Be(ThreeParamNewExpression);
+    }
+
+    [Fact]
+    public void Build_adjacent_params_at_start_of_step_keep_the_parameter_region()
+    {
+        // No prefix and an empty interior segment between the first two parameters: the first
+        // value starts at the very beginning of the step and runs up to the second.
+        var result = FeatureStepTextBuilder.Build(
+            "{int}{word} and {word} were eaten", "{int}{word} and {word} were left",
+            regex: null,
+            "<count>kg and <more> were left");
+
+        result.Should().Be("<count>kg and <more> were eaten");
+    }
+
+    // ── Empty parameter values ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Build_empty_quoted_string_value_keeps_its_quotes()
+    {
+        // The regex captures only the (empty) inner text, so the regex strategy would drop the
+        // quotes; static-segment substitution keeps the parameter region verbatim.
+        var result = FeatureStepTextBuilder.Build(
+            "I ate {string} cukes", "I have {string} cukes",
+            new Regex("^I have (?:\"([^\"]*)\"|'([^']*)') cukes$"),
+            "I have \"\" cukes");
+
+        result.Should().Be("I ate \"\" cukes");
+    }
+
+    [Fact]
+    public void Build_empty_parameter_region_is_preserved()
+    {
+        // The parameter region between "the name is \"" and "\"" is empty. No regex is available
+        // to fall back on, so only static-segment substitution can produce the renamed text.
+        var result = FeatureStepTextBuilder.Build(
+            "the user name is \"(.*)\"", "the name is \"(.*)\"",
+            regex: null,
+            "the name is \"\"");
+
+        result.Should().Be("the user name is \"\"");
+    }
+
+    // ── Regex fallback: group bookkeeping ───────────────────────────────────────────────────
+
+    [Fact]
+    public void Build_regex_fallback_skips_nested_optional_group_that_did_not_participate()
+    {
+        // "( big)?" sits inside the first parameter and does not take part in the match. It must
+        // not take a value of its own, or "cukes" would shift out of the second slot.
+        var result = FeatureStepTextBuilder.Build(
+            @"I ate ((\d+)( big)?) (\w+)", oldExpression: null,
+            new Regex(@"^I have ((\d+)( big)?) (\w+)$"),
+            "I have 3 cukes");
+
+        result.Should().Be("I ate 3 cukes");
+    }
+
+    [Fact]
+    public void Build_regex_fallback_ignores_nested_group_ending_where_outer_group_ends()
+    {
+        // "(b)" ends exactly where "(a(b))" ends; it is still nested and must not shift "c"
+        // out of the second slot.
+        var result = FeatureStepTextBuilder.Build(
+            @"x(a(b)) (\w+)", oldExpression: null,
+            new Regex(@"^(a(b)) (\w+)$"),
+            "ab c");
+
+        result.Should().Be("xab c");
+    }
+
+    // ── DeriveExpressionFromEditedText with several parameters ──────────────────────────────
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_three_params_preserve_slots_in_order()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            ThreeParamOldExpression, "the 3 of \"apples\" weigh 2kg", "the 3 of \"apples\" now weigh 2kg");
+
+        result.Should().Be(ThreeParamNewExpression);
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_interior_static_text_mismatch_returns_null()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            ThreeParamOldExpression, "the 3 from \"apples\" weigh 2kg", "the 3 from \"apples\" now weigh 2kg");
+
+        result.Should().BeNull();
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_parameter_at_start_of_step_preserves_slot()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            "{int} cukes are in {string}", "5 cukes are in \"the bowl\"", "5 pickles are in \"the bowl\"");
+
+        result.Should().Be("{int} pickles are in {string}");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_prefix_no_longer_matching_returns_null()
+    {
+        // The suffix " cukes" still matches but the prefix "I have " does not.
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            "I have {int} cukes", "We have 5 cukes", "We have 5 pickles");
+
+        result.Should().BeNull();
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_empty_quoted_string_value_preserves_slot()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            "I have {string} cukes", "I have \"\" cukes", "I ate \"\" cukes");
+
+        result.Should().Be("I ate {string} cukes");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_empty_parameter_value_keeps_slot_in_place()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            "the name is \"(.*)\"", "the name is \"\"", "the user name is \"\"");
+
+        result.Should().Be("the user name is \"(.*)\"");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_empty_value_before_the_edited_wording_keeps_slot_in_place()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            "\"(.*)\" is the name", "\"\" is the name", "\"\" is the user name");
+
+        result.Should().Be("\"(.*)\" is the user name");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_empty_value_after_another_value_keeps_slot_in_place()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            "the (\\d+) named \"(.*)\"", "the 3 named \"\"", "the 3 items named \"\"");
+
+        result.Should().Be("the (\\d+) items named \"(.*)\"");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_empty_value_with_edits_on_both_sides_returns_null()
+    {
+        // The wording changed both before and after the empty value, so there is no unedited
+        // text left to place its slot by.
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            "say \"(.*)\" now", "say \"\" now", "shout \"\" later");
+
+        result.Should().BeNull();
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_adjacent_params_at_start_of_step_preserve_slots()
+    {
+        // No prefix and an empty interior segment: the first value starts at the very beginning
+        // of the step.
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            "{int}{word} and {word} were left", "5kg and more were left", "5kg and more were eaten");
+
+        result.Should().Be("{int}{word} and {word} were eaten");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_empty_value_when_wording_is_appended()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            "the name is \"(.*)\"", "the name is \"\"", "the name is \"\" again");
+
+        result.Should().Be("the name is \"(.*)\" again");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_empty_value_when_wording_is_prepended()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            "the name is \"(.*)\"", "the name is \"\"", "now the name is \"\"");
+
+        result.Should().Be("now the name is \"(.*)\"");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_empty_value_directly_after_another_value_keeps_slot_in_place()
+    {
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            @"the (\d+)(\w*) items", "the 3 items", "the 3 big items");
+
+        result.Should().Be(@"the (\d+)(\w*) big items");
+    }
+
+    [Fact]
+    public void DeriveExpressionFromEditedText_empty_value_placed_before_the_previous_value_returns_null()
+    {
+        // The first value changed from "bob" to "alice"; "bob" is then only found at the end of
+        // the step, after where the empty value belongs, so the values are out of order.
+        var result = FeatureStepTextBuilder.DeriveExpressionFromEditedText(
+            @"(\w+) said ""(.*)"" to bob", "bob said \"\" to bob", "alice said \"\" to bob");
+
+        result.Should().BeNull();
+    }
 }

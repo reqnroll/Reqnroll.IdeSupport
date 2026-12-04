@@ -38,6 +38,7 @@ an entry.
 
 ### Fixed
 
+- **All IDEs:** Renaming a step by editing its text in a `.feature` file keeps a parameter in place when the step's value for it is empty, such as `""` for `"(.*)"`. The step definition used to get the parameter moved to the start of its text, and the same rename garbled the other steps that use it. (#1559 by @clrudolphi)
 - **All IDEs:** Renaming a step from a step definition written with a raw string literal (`"""..."""`) no longer shows quote characters in the rename box, which became part of the step text when left in. The attribute also stays a raw string literal instead of being rewritten as a regular string with its backslashes doubled. (#1558 by @clrudolphi)
 - **Visual Studio:** "Define step(s)" puts a new step-definition class in the project's default namespace (its `RootNamespace`) when that differs from the project name, instead of a namespace named after the project. (#1565 by @clrudolphi)
 - **All IDEs:** The language server no longer stops now and then right after it reads a project's step definitions, which showed up as a lost connection followed by a restart. (#1504 by @clrudolphi)
