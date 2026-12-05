@@ -27,4 +27,6 @@
     </Resource>
   </ItemGroup>
 
+  <Import Project="$(RepoRoot)build/VsHostBannedApis.props" />
+
 </Project>

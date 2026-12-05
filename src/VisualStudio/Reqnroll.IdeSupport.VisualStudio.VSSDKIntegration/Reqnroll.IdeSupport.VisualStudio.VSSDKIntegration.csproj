@@ -42,7 +42,6 @@
     <PackageReference Include="NuGet.VisualStudio.Contracts" Version="17.14.0" />
     <PackageReference Include="System.Collections.Immutable" Version="9.0.0" />
     <PackageReference Include="System.IO.Abstractions" Version="22.1.1" />
-    <PackageReference Include="System.Threading.Channels" Version="9.0.0" />
     <PackageReference Include="Microsoft.ApplicationInsights" Version="2.23.0" />
   </ItemGroup>
 
@@ -108,5 +107,7 @@
     <Error Condition="'$(TelemetryEffectiveEnvironment)' == 'Prod' And $([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\$(TelemetryConnectionFile)').Contains('TODO'))"
            Text="$(TelemetryConnectionFile) still contains a TODO placeholder; paste the real Application Insights connection string before a Prod build." />
   </Target>
+
+  <Import Project="$(RepoRoot)build/VsHostBannedApis.props" />
 
 </Project>
