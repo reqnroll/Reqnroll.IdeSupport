@@ -10,7 +10,6 @@ using Microsoft.VisualStudio.Imaging;
 using Microsoft.VisualStudio.Imaging.Interop;
 using Microsoft.VisualStudio.Language.CodeLens;
 using Microsoft.VisualStudio.Language.CodeLens.Remoting;
-using Microsoft.VisualStudio.TestWindow;
 using Microsoft.VisualStudio.Threading;
 using Reqnroll.IdeSupport.Common.Logging;
 
@@ -20,7 +19,8 @@ namespace Reqnroll.IdeSupport.VisualStudio.RunTestCodeLens;
 /// A single Run CodeLens data point (Test-Runner-Integration-Design ("Run and Debug per IDE" and "Recognising a failed step")): resolves the "Run" label and,
 /// on request, wires the Details popup's Run/Debug actions to VS's own internal Test Explorer
 /// commands via <see cref="TestExplorerCommandIds"/> — no VS-specific run/debug invocation logic is
-/// needed, Test Explorer does the actual work once handed the right <see cref="TestMethodIdentifier"/>.
+/// needed, Test Explorer does the actual work once handed the right <c>TestMethodIdentifier</c>s
+/// (built by <see cref="TestWindowInternal"/>).
 /// </summary>
 /// <remarks>
 /// Runs out-of-process; reaches the LSP bridge via <see cref="ICodeLensCallbackService"/> calling
@@ -30,7 +30,7 @@ namespace Reqnroll.IdeSupport.VisualStudio.RunTestCodeLens;
 /// UI thread synchronously on <see cref="GetDetailsAsync"/> without pumping the message queue, so
 /// that method must never make its own callback round-trip. <see cref="GetDataAsync"/> — which
 /// always runs first, on a normal async path — pre-fetches and caches the resolved
-/// <see cref="TestMethodIdentifier"/> set here; <see cref="GetDetailsAsync"/> only reads the cache.
+/// <see cref="RunTestMethodId"/> set here; <see cref="GetDetailsAsync"/> only reads the cache.
 /// </remarks>
 internal sealed class RunTestCodeLensDataPoint : IAsyncCodeLensDataPoint
 {
@@ -39,7 +39,7 @@ internal sealed class RunTestCodeLensDataPoint : IAsyncCodeLensDataPoint
     private readonly int _line;
     private readonly IIdeSupportLogger _logger;
 
-    private IReadOnlyList<TestMethodIdentifier> _cachedMethods = Array.Empty<TestMethodIdentifier>();
+    private IReadOnlyList<RunTestMethodId> _cachedMethods = Array.Empty<RunTestMethodId>();
     private RunTestOutcomeEntry? _cachedOutcome;
 
     public RunTestCodeLensDataPoint(CodeLensDescriptor descriptor, ICodeLensCallbackService callbackService, string fileUri, int line, IIdeSupportLogger logger)
@@ -83,7 +83,7 @@ internal sealed class RunTestCodeLensDataPoint : IAsyncCodeLensDataPoint
         if (onThisLine.Count == 0)
         {
             _logger.LogVerbose($"RunTestCodeLensDataPoint: GetDataAsync — no target resolved for line={_line} in {_fileUri}.");
-            _cachedMethods = Array.Empty<TestMethodIdentifier>();
+            _cachedMethods = Array.Empty<RunTestMethodId>();
             // Clear alongside _cachedMethods: a stale entry here would leave GetDetailsAsync
             // rendering a previous outcome's row table for a line that just resolved to no target at
             // all (fresh-eyes review finding — this can happen on a transient failure of the callback
@@ -100,7 +100,7 @@ internal sealed class RunTestCodeLensDataPoint : IAsyncCodeLensDataPoint
         // supplies every variant method. Live confirmation that Test Explorer runs every
         // element for an individual-methods Outline is still outstanding.
         _cachedMethods = onThisLine
-            .Select(e => new TestMethodIdentifier(e.OutputAssemblyPath, $"{e.DeclaringTypeFullName}.{e.MethodName}", e.DeclaringTypeFullName, e.MethodName))
+            .Select(e => RunTestMethodId.Create(e.OutputAssemblyPath, e.DeclaringTypeFullName, e.MethodName))
             .Distinct()
             .ToList();
 
@@ -172,15 +172,15 @@ internal sealed class RunTestCodeLensDataPoint : IAsyncCodeLensDataPoint
         var methods = _cachedMethods;
 
         var commands = new List<CodeLensDetailPaneCommand>();
-        if (methods.Count > 0)
+        if (methods.Count > 0 && TryCreateCommandArgument(methods) is { } testMethodIdentifiers)
         {
-            commands.Add(BuildCommand("Run", TestExplorerCommandIds.RunCommandId, methods));
-            commands.Add(BuildCommand("Debug", TestExplorerCommandIds.DebugCommandId, methods));
+            commands.Add(BuildCommand("Run", TestExplorerCommandIds.RunCommandId, testMethodIdentifiers));
+            commands.Add(BuildCommand("Debug", TestExplorerCommandIds.DebugCommandId, testMethodIdentifiers));
             // Reveals the test in the Test Explorer tool window — the
             // supported way to reach the native pass/fail glyph and run history VS's own
             // TestStatusProvider CodeLens already shows on the generated .feature.cs method,
             // without this extension needing the internal ICodeLensTestInformationService itself.
-            commands.Add(BuildCommand("Show in Test Explorer", TestExplorerCommandIds.SyncCommandId, methods));
+            commands.Add(BuildCommand("Show in Test Explorer", TestExplorerCommandIds.SyncCommandId, testMethodIdentifiers));
         }
 
         // Per-row outcome table (implementation plan Phase 2): one entry per test case the logger
@@ -254,7 +254,7 @@ internal sealed class RunTestCodeLensDataPoint : IAsyncCodeLensDataPoint
     /// target resolution) for this method's last-known outcome. Null on "unknown" <em>and</em> on any failure —
     /// the caller then consults the reflection bridge, so a broken callback never costs the glyph.
     /// </summary>
-    private async Task<RunTestOutcomeEntry?> TryGetStoredOutcomeAsync(TestMethodIdentifier method, CancellationToken token)
+    private async Task<RunTestOutcomeEntry?> TryGetStoredOutcomeAsync(RunTestMethodId method, CancellationToken token)
     {
         try
         {
@@ -277,7 +277,7 @@ internal sealed class RunTestCodeLensDataPoint : IAsyncCodeLensDataPoint
     /// nothing rather than something outdated — without consulting the bridge, which would just repeat
     /// VS's own possibly-stale TestStore value.
     /// </summary>
-    private async Task<RunTestOutcomeEntry?> ResolveMethodOutcomeAsync(TestMethodIdentifier method, CancellationToken token)
+    private async Task<RunTestOutcomeEntry?> ResolveMethodOutcomeAsync(RunTestMethodId method, CancellationToken token)
     {
         var stored = await TryGetStoredOutcomeAsync(method, token).ConfigureAwait(false);
         if (stored is { IsRunning: true })
@@ -324,7 +324,26 @@ internal sealed class RunTestCodeLensDataPoint : IAsyncCodeLensDataPoint
         return new RunTestOutcomeEntry(aggregate, rows, lastUpdatedUtc);
     }
 
-    private static CodeLensDetailPaneCommand BuildCommand(string displayName, int commandId, IReadOnlyList<TestMethodIdentifier> methods) =>
+    /// <summary>
+    /// The <c>TestMethodIdentifier[]</c> Test Explorer's commands take, or <see langword="null"/> when
+    /// <see cref="TestWindowInternal"/> can't build one in this process. The lens then offers no commands
+    /// but still shows its label, glyph and outcome table. Runs in-process only (reflection), so it's
+    /// safe on the <see cref="GetDetailsAsync"/> path.
+    /// </summary>
+    private Array? TryCreateCommandArgument(IReadOnlyList<RunTestMethodId> methods)
+    {
+        try
+        {
+            return TestWindowInternal.CreateTestMethodIdentifierArray(methods);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogException(ex, $"RunTestCodeLensDataPoint: GetDetailsAsync — could not create Test Explorer's method identifiers for line={_line}; offering no Run/Debug commands");
+            return null;
+        }
+    }
+
+    private static CodeLensDetailPaneCommand BuildCommand(string displayName, int commandId, Array testMethodIdentifiers) =>
         new()
         {
             CommandDisplayName = displayName,
@@ -333,6 +352,6 @@ internal sealed class RunTestCodeLensDataPoint : IAsyncCodeLensDataPoint
                 CommandSet = TestExplorerCommandIds.CommandSet,
                 CommandId = commandId,
             },
-            CommandArgs = new object[] { methods.ToArray() },
+            CommandArgs = new object[] { testMethodIdentifiers },
         };
 }
