@@ -387,6 +387,9 @@ prioritizing it.
 
 ## Where does telemetry data go?
 
+Our [privacy policy](https://github.com/reqnroll/Reqnroll.IdeSupport/blob/main/PRIVACY.md) covers what is
+collected, where it is stored, who can read it and how to turn it off. This section adds the technical detail.
+
 The extension sends anonymous usage and diagnostic telemetry to help the
 maintainers locate bugs and performance problems. It consists of event names,
 counts, flags, durations and coarse duration buckets, plus the IDE kind and

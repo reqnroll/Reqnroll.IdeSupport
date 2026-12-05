@@ -94,4 +94,13 @@ public class WelcomeDialogViewModelTests
         var vm = new WelcomeDialogViewModel();
         vm.FinishButtonLabel.Should().NotBeNullOrEmpty();
     }
+
+    [Fact]
+    public void A_page_links_the_privacy_policy()
+    {
+        var vm = new WelcomeDialogViewModel();
+
+        vm.Pages.OfType<MarkDownWizardPageViewModel>()
+            .Should().Contain(page => page.Text.Contains(UpgradeDialogViewModel.PRIVACY_POLICY_URL));
+    }
 }

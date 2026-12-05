@@ -44,6 +44,11 @@ pages.
 
   [Troubleshooting](https://docs.reqnroll.net/latest/ide-support/troubleshooting.html)
 
+- **Privacy** — the extension sends anonymous usage data to help us improve
+  it. Read what we collect and how to turn it off.
+
+  [Privacy policy](https://github.com/reqnroll/Reqnroll.IdeSupport/blob/main/PRIVACY.md)
+
 > **Tip:** open a `.feature` file to see the extension in action. If a step
 > has no matching binding yet, use the **Define Steps** quick fix to
 > scaffold it.
