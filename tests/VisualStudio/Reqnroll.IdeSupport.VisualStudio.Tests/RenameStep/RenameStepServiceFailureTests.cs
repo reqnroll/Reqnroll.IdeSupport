@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using AwesomeAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Reqnroll.IdeSupport.VisualStudio.Extension.RenameStep;
 using Reqnroll.IdeSupport.VisualStudio.Extension.LspInterception;
@@ -84,6 +86,21 @@ public class RenameStepServiceFailureTests
     }
 
     [Fact]
+    public async Task Any_other_server_error_is_logged_with_the_error_payload()
+    {
+        await using var server = await ScriptedServerPipe.StartAsync();
+        server.ReplyWithError(-32603, "internal detail");
+        var logger = new RecordingLogger();
+
+        await Assert.ThrowsAsync<RenameFailedException>(
+            () => new RenameStepService(server.Pipe, logger)
+                .SendRenameRequestAsync(FileUri, 3, 4, "a new step", CancellationToken.None));
+
+        logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning)
+            .Which.Message.Should().EndWith("""{"code":-32603,"message":"internal detail"}""");
+    }
+
+    [Fact]
     public async Task An_accepted_rename_completes_normally()
     {
         await using var server = await ScriptedServerPipe.StartAsync();
@@ -121,5 +138,31 @@ public class RenameStepServiceFailureTests
         server.ReplyWithResult("null");
 
         (await CreateSut(server).GetRenameTargetsAsync(FileUri, 3, 4, CancellationToken.None)).Should().BeNull();
+    }
+
+    /// <summary>Captures every formatted log entry.</summary>
+    private sealed class RecordingLogger : ILogger<RenameStepService>
+    {
+        private readonly object _gate = new();
+        private readonly List<(LogLevel Level, string Message)> _entries = new();
+
+        public IReadOnlyList<(LogLevel Level, string Message)> Entries
+        {
+            get { lock (_gate) return _entries.ToArray(); }
+        }
+
+        public IDisposable BeginScope<TState>(TState state) where TState : notnull => NullScope.Instance;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (_gate) _entries.Add((logLevel, formatter(state, exception)));
+        }
+
+        private sealed class NullScope : IDisposable
+        {
+            public static readonly NullScope Instance = new();
+            public void Dispose() { }
+        }
     }
 }

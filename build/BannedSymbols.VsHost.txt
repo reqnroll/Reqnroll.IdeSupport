@@ -1,0 +1,5 @@
+# APIs that must not be called from assemblies Visual Studio loads (see VsHostBannedApis.props).
+# We compile against a newer Newtonsoft.Json than some supported Visual Studio versions redirect to at
+# run time (VS 17.14 binds Newtonsoft.Json 13.0.3), so a member added after 13.0.3 builds cleanly but
+# throws MissingMethodException in that VS. Inside an async method that fails the whole method.
+M:Newtonsoft.Json.Linq.JToken.ToString(Newtonsoft.Json.Formatting);Not in Newtonsoft.Json 13.0.3, which VS 17.14 loads. Use JsonConvert.SerializeObject(token, Formatting) or the parameterless ToString().

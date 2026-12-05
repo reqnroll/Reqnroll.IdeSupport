@@ -29,4 +29,6 @@
     <ProjectReference Include="..\Reqnroll.IdeSupport.VisualStudio.Wizards.UI\Reqnroll.IdeSupport.VisualStudio.Wizards.UI.csproj" />
   </ItemGroup>
 
+  <Import Project="$(RepoRoot)build/VsHostBannedApis.props" />
+
 </Project>
