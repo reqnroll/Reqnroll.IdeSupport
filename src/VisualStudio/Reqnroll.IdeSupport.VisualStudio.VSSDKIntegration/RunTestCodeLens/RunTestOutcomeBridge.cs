@@ -9,7 +9,6 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.Core.Imaging;
 using Microsoft.VisualStudio.Imaging;
 using Microsoft.VisualStudio.Imaging.Interop;
-using Microsoft.VisualStudio.TestWindow;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.VisualStudio.Logging;
 
@@ -85,7 +84,7 @@ internal static class RunTestOutcomeBridge
     /// test hasn't been run yet" — both of which surfaced identically as a silent <c>null</c> before
     /// this split.
     /// </remarks>
-    public static async Task<RunTestOutcome?> TryGetOutcomeAsync(TestMethodIdentifier testMethod, CancellationToken cancellationToken)
+    public static async Task<RunTestOutcome?> TryGetOutcomeAsync(RunTestMethodId testMethod, CancellationToken cancellationToken)
     {
         if (_unavailable)
             return null;
@@ -96,7 +95,8 @@ internal static class RunTestOutcomeBridge
             if (proxy is null || getTestOutcomeMethod is null)
                 return null;
 
-            var outcomeName = await InvokeGetTestOutcomeAsync(proxy, getTestOutcomeMethod, testMethod, cancellationToken)
+            var testMethodIdentifier = TestWindowInternal.CreateTestMethodIdentifier(testMethod);
+            var outcomeName = await InvokeGetTestOutcomeAsync(proxy, getTestOutcomeMethod, testMethodIdentifier, cancellationToken)
                 .ConfigureAwait(false);
             return ParseOutcome(outcomeName);
         }
@@ -113,7 +113,7 @@ internal static class RunTestOutcomeBridge
     /// <c>Result</c> property via reflection. Returns <c>null</c> for a <c>null</c> result task —
     /// distinct from a resolved-but-unrecognized outcome name, which <see cref="ParseOutcome"/>
     /// (the map stage) handles instead. <paramref name="testMethod"/> is typed as <see cref="object"/>
-    /// rather than <see cref="TestMethodIdentifier"/> deliberately: this stage only ever forwards it
+    /// rather than Test Explorer's <c>TestMethodIdentifier</c> deliberately: this stage only ever forwards it
     /// opaquely into the reflection-based <see cref="MethodInfo.Invoke"/> call below, so widening the
     /// parameter type lets this stage be exercised with a substituted handle in isolation, without
     /// pulling the (unsupported, internal, VS-install-version-pinned) test-window assembly into a
@@ -147,10 +147,11 @@ internal static class RunTestOutcomeBridge
             if (_unavailable)
                 return (null, null);
 
-            // Internal.dll is already a real (public-type) reference of ours — TestMethodIdentifier
-            // lives in it — so we can locate every internal sibling type via its own Assembly object,
-            // no separate file lookup or Assembly.Load needed.
-            var internalAssembly = typeof(TestMethodIdentifier).Assembly;
+            // TestWindowInternal binds the IDE's own copy of Internal.dll (it can't be a compile-time
+            // reference); every internal type below is looked up in it. Not bound means this API can't
+            // work in this process at all, the same permanent condition as a missing type.
+            var internalAssembly = TestWindowInternal.Assembly
+                ?? throw new TypeLoadException($"{TestWindowInternal.AssemblySimpleName} is not available in this process.");
 
             var providerType = internalAssembly.GetType("Microsoft.VisualStudio.TestWindow.Extensibility.RemoteTestWindowServiceProvider")
                 ?? throw new TypeLoadException("RemoteTestWindowServiceProvider type not found.");

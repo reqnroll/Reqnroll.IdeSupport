@@ -8,9 +8,9 @@ public class WelcomeDialogViewModel : WizardViewModel
 {
     /// <summary>Markdown text for the welcome page.</summary>
     public const string WELCOME_TEXT = """
-        # Welcome to Reqnroll for Visual Studio
+        # Welcome to Reqnroll Extension for Visual Studio
 
-        Reqnroll for Visual Studio includes a number of features that make it easier work with Reqnroll projects.
+        Reqnroll Extension for Visual Studio includes a number of features that make it easier to work with Reqnroll projects.
 
         Here are the most important features supported currently:
 
@@ -24,7 +24,7 @@ public class WelcomeDialogViewModel : WizardViewModel
     public const string TROUBLESHOOTING_TEXT = """
         # Troubleshooting Tips
 
-        Reqnroll for Visual Studio 2026 is still new, so there might be some glitches, but **we are eager to hear about your feedback**.
+        Reqnroll Extension for Visual Studio is still new, so there might be some glitches, but **we are eager to hear about your feedback**.
 
         * If you are in trouble, you should first check the **Reqnroll pane of the Output Window**. 
         You can open it by choosing *View / Output* from the Visual Studio menu and switch 
@@ -41,7 +41,7 @@ public class WelcomeDialogViewModel : WizardViewModel
 #endif
 
     /// <summary>Creates the view model with the welcome, troubleshooting and community pages.</summary>
-    public WelcomeDialogViewModel() : base("Close", "Welcome to Reqnroll for Visual Studio",
+    public WelcomeDialogViewModel() : base("Close", "Welcome to Reqnroll Extension for Visual Studio",
         new MarkDownWizardPageViewModel("Welcome") { Text = WELCOME_TEXT },
         new MarkDownWizardPageViewModel("Troubleshooting") { Text = TROUBLESHOOTING_TEXT },
         new MarkDownWizardPageViewModel("Community") { Text = UpgradeDialogViewModel.COMMUNITY_INFO_TEXT })

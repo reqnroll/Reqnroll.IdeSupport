@@ -37,6 +37,7 @@
         </Project>
         <Project Path="src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.ItemTemplates/Reqnroll.IdeSupport.VisualStudio.ItemTemplates.csproj" />
         <Project Path="src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.ProjectTemplate/Reqnroll.IdeSupport.VisualStudio.ProjectTemplate.csproj" />
+        <Project Path="src/VisualStudio/ReferenceStubs/Microsoft.VisualStudio.TestWindow.Interfaces/Microsoft.VisualStudio.TestWindow.Interfaces.csproj" />
         <Project Path="src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.VSSDKIntegration/Reqnroll.IdeSupport.VisualStudio.VSSDKIntegration.csproj" Id="2a25a5d5-1e64-49cd-8a01-0a6b98ba17e9" />
         <Project Path="src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Wizards.Core/Reqnroll.IdeSupport.VisualStudio.Wizards.Core.csproj" />
         <Project Path="src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Wizards.UI/Reqnroll.IdeSupport.VisualStudio.Wizards.UI.csproj" />

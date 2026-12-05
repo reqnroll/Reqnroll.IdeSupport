@@ -40,6 +40,7 @@ an entry.
 ### Fixed
 
 - **Visual Studio:** Rename Step no longer deletes `$0` from steps: `the price should be $0.0` used to become `the price must be .0`, and `$0` disappeared entirely, leaving the step unbound. The same applies to Comment/Uncomment, the "Define step(s)" quick fix and table formatting while typing. (#1587 by @clrudolphi)
+- **Visual Studio:** In Visual Studio 2022, the CodeLens line above scenarios in `.feature` files shows its Run and hook lenses instead of staying blank, and test runs started from Test Explorer report their results to the editor. (#648 by @clrudolphi)
 - **Visual Studio:** Rename Step no longer fails every time in Visual Studio 2022 with a "Method not found" error. (#1586 by @clrudolphi)
 - **All IDEs:** Rename Step on a step definition written as a regular expression, such as `^I have (\d+) cukes$`, no longer writes regex text into `.feature` files. Renamed steps used to get the `^` and `$` anchors and escapes such as `\.` (`^I ate 3 cukes$`); they now read `I ate 3 cukes`. Optional parts such as `cukes?` or `(?:green )?` keep the text the step already had. Renaming by editing the step in the `.feature` file now works for these step definitions and keeps the anchors. When the rename changes a part that has no plain-text form for a step, the rename is refused with a message naming that step, and nothing is changed. (#1578 by @clrudolphi)
 - **Rider:** "Define step(s)" puts a new step-definition class in the project's default namespace (its `RootNamespace`) when that differs from the project name, instead of a namespace named after the project. (#1577 by @clrudolphi)
@@ -53,7 +54,7 @@ an entry.
 - **Rider:** Rider's own Rename (Shift+F6, the Refactor menu or the context menu) on a step in a `.feature` file now renames the step and its step definition, the same as "Reqnroll: Rename Step...". It used to show a rename box and then fail with "No step definition found at this position". (#1196 by @clrudolphi)
 - **All IDEs:** When "Define step(s)" creates a new step-definition file, it puts it in the project's `StepDefinitions/` folder when there is one, as the earlier Visual Studio extension did. The quick fix title now shows where the new file will go, for example "Define missing step → new file StepDefinitions/PriceCalculationStepDefinitions.cs". (#1493 by @clrudolphi)
 - **Rider:** Ctrl+click, Ctrl+B and F12 on a step in a `.feature` file go to its step definition on Rider 2026.3, instead of saying "Cannot find declaration to go to". (#1487 by @clrudolphi)
-- **Visual Studio:** The dialog shown after an update lists what changed since the version you had installed, and its title now says "Reqnroll for Visual Studio" rather than "Reqnroll". (#1202 by @clrudolphi)
+- **Visual Studio:** The Welcome and update dialogs now use the extension's name, "Reqnroll Extension for Visual Studio", instead of older names such as "Reqnroll for Visual Studio 2026", and the update dialog lists what changed since the version you had installed. (#1202, #1592 by @clrudolphi)
 - **All IDEs:** A step definition, `[Scope]` or hook whose attribute argument is not a string literal (a constant, `nameof`, an interpolated string) is no longer misread before the project is built. (#1324 by @clrudolphi)
 - **All IDEs:** Navigation and CodeLens now go to the right method when a binding is on an overloaded method, or in a class that shares its name with a class in another namespace. (#1402 by @clrudolphi)
 - **All IDEs:** Run results for a Scenario Outline no longer list an example row that has since been edited away. (#1431 by @clrudolphi)
@@ -88,6 +89,7 @@ an entry.
 - **All IDEs:** Optional text in a Cucumber expression, such as the `(s)` in `I have {int} cucumber(s)`, is treated as fixed text and not as a parameter when steps are matched and renamed. (#1228 by @clrudolphi)
 - **All IDEs:** Completion no longer fails when the editor asks for it at a position past the end of the line. (#1227 by @clrudolphi)
 - **All IDEs:** A step definition that matches a step in more than one context (for example a `Background` step used by scenarios with different tags) is listed once, not once per context. (#1421 by @clrudolphi)
+- **All IDEs:** The "Define step(s)" quick fix now gives the generated method a `DataTable dataTable` parameter when the step has a data table, and a `string multilineText` parameter when it has a doc string, so the binding no longer fails at run time with a parameter-count mismatch. (#1591 by @clrudolphi)
 
 ## [2026.2] - 2026-10-25
 

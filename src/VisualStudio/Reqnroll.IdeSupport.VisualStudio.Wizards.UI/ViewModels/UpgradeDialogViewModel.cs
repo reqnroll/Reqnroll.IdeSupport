@@ -9,7 +9,7 @@ public class UpgradeDialogViewModel : WizardViewModel
 {
     /// <summary>Markdown heading template for the changes page; "{newVersion}" is replaced with the new version string.</summary>
     public const string UPGRADE_HEADER_TEMPLATE = """
-        # Reqnroll for Visual Studio Updated to v{newVersion}
+        # Reqnroll Extension for Visual Studio Updated to v{newVersion}
 
         Please have a look at the changes since the last installed version.
 
@@ -51,7 +51,7 @@ public class UpgradeDialogViewModel : WizardViewModel
 #endif
 
     /// <summary>Creates the view model with the "changes" and "community" pages for the given new version/changelog.</summary>
-    public UpgradeDialogViewModel(string newVersion, string changeLog) : base("Close", "Reqnroll for Visual Studio Updated",
+    public UpgradeDialogViewModel(string newVersion, string changeLog) : base("Close", "Reqnroll Extension for Visual Studio Updated",
         new MarkDownWizardPageViewModel("Changes") { Text = GetChangesText(newVersion, changeLog) },
         new MarkDownWizardPageViewModel("Community") { Text = COMMUNITY_INFO_TEXT })
     {

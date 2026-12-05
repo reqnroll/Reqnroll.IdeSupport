@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Compile-only reference stub for Visual Studio's Microsoft.VisualStudio.TestWindow.Interfaces.dll.
+
+       VS ships that assembly with the IDE but publishes no NuGet package for it. Referencing the copy
+       in the build machine's own VS install pins the reference to that VS's major version: a build on
+       VS 2026 references 18.0.0.0, which VS 2022 (17.0.0.0 installed) cannot load, so the
+       IRunSettingsService export and every other MEF part in VSSDKIntegration fails to compose there.
+
+       This project declares only the types VSSDKIntegration uses, with the real assembly's identity at
+       version 17.0.0.0 (the lowest VS this extension supports). Both VS 2022 and VS 2026 redirect
+       older versions of this assembly to the one they install (VS 2026: 0.0.0.0-18.0.0.0 -> 18.0.0.0),
+       so at runtime the CLR binds the IDE's real copy and resolves each member by name and signature.
+
+       Rules for editing:
+       - Never ship this assembly. VSSDKIntegration references it with Private=false and
+         PrivateAssets=all so it is neither copied to output nor flows to other projects or the VSIX.
+       - Every declared member must match the real assembly exactly (namespace, name, signature, enum
+         values). The declarations were taken from VS 17.14's copy. An interface that VSSDKIntegration
+         implements (IRunSettingsService) must be declared in full; one it only consumes may omit
+         members it doesn't call.
+       - The key file holds only Microsoft's public key (no private key): PublicSign gives the stub the
+         same identity, PublicKeyToken=b03f5f7f11d50a3a, as the real assembly. -->
+
+  <PropertyGroup>
+    <TargetFramework>net481</TargetFramework>
+    <AssemblyName>Microsoft.VisualStudio.TestWindow.Interfaces</AssemblyName>
+    <RootNamespace>Microsoft.VisualStudio.TestWindow.Extensibility</RootNamespace>
+    <AssemblyVersion>17.0.0.0</AssemblyVersion>
+    <FileVersion>17.0.0.0</FileVersion>
+    <SignAssembly>true</SignAssembly>
+    <PublicSign>true</PublicSign>
+    <AssemblyOriginatorKeyFile>MicrosoftPublicKey.snk</AssemblyOriginatorKeyFile>
+    <Nullable>disable</Nullable>
+    <LangVersion>10.0</LangVersion>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+</Project>
