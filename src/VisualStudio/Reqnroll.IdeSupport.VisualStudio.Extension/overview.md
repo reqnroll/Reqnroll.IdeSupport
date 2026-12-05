@@ -1,6 +1,6 @@
 # Reqnroll Extension for Visual Studio (Preview)
 
-Gherkin and [Reqnroll](https://reqnroll.net) support for Visual Studio 2022 and 2026: syntax highlighting, navigation, completion, diagnostics and more for your `.feature` files and the C# step definitions behind them.
+Gherkin and [Reqnroll](https://reqnroll.net) support for Visual Studio 2026: syntax highlighting, navigation, completion, diagnostics and more for your `.feature` files and the C# step definitions behind them.
 
 > **Preview — we want your feedback.**
 > This is the new, consolidated **Reqnroll IDE Support**: one shared language server with a native extension for **Visual Studio**, **VS Code** and **Rider**, replacing the separate legacy extensions. It is in a preview period and we would like to hear how it works for you.

@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Visual Studio 2022/2026 with the **Visual Studio extension development** workload, plus the
+- Visual Studio 2026 with the **Visual Studio extension development** workload, plus the
   **VisualStudio.Extensibility** component (VS.Extensibility is the primary API this extension
   uses; VSSDK is a fallback only for capabilities VS.Extensibility doesn't expose yet — see below)
 - [.NET SDK](https://dotnet.microsoft.com/download) 10.0 or later (builds/publishes the LSP server

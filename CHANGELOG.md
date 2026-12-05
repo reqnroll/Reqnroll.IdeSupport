@@ -25,6 +25,7 @@ an entry.
 
 ### Changed
 
+- **Visual Studio:** The extension installs into Visual Studio 2026 only. For Visual Studio 2022, use the existing Reqnroll.VisualStudio extension. (#1477 by @clrudolphi)
 - **Visual Studio:** Typing in very large `.feature` files (thousands of lines) is much smoother: colouring and diagnostics update about twice as fast and no longer stutter. (#1364 by @clrudolphi)
 - **Visual Studio:** The LSP inspector log is no longer written by default. Set the `REQNROLLVS_TRACE_SERVER` environment variable to `messages` to turn it on. (#1364 by @clrudolphi)
 - **VS Code:** Building a project no longer makes the extension reload the project once for every file the build writes under `bin/` or `obj/`. (#1234 by @clrudolphi)

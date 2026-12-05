@@ -12,8 +12,8 @@ treat them as new packages rather than upgrades. **Uninstall any earlier preview
 ````{tab-item} Visual Studio
 :sync: vs
 
-Reqnroll IDE Support for Visual Studio supports **Visual Studio 2022** and
-**Visual Studio 2026**.
+Reqnroll IDE Support for Visual Studio supports **Visual Studio 2026**. For
+Visual Studio 2022, use the existing **Reqnroll.VisualStudio** extension.
 
 **Install via the Marketplace:**
 
