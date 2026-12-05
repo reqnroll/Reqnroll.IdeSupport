@@ -70,7 +70,22 @@ public class WelcomeDialogViewModelTests
     public void DialogTitle_is_set()
     {
         var vm = new WelcomeDialogViewModel();
-        vm.DialogTitle.Should().Be("Welcome to Reqnroll for Visual Studio");
+        vm.DialogTitle.Should().Be("Welcome to Reqnroll Extension for Visual Studio");
+    }
+
+    [Fact]
+    public void Welcome_page_uses_extension_name()
+    {
+        WelcomeDialogViewModel.WELCOME_TEXT.Should().Contain("# Welcome to Reqnroll Extension for Visual Studio");
+        WelcomeDialogViewModel.WELCOME_TEXT.Should().NotContain("Reqnroll for Visual Studio");
+    }
+
+    [Fact]
+    public void Troubleshooting_page_uses_extension_name_without_a_Visual_Studio_version()
+    {
+        WelcomeDialogViewModel.TROUBLESHOOTING_TEXT.Should().Contain("Reqnroll Extension for Visual Studio is still new");
+        WelcomeDialogViewModel.TROUBLESHOOTING_TEXT.Should().NotContain("Visual Studio 2026");
+        WelcomeDialogViewModel.TROUBLESHOOTING_TEXT.Should().NotContain("Visual Studio 2022");
     }
 
     [Fact]
