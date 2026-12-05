@@ -14,6 +14,7 @@ public class IdeBehavioursResolverTests
         NavigatesStepsViaFindStepDefinitions = true,
         ThrottlesOutputWhileEditing = true,
         SortsCodeActionsByPriorityThenTitle = true,
+        TreatsDollarZeroInEditTextAsCaretMarker = true,
     };
 
     private static readonly IdeBehaviours VSCodeBehaviours = new()

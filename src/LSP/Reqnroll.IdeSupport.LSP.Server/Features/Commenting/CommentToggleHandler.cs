@@ -9,6 +9,7 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Workspace;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.LSP.Core.Commenting;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
+using Reqnroll.IdeSupport.LSP.Server.Hosting;
 using Reqnroll.IdeSupport.LSP.Server.Performance;
 using Reqnroll.IdeSupport.LSP.Server.Protocol;
 using Reqnroll.IdeSupport.Common.Telemetry;
@@ -35,6 +36,7 @@ public sealed class CommentToggleHandler : IExecuteCommandHandler
     private readonly IIdeSupportLogger           _logger;
     private readonly ILspTelemetryService?     _telemetryService;
     private readonly IOperationDurationRecorder _recorder;
+    private readonly ClientIdeContext?         _clientIde;
 
     /// <summary>Initializes a new instance of the <see cref="CommentToggleHandler"/> class.</summary>
     public CommentToggleHandler(
@@ -43,7 +45,8 @@ public sealed class CommentToggleHandler : IExecuteCommandHandler
         ILanguageServerFacade languageServer,
         IIdeSupportLogger logger,
         ILspTelemetryService? telemetryService = null,
-        IOperationDurationRecorder? recorder = null)
+        IOperationDurationRecorder? recorder = null,
+        ClientIdeContext? clientIde = null)
     {
         _documentBufferService = documentBufferService;
         _toggleService         = toggleService;
@@ -51,6 +54,7 @@ public sealed class CommentToggleHandler : IExecuteCommandHandler
         _logger                = logger;
         _telemetryService      = telemetryService;
         _recorder              = recorder ?? NullOperationDurationRecorder.Instance;
+        _clientIde             = clientIde;
     }
 
     /// <summary>Builds the LSP registration options advertising the comment-toggle command as an executable <c>workspace/executeCommand</c> command.</summary>
@@ -122,6 +126,8 @@ public sealed class CommentToggleHandler : IExecuteCommandHandler
         var result = _toggleService.ToggleComment(text, startLine, endLine, mode);
 
         var edit = BuildWorkspaceEdit(uri, result, lines);
+        if (_clientIde is not null)
+            edit = edit with { Edit = ClientEditEncoding.Encode(edit.Edit, _clientIde.Behaviours)! };
         _logger.LogInfo($"Comment/Uncomment toggle reqnroll.toggleComment: {uri} lines [{startLine}..{endLine}] mode={mode} → {result.Edits.Count} change(s)");
 
         // Telemetry

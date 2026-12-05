@@ -132,6 +132,7 @@ Behaviours, as the resolver sets them today:
 | `AppliesRenameResponseEditNatively` | The client applies whatever edit the rename response carries, so the server pushes the real edit with `workspace/applyEdit` and returns an empty edit | Visual Studio |
 | `NavigatesStepsViaFindStepDefinitions` | Step navigation goes through `reqnroll/findStepDefinitions`; gates telemetry for `textDocument/definition` only | Visual Studio |
 | `ThrottlesOutputWhileEditing` | While edits keep arriving, `publishDiagnostics` and the token push run at most once per interval per document (the first after a pause immediately, the last change always delivered; the interval is 0 up to 4,000 lines, rises to 450 ms at 10,000 lines and stays there), because the client handles them on its UI thread | Visual Studio |
+| `TreatsDollarZeroInEditTextAsCaretMarker` | The client deletes every `$0` not preceded by `\` from the text of an edit it applies (it reads it as a snippet caret marker), then turns `\$` back into `$`. `ClientEditEncoding` encodes such text (`$0` in front, every `$` escaped) in rename, comment-toggle, code-action and on-type-formatting edits; whole-document and range formatting are left plain because the VS extension applies those itself | Visual Studio |
 | `HonorsShowDocumentRequests` | `window/showDocument` reliably opens a document | VS Code |
 | `SupportsCodeLensResolve` | The client issues `codeLens/resolve`, so per-lens counts can be deferred | none currently |
 
