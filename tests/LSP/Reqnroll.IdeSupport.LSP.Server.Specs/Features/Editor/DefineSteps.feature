@@ -87,6 +87,49 @@ Scenario: The copy action sends the step definition to the client clipboard with
     Then the client is asked to copy step definition C# code containing "public void WhenThisStepIsCopied()"
     And no applyEdit request is sent
 
+# ── Step arguments ──────────────────────────────────────────────────────────────
+
+Scenario: The generated step definition takes a DataTable parameter for a step with a data table
+    When the project is announced with output assembly "Sample.dll" for "Table.feature"
+    And the C# step definition file "EmptySteps.cs" is opened with
+        """
+        using Reqnroll;
+        namespace Sample { [Binding] public class EmptySteps { } }
+        """
+    And the feature file "Table.feature" is opened with
+        """
+        Feature: Table
+        Scenario: S
+            Given the client added 2 products
+                | product         | quantity |
+                | Electric guitar | 1        |
+        """
+    And code actions are requested for "Table.feature" at line 2
+    Then a code action titled "Copy missing step definition to clipboard" is available
+    When the command of the code action titled "Copy missing step definition to clipboard" is executed
+    Then the client is asked to copy step definition C# code containing "public void GivenTheClientAddedProducts(int p0, DataTable dataTable)"
+
+Scenario: The generated step definition takes a multilineText parameter for a step with a doc string
+    When the project is announced with output assembly "Sample.dll" for "DocString.feature"
+    And the C# step definition file "EmptySteps.cs" is opened with
+        """
+        using Reqnroll;
+        namespace Sample { [Binding] public class EmptySteps { } }
+        """
+    And the feature file "DocString.feature" is opened with
+        """
+        Feature: DocString
+        Scenario: S
+            When the request body is
+                ```
+                {"id": 1}
+                ```
+        """
+    And code actions are requested for "DocString.feature" at line 2
+    Then a code action titled "Copy missing step definition to clipboard" is available
+    When the command of the code action titled "Copy missing step definition to clipboard" is executed
+    Then the client is asked to copy step definition C# code containing "public void WhenTheRequestBodyIs(string multilineText)"
+
 # ── Multiple undefined steps ─────────────────────────────────────────────────
 
 Scenario: A bulk action is offered when there are multiple undefined steps

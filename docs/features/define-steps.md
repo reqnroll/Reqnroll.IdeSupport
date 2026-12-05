@@ -105,6 +105,10 @@ sequenceDiagram
   Visual Studio and Rider may request code actions on every caret move; copy actions are not counted),
   `CodeAction.DefineSteps.Executed` and `CodeAction.CopyStepDefinitions.Executed` (no properties).
   See [../Telemetry-Events-Inventory.md](../Telemetry-Events-Inventory.md).
+- **Step arguments.** Reqnroll passes a step's data table or doc string to the binding as an extra last argument, so
+  the generated method ends with `DataTable dataTable` or `string multilineText` (the names Reqnroll's own snippets
+  use), after any parameters inferred from the step text. The deduplication key includes the parameter types: the same
+  step text with and without a table yields two same-named overloads, since one method cannot take both argument counts.
 - **Expression escaping.** Generated bindings escape special characters for the chosen style and for the C# string
   literal; async style files import `System.Threading.Tasks` when the project has implicit usings disabled.
 

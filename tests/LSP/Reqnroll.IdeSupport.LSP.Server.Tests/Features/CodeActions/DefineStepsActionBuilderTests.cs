@@ -56,10 +56,10 @@ public class DefineStepsActionBuilderTests : IDisposable
             Indent: "    ",
             NewLine: "\n");
 
-    private static StepBindingMatch UndefinedMatch(string text)
+    private static StepBindingMatch UndefinedMatch(string text, Gherkin.Ast.StepArgument? argument = null)
     {
         var gherkinStep = new IdeSupportGherkinStep(
-            new Gherkin.Ast.Location(0, 0), "When ", StepKeywordType.Action, text, null!,
+            new Gherkin.Ast.Location(0, 0), "When ", StepKeywordType.Action, text, argument!,
             StepKeyword.When, ScenarioBlock.When);
 
         var item = MatchResultItem.CreateUndefined(gherkinStep, text);
@@ -208,6 +208,36 @@ public class DefineStepsActionBuilderTests : IDisposable
 
         var newText = AppendedNewText(actions, "ExistingSteps.cs");
         newText.Should().Contain("I press add");
+    }
+
+    [Fact]
+    public void Build_generates_a_data_table_overload_next_to_the_plain_method_for_the_same_step_text()
+    {
+        // The same step text used once with a data table and once without needs two bindings:
+        // Reqnroll passes the table as an extra last argument, so one method cannot serve both.
+        var table = new Gherkin.Ast.DataTable(new List<Gherkin.Ast.TableRow>
+        {
+            new Gherkin.Ast.TableRow(new Gherkin.Ast.Location(4, 7),
+                new[] { new Gherkin.Ast.TableCell(new Gherkin.Ast.Location(4, 9), "product") }),
+        });
+        var target = MakeTarget(Path.Combine(_projectFolder, "MySteps.cs"));
+
+        var actions = CreateSut().Build(target, "Define missing steps", new[]
+        {
+            UndefinedMatch("the client added"),
+            UndefinedMatch("the client added", table),
+            UndefinedMatch("the client added", table),
+        });
+
+        var newText = NewFileText(actions.Should().ContainSingle().Subject);
+        CountOccurrences(newText, "public void WhenTheClientAdded()").Should().Be(1);
+        CountOccurrences(newText, "public void WhenTheClientAdded(DataTable dataTable)").Should().Be(1);
+    }
+
+    private static string NewFileText(CommandOrCodeAction action)
+    {
+        var edit = action.CodeAction!.Edit!.DocumentChanges!.First(c => c.IsTextDocumentEdit).TextDocumentEdit!;
+        return string.Concat(edit.Edits.Select(e => e.NewText));
     }
 
     private static string AppendedNewText(List<CommandOrCodeAction> actions, string candidateFileName)

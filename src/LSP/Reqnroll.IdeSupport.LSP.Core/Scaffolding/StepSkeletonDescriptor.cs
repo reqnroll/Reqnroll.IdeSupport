@@ -15,8 +15,11 @@ public sealed record StepSkeletonDescriptor(
     bool                           IsAsync)
 {
     /// <summary>
-    /// The normalised deduplication key: keyword + escaped expression.
-    /// Two undefined steps that produce the same expression collapse to one skeleton.
+    /// The normalised deduplication key: keyword + escaped expression + parameter types.
+    /// Two undefined steps that produce the same expression and signature collapse to one
+    /// skeleton; the same text with and without a data table or doc string yields two,
+    /// because one binding cannot serve both parameter counts.
     /// </summary>
-    public string DeduplicationKey => $"{Block}:{ExpressionText}";
+    public string DeduplicationKey =>
+        $"{Block}:{ExpressionText}:{string.Join(",", Parameters.Select(p => p.Type))}";
 }
