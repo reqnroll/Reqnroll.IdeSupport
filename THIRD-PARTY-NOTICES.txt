@@ -473,16 +473,6 @@ The full text of the Blue Oak Model License 1.0.0 is at the end of this file.
 
 -------------------------------------------------------------------------------
 
-NuGet Visual Studio extensibility APIs
-https://github.com/NuGet/NuGet.Client
-License: Apache License 2.0
-
-(c) Microsoft Corporation. All rights reserved.
-
-The full text of the Apache License 2.0 is at the end of this file.
-
--------------------------------------------------------------------------------
-
 OmniSharp C# Language Server Protocol
 https://github.com/OmniSharp/csharp-language-server-protocol
 License: MIT License
@@ -719,8 +709,8 @@ Visual Studio Extensibility SDK
 https://aka.ms/vsextensibility
 License: Microsoft Software License Terms for Visual Studio Add-ons and Extensions
 
-Microsoft.VisualStudio.Extensibility, Microsoft.VisualStudio.ProjectSystem.Query and
-Microsoft.VisualStudio.Linux.ConnectionManager.Store, in the Visual Studio extension only.
+Microsoft.VisualStudio.Extensibility, Microsoft.VisualStudio.Extensibility.Contracts and
+Microsoft.VisualStudio.Extensibility.Framework, in the Visual Studio extension only.
 
 (c) Microsoft Corporation. All rights reserved.
 
