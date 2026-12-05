@@ -380,6 +380,94 @@ public class StepSkeletonRendererTests
         snippet.Should().Contain("public void GivenTheOperandHasBeenEntered(int p0)");
     }
 
+    // ── Render — Gherkin step argument (data table / doc string) ──────────────
+
+    [Theory]
+    [InlineData(SnippetExpressionStyle.CucumberExpression, "[Given(\"the client added\")]")]
+    [InlineData(SnippetExpressionStyle.RegularExpression,  "[Given(@\"the client added\")]")]
+    public void Renders_a_data_table_parameter_for_a_step_with_only_a_table(
+        SnippetExpressionStyle style, string expectedAttribute)
+    {
+        var step       = MakeStep("the client added", ScenarioBlock.Given, MakeDataTable());
+        var descriptor = StepSkeletonRenderer.BuildDescriptor(step, style);
+        var snippet    = StepSkeletonRenderer.Render(descriptor, "    ", "\n");
+
+        snippet.Should().Contain(expectedAttribute);
+        snippet.Should().Contain("public void GivenTheClientAdded(DataTable dataTable)");
+    }
+
+    [Fact]
+    public void Renders_the_data_table_parameter_after_the_cucumber_placeholder_parameters()
+    {
+        var step       = MakeStep("the client added 2 'guitar' products", ScenarioBlock.Given, MakeDataTable());
+        var descriptor = StepSkeletonRenderer.BuildDescriptor(step, SnippetExpressionStyle.CucumberExpression);
+        var snippet    = StepSkeletonRenderer.Render(descriptor, "    ", "\n");
+
+        snippet.Should().Contain("[Given(\"the client added {int} {string} products\")]");
+        snippet.Should().Contain("public void GivenTheClientAddedProducts(int p0, string p1, DataTable dataTable)");
+    }
+
+    [Fact]
+    public void Renders_the_data_table_parameter_after_the_regex_group_parameters()
+    {
+        var step       = MakeStep("the client added (two) products", ScenarioBlock.Given, MakeDataTable());
+        var descriptor = StepSkeletonRenderer.BuildDescriptor(step, SnippetExpressionStyle.RegularExpression);
+        var snippet    = StepSkeletonRenderer.Render(descriptor, "    ", "\n");
+
+        snippet.Should().Contain("[Given(@\"the client added (.*) products\")]");
+        snippet.Should().Contain("public void GivenTheClientAddedProducts(string p0, DataTable dataTable)");
+    }
+
+    [Theory]
+    [InlineData(SnippetExpressionStyle.CucumberExpression)]
+    [InlineData(SnippetExpressionStyle.RegularExpression)]
+    public void Renders_a_multiline_text_parameter_for_a_step_with_a_doc_string(SnippetExpressionStyle style)
+    {
+        var step       = MakeStep("the request body is", ScenarioBlock.When, MakeDocString());
+        var descriptor = StepSkeletonRenderer.BuildDescriptor(step, style);
+        var snippet    = StepSkeletonRenderer.Render(descriptor, "    ", "\n");
+
+        snippet.Should().Contain("public void WhenTheRequestBodyIs(string multilineText)");
+    }
+
+    [Fact]
+    public void Renders_the_step_argument_parameter_on_an_async_method()
+    {
+        var step       = MakeStep("the client added", ScenarioBlock.Given, MakeDataTable());
+        var descriptor = StepSkeletonRenderer.BuildDescriptor(step, SnippetExpressionStyle.AsyncCucumberExpression);
+        var snippet    = StepSkeletonRenderer.Render(descriptor, "    ", "\n");
+
+        snippet.Should().Contain("public async Task GivenTheClientAddedAsync(DataTable dataTable)");
+    }
+
+    [Fact]
+    public void Step_argument_does_not_change_the_expression_or_method_name()
+    {
+        var plain     = StepSkeletonRenderer.BuildDescriptor(
+            MakeStep("the client added", ScenarioBlock.Given), SnippetExpressionStyle.CucumberExpression);
+        var withTable = StepSkeletonRenderer.BuildDescriptor(
+            MakeStep("the client added", ScenarioBlock.Given, MakeDataTable()), SnippetExpressionStyle.CucumberExpression);
+
+        withTable.ExpressionText.Should().Be(plain.ExpressionText);
+        withTable.MethodName.Should().Be(plain.MethodName);
+        plain.Parameters.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Same_step_text_with_and_without_a_table_has_distinct_deduplication_keys()
+    {
+        // One binding cannot serve both parameter counts, so both skeletons must be generated.
+        var plain     = StepSkeletonRenderer.BuildDescriptor(
+            MakeStep("the client added", ScenarioBlock.Given), SnippetExpressionStyle.CucumberExpression);
+        var withTable = StepSkeletonRenderer.BuildDescriptor(
+            MakeStep("the client added", ScenarioBlock.Given, MakeDataTable()), SnippetExpressionStyle.CucumberExpression);
+        var withTableAgain = StepSkeletonRenderer.BuildDescriptor(
+            MakeStep("the client added", ScenarioBlock.Given, MakeDataTable()), SnippetExpressionStyle.CucumberExpression);
+
+        withTable.DeduplicationKey.Should().NotBe(plain.DeduplicationKey);
+        withTableAgain.DeduplicationKey.Should().Be(withTable.DeduplicationKey);
+    }
+
     // ── Render — C# literal escaping of the expression text ─────────────
 
     [Theory]
@@ -478,7 +566,20 @@ public class StepSkeletonRendererTests
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static UndefinedStepDescriptor MakeStep(string text, ScenarioBlock block)
+    private static global::Gherkin.Ast.DataTable MakeDataTable() =>
+        new(new List<global::Gherkin.Ast.TableRow>
+        {
+            new global::Gherkin.Ast.TableRow(new global::Gherkin.Ast.Location(1, 1),
+                new[] { new global::Gherkin.Ast.TableCell(new global::Gherkin.Ast.Location(1, 3), "product") }),
+            new global::Gherkin.Ast.TableRow(new global::Gherkin.Ast.Location(2, 1),
+                new[] { new global::Gherkin.Ast.TableCell(new global::Gherkin.Ast.Location(2, 3), "Guitar pick") }),
+        });
+
+    private static global::Gherkin.Ast.DocString MakeDocString() =>
+        new(new global::Gherkin.Ast.Location(1, 1), "\"\"\"", "some text");
+
+    private static UndefinedStepDescriptor MakeStep(
+        string text, ScenarioBlock block, global::Gherkin.Ast.StepArgument? argument = null)
     {
         var keyword = block switch
         {
@@ -489,7 +590,7 @@ public class StepSkeletonRendererTests
         };
         var gherkinStep = new IdeSupportGherkinStep(
             new global::Gherkin.Ast.Location(0, 0), keyword, StepKeywordType.Context,
-            text, argument: null!, StepKeyword.Given, block);
+            text, argument: argument!, StepKeyword.Given, block);
         return new UndefinedStepDescriptor(gherkinStep, text);
     }
 }

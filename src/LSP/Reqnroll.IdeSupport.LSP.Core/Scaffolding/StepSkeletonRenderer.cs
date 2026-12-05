@@ -58,6 +58,14 @@ public static class StepSkeletonRenderer
             ? BuildCucumberExpression(step.StepText)
             : BuildRegexExpression(step.StepText);
 
+        // Reqnroll passes a step's data table or doc string to the binding as an extra
+        // last argument, so the method needs a parameter for it or the step fails at run
+        // time with a parameter-count mismatch. Names match Reqnroll's own snippets.
+        if (step.HasDataTable)
+            parameters = parameters.Append(("DataTable", "dataTable")).ToList().AsReadOnly();
+        else if (step.HasDocString)
+            parameters = parameters.Append(("string", "multilineText")).ToList().AsReadOnly();
+
         var methodName = BuildMethodName(step.ScenarioBlock, step.StepText, isCucumber, isAsync);
 
         return new StepSkeletonDescriptor(
