@@ -39,6 +39,7 @@ an entry.
 
 ### Fixed
 
+- **Visual Studio:** In Visual Studio 2022, the CodeLens line above scenarios in `.feature` files shows its Run and hook lenses instead of staying blank, and test runs started from Test Explorer report their results to the editor. (#648 by @clrudolphi)
 - **All IDEs:** Rename Step on a step definition written as a regular expression, such as `^I have (\d+) cukes$`, no longer writes regex text into `.feature` files. Renamed steps used to get the `^` and `$` anchors and escapes such as `\.` (`^I ate 3 cukes$`); they now read `I ate 3 cukes`. Optional parts such as `cukes?` or `(?:green )?` keep the text the step already had. Renaming by editing the step in the `.feature` file now works for these step definitions and keeps the anchors. When the rename changes a part that has no plain-text form for a step, the rename is refused with a message naming that step, and nothing is changed. (#1578 by @clrudolphi)
 - **Rider:** "Define step(s)" puts a new step-definition class in the project's default namespace (its `RootNamespace`) when that differs from the project name, instead of a namespace named after the project. (#1577 by @clrudolphi)
 - **All IDEs:** Rename Step keeps each parameter value in its place in `.feature` steps that leave out an optional part of a regular-expression step definition, such as the `(\d+ )?` in `^I have (\d+ )?(\w+) cukes$`. The values after the missing part used to move one place to the left, so the renamed step had them in the wrong positions. (#1579 by @clrudolphi)
