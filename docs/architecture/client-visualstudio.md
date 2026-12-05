@@ -223,6 +223,12 @@ The log level defaults to Warning for an installed extension and Verbose in deve
 8. **Keep VS-referencing code out of classes with pure logic.** The .NET loader resolves every member signature before
    constructing a type, so a class with a `Microsoft.VisualStudio.TestWindow.*` member cannot be unit tested; put the pure
    logic in a separate type (as `TestLoggerActivationRules` does).
+9. **Don't compile against the build machine's VS.** Assemblies that ship only with the IDE, such as Test Explorer's
+   `Microsoft.VisualStudio.TestWindow.*`, carry the IDE's major version (17.0.0.0 in VS 2022, 18.0.0.0 in VS 2026). A
+   reference taken from whatever VS is installed (via `vswhere -latest`) pins the VSIX to that IDE. `TestWindow.Interfaces`
+   is compiled against an in-repo stub at 17.0.0.0 (`src/VisualStudio/ReferenceStubs`), which both IDEs redirect to their
+   own copy. `TestWindow.Internal` has no such redirect in either IDE, so it is bound by reflection at runtime
+   (`TestWindowInternal`). `TestWindowInternalTests` fail if a newer or an `Internal` reference comes back.
 
 ## 8. Known limitations
 
