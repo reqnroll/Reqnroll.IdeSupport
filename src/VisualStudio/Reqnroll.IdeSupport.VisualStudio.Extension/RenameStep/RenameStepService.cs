@@ -4,6 +4,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Reqnroll.IdeSupport.VisualStudio.Extension.LspInterception;
 using Reqnroll.IdeSupport.Common.Lsp;
@@ -158,7 +159,7 @@ internal sealed class RenameStepService
 
                 _logger.LogWarning(
                     "RenameStepService: {RenameMethod} failed on the server: {Error}",
-                    LspStandardMethodNames.TextDocumentRename, outcome.Error!.ToString(Newtonsoft.Json.Formatting.None));
+                    LspStandardMethodNames.TextDocumentRename, JsonConvert.SerializeObject(outcome.Error, Formatting.None));
                 throw new RenameFailedException("Rename failed.");
 
             case LspRequestStatus.Cancelled:

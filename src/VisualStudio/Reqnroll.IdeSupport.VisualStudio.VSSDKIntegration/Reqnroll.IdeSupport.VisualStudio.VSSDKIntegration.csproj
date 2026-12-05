@@ -108,4 +108,6 @@
            Text="$(TelemetryConnectionFile) still contains a TODO placeholder; paste the real Application Insights connection string before a Prod build." />
   </Target>
 
+  <Import Project="$(RepoRoot)build/VsHostBannedApis.props" />
+
 </Project>
