@@ -258,7 +258,9 @@ versions are always null (`OptionalVersionedTextDocumentIdentifier` without a ve
 - **Visual Studio.** `RenameStepCommand` (both editor context menus) queries targets, prompts for the new text, and sends
   `textDocument/rename`. Visual Studio's rename request goes through the owned pipe, which swallows the handler's return
   value, so the server sends the real edit with `workspace/applyEdit` (unannotated `DocumentChanges`) and returns an empty
-  edit in the response (behaviour `AppliesRenameResponseEditNatively`).
+  edit in the response (behaviour `AppliesRenameResponseEditNatively`). The pushed text is encoded when it contains `$0`,
+  which Visual Studio would otherwise delete as a caret marker (behaviour `TreatsDollarZeroInEditTextAsCaretMarker`); the
+  server's own copy of each document is updated from the plain text.
 - **Rider.** No native rename bridge exists for LSP, so `RenameStepRunner` runs disambiguate → prompt → `textDocument/rename`
   and `RenameWorkspaceEditApplier` applies the returned edit locally inside one write command. In `.feature` editors the
   platform's own Rename (`RenameElement`: Refactor menu, context menu, Refactor This and every keymap's Rename shortcut)

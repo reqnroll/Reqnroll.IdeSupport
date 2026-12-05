@@ -172,6 +172,23 @@ public sealed class LspServerHarness : IAsyncDisposable
         get { lock (_applyEditLock) return _lastApplyEdit; }
     }
 
+    /// <summary>
+    /// Waits until a <c>workspace/applyEdit</c> request has arrived, for edits the server pushes
+    /// after it has answered the request that caused them (the Visual Studio rename push).
+    /// </summary>
+    public async Task<ApplyWorkspaceEditParams?> WaitForApplyEditAsync(int timeoutMs = 5000)
+    {
+        Task signal;
+        lock (_applyEditLock)
+        {
+            if (_lastApplyEdit is not null)
+                return _lastApplyEdit;
+            signal = _applyEditSignal.Task;
+        }
+        await Task.WhenAny(signal, Task.Delay(timeoutMs)).ConfigureAwait(false);
+        lock (_applyEditLock) return _lastApplyEdit;
+    }
+
     private readonly object _diagnosticsLock = new();
     private readonly Dictionary<string, PublishDiagnosticsParams> _diagnostics =
         new(StringComparer.OrdinalIgnoreCase);

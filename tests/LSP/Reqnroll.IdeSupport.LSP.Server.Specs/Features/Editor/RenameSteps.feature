@@ -302,3 +302,65 @@ Scenario: A method with multiple step attributes returns one rename target per a
     Then 3 rename targets are returned
     And the rename targets include expression "I press add"
     And the rename targets include expression "I invoke add"
+
+# ── Step text containing "$0" ─────────────────────────────────────────────────
+# Visual Studio's LSP client deletes every "$0" in the text of an edit it applies (it reads it as
+# a snippet caret marker), so for Visual Studio that text is sent encoded; other clients get it as is.
+
+Scenario: Renaming a step keeps a "$0" value in the feature usages
+    Given the LSP server is started
+    When the project is announced with output assembly "Sample.dll" for "Price.feature"
+    And the C# step definition file "Steps.cs" is opened and saved to disk with
+        """
+        using Reqnroll;
+        namespace Sample
+        {
+            [Binding]
+            public class Steps
+            {
+                [Then("the price should be ${float}")]
+                public void ThenThePriceShouldBe(float price) { }
+            }
+        }
+        """
+    And the feature file "Price.feature" is opened with
+        """
+        Feature: Price
+        Scenario: S
+            Then the price should be $0.0
+        """
+    Then the feature step "the price should be $0.0" is reported as bound
+    # Line 7 (0-based) is the method declaration "public void ThenThePriceShouldBe(float price) { }"
+    When rename is requested at line 7 column 20 in "Steps.cs" with new name "the price must be ${float}"
+    Then a workspace edit is returned
+    And the workspace edit changes to "Price.feature" include new text "the price must be $0.0"
+
+Scenario: Visual Studio gets a step with a "$0" value encoded so that it applies it unchanged
+    Given the LSP server is started for IDE "visualstudio"
+    When the project is announced with output assembly "Sample.dll" for "VsPrice.feature"
+    And the C# step definition file "Steps.cs" is opened and saved to disk with
+        """
+        using Reqnroll;
+        namespace Sample
+        {
+            [Binding]
+            public class Steps
+            {
+                [Then("the price should be ${float}")]
+                public void ThenThePriceShouldBe(float price) { }
+            }
+        }
+        """
+    And the feature file "VsPrice.feature" is opened with
+        """
+        Feature: Price
+        Scenario: S
+            Then the price should be $0.0
+            Then the price should be $180.0
+        """
+    Then the feature step "the price should be $0.0" is reported as bound
+    # Line 7 (0-based) is the method declaration "public void ThenThePriceShouldBe(float price) { }"
+    When rename is requested at line 7 column 20 in "Steps.cs" with new name "the price must be ${float}"
+    Then the workspace/applyEdit pushed after the rename changes "VsPrice.feature" line 2 to "$0the price must be \$0.0"
+    And the workspace/applyEdit pushed after the rename changes "VsPrice.feature" line 3 to "the price must be $180.0"
+    And the workspace/applyEdit pushed after the rename changes "Steps.cs" line 6 to text containing "the price must be ${float}"

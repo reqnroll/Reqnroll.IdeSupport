@@ -177,6 +177,37 @@ public sealed class RenameStepsSteps
             $"an annotated text edit for '{fileName}' should contain '{expectedText}'");
     }
 
+    // ── Then: the Visual Studio workspace/applyEdit push ───────────────────────
+
+    [Then(@"the workspace/applyEdit pushed after the rename changes ""(.*)"" line (\d+) to ""(.*)""")]
+    public async Task ThenThePushedEditChangesLineTo(string fileName, int line, string expectedText)
+    {
+        var edit = await PushedEditForLineAsync(fileName, line).ConfigureAwait(false);
+        edit.NewText.Should().Be(expectedText);
+    }
+
+    [Then(@"the workspace/applyEdit pushed after the rename changes ""(.*)"" line (\d+) to text containing ""(.*)""")]
+    public async Task ThenThePushedEditChangesLineToTextContaining(string fileName, int line, string expectedText)
+    {
+        var edit = await PushedEditForLineAsync(fileName, line).ConfigureAwait(false);
+        edit.NewText.Should().Contain(expectedText);
+        edit.NewText.Should().NotStartWith("$0", "text without a \"$0\" is sent as it is");
+    }
+
+    private async Task<TextEdit> PushedEditForLineAsync(string fileName, int line)
+    {
+        var push = await _ctx.Harness.WaitForApplyEditAsync().ConfigureAwait(false);
+        push.Should().NotBeNull("Visual Studio gets the rename through a workspace/applyEdit push after the response");
+
+        var edits = push!.Edit.DocumentChanges!
+            .Where(c => c.TextDocumentEdit!.TextDocument.Uri.ToString().EndsWith(fileName, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(c => c.TextDocumentEdit!.Edits)
+            .ToList();
+
+        return edits.Should().ContainSingle(e => e.Range.Start.Line == line,
+            $"the pushed edit should change line {line} of '{fileName}'").Subject;
+    }
+
     // ── Then: rename targets assertions ────────────────────────────────────────
 
     [Then(@"(\d+) rename target(?:s are|s is| is| are) returned")]

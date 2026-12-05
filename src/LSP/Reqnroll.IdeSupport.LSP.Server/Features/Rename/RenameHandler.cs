@@ -491,7 +491,10 @@ public sealed class RenameHandler
         // returning the real edit would apply it twice — the second pass re-runs each TextEdit
         // against the already-renamed text and corrupts every touched file. The Rename Step
         // command ignores the result either way.
-        return _clientIdeContext.Behaviours.AppliesRenameResponseEditNatively ? new WorkspaceEdit() : workspaceEdit;
+        var behaviours = _clientIdeContext.Behaviours;
+        return behaviours.AppliesRenameResponseEditNatively
+            ? new WorkspaceEdit()
+            : ClientEditEncoding.Encode(workspaceEdit, behaviours);
     }
 
     /// <summary>
