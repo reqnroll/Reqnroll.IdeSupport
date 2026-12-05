@@ -1,0 +1,20 @@
+<Project>
+  <!-- Imported by the projects whose assemblies Visual Studio loads into devenv. Reports a call to an
+       API in BannedSymbols.VsHost.txt as RS0030, which TreatWarningsAsErrors makes a build error. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers" />
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.VsHost.txt" Link="BannedSymbols.VsHost.txt" />
+  </ItemGroup>
+
+  <!-- Microsoft.VisualStudio.SDK.Analyzers (a dependency of Microsoft.VisualStudio.SDK) ships its own
+       BannedSymbols.txt, which only takes effect once the analyzer above is referenced. It bans
+       SemaphoreSlim, among others, which existing code uses. Adopting that list is a separate change,
+       so keep it out and check only ours. Its item is added by a package .targets file, after this
+       file is imported, so it has to be removed in a target. -->
+  <Target Name="ExcludeVsSdkBannedSymbols" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <AdditionalFiles Remove="@(AdditionalFiles)"
+                       Condition="'%(Filename)%(Extension)' == 'BannedSymbols.txt' and $([System.String]::Copy('%(FullPath)').ToLowerInvariant().Contains('microsoft.visualstudio.sdk.analyzers'))" />
+    </ItemGroup>
+  </Target>
+</Project>

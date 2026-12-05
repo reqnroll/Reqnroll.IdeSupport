@@ -36,4 +36,6 @@
     <Compile Include="..\..\..\build\IsExternalInit.cs" Link="IsExternalInit.cs" />
   </ItemGroup>
 
+  <Import Project="$(RepoRoot)build/VsHostBannedApis.props" />
+
 </Project>
