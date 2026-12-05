@@ -88,8 +88,7 @@ public static class ProcessHelper
 
             var timeOutInMilliseconds = Convert.ToInt32(timeout.Value.TotalMilliseconds);
             if (!process.WaitForExit(timeOutInMilliseconds) ||
-                !outputCollector.OutputWaitHandle.WaitOne(timeOutInMilliseconds) ||
-                !outputCollector.ErrorWaitHandle.WaitOne(timeOutInMilliseconds))
+                !outputCollector.WaitForEndOfStreams(timeout.Value))
                 throw new TimeoutException(
                     $"Process {psi.FileName} {psi.Arguments} took longer than {timeout.Value.TotalMinutes} min to complete");
         }
@@ -159,17 +158,32 @@ public static class ProcessHelper
     /// Collects a process's redirected output and signals when each stream reaches its end.
     /// </summary>
     /// <remarks>
-    /// The async stream readers raise their callbacks on thread-pool threads, and unsubscribing
-    /// in <see cref="Dispose"/> does not wait for a callback that has already started. Every
-    /// callback therefore takes <see cref="_sync"/> and returns once <see cref="_disposed"/> is
-    /// set, so a late end-of-stream callback can't call <see cref="EventWaitHandle.Set"/> on a
-    /// disposed handle — that throws on a thread-pool thread and ends the whole process.
+    /// <para>
+    /// The async stream readers raise their callbacks on thread-pool threads and rethrow anything
+    /// a callback throws on a new thread, which ends the whole process: the LSP server in
+    /// production, the test host in the specs. So the callbacks must not be able to throw.
+    /// </para>
+    /// <para>
+    /// End of stream is therefore signalled through <see cref="ManualResetEventSlim"/>s, which
+    /// wait on a monitor and never create a kernel event unless their <c>WaitHandle</c> is read.
+    /// Setting a kernel event fails with "The handle is invalid" when other code in the process
+    /// closes a stale handle value that the OS has since reused for the event, and nothing here
+    /// can guard against that.
+    /// </para>
+    /// <para>
+    /// Unsubscribing in <see cref="Dispose"/> does not wait for a callback that has already
+    /// started. Every callback therefore takes <see cref="_sync"/> and returns once
+    /// <see cref="_disposed"/> is set: the caller reads the builders right after Dispose, and
+    /// the events are disposed.
+    /// </para>
     /// </remarks>
     internal sealed class ProcessOutputCollector : IDisposable
     {
         private readonly Process _process;
         private readonly IIdeSupportLogger _logger;
         private readonly object _sync = new();
+        private readonly ManualResetEventSlim _outputEnded = new(false);
+        private readonly ManualResetEventSlim _errorEnded = new(false);
         private bool _disposed;
 
         public ProcessOutputCollector(Process process, StringBuilder consoleOutBuilder,
@@ -179,17 +193,18 @@ public static class ProcessHelper
             _logger = logger;
             ConsoleOutBuilder = consoleOutBuilder;
             ConsoleErrorBuilder = consoleErrorBuilder;
-            OutputWaitHandle = new AutoResetEvent(false);
-            ErrorWaitHandle = new AutoResetEvent(false);
 
             process.OutputDataReceived += ProcessOnOutputDataReceived;
             process.ErrorDataReceived += ProcessOnErrorDataReceived;
         }
 
-        public AutoResetEvent OutputWaitHandle { get; }
-        public AutoResetEvent ErrorWaitHandle { get; }
         public StringBuilder ConsoleOutBuilder { get; }
         public StringBuilder ConsoleErrorBuilder { get; }
+
+        /// <summary>Waits until both standard output and standard error have reported end of stream.</summary>
+        /// <returns><see langword="false"/> if <paramref name="timeout"/> elapsed first.</returns>
+        public bool WaitForEndOfStreams(TimeSpan timeout) =>
+            _outputEnded.Wait(timeout) && _errorEnded.Wait(timeout);
 
         public void Dispose()
         {
@@ -202,29 +217,29 @@ public static class ProcessHelper
                     return;
                 _disposed = true;
 
-                OutputWaitHandle.Dispose();
-                ErrorWaitHandle.Dispose();
+                _outputEnded.Dispose();
+                _errorEnded.Dispose();
             }
 
             KillProcessIfRunning();
         }
 
         /// <summary>Handles one line of standard output; <see langword="null"/> marks the end of the stream.</summary>
-        internal void OnOutputData(string data) => OnData(data, ConsoleOutBuilder, OutputWaitHandle);
+        internal void OnOutputData(string data) => OnData(data, ConsoleOutBuilder, _outputEnded);
 
         /// <summary>Handles one line of standard error; <see langword="null"/> marks the end of the stream.</summary>
-        internal void OnErrorData(string data) => OnData(data, ConsoleErrorBuilder, ErrorWaitHandle);
+        internal void OnErrorData(string data) => OnData(data, ConsoleErrorBuilder, _errorEnded);
 
         private void ProcessOnOutputDataReceived(object sender, DataReceivedEventArgs e) => OnOutputData(e.Data);
 
         private void ProcessOnErrorDataReceived(object sender, DataReceivedEventArgs e) => OnErrorData(e.Data);
 
-        private void OnData(string data, StringBuilder builder, EventWaitHandle endOfStream)
+        private void OnData(string data, StringBuilder builder, ManualResetEventSlim endOfStream)
         {
             lock (_sync)
             {
                 // After Dispose the caller has either seen both streams end or given up waiting
-                // (a timeout), and the wait handles are gone: drop late lines and signals.
+                // (a timeout): drop late lines and signals.
                 if (_disposed)
                     return;
 
