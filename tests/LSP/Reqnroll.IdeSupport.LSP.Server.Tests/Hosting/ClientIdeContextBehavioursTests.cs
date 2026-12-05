@@ -16,6 +16,7 @@ public class ClientIdeContextBehavioursTests
         NavigatesStepsViaFindStepDefinitions = true,
         ThrottlesOutputWhileEditing = true,
         SortsCodeActionsByPriorityThenTitle = true,
+        TreatsDollarZeroInEditTextAsCaretMarker = true,
     };
 
     private static readonly IdeBehaviours VSCodeBehaviours = new()

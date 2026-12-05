@@ -93,4 +93,16 @@ public sealed record IdeBehaviours
     /// "Copy … to clipboard" actions come last, instead of leaving the order to the titles.
     /// </summary>
     public bool SortsCodeActionsByPriorityThenTitle { get; init; }
+
+    /// <summary>
+    /// The client treats every <c>$0</c> in the new text of a <c>TextEdit</c> it applies as a
+    /// snippet's final caret position, even in a plain <c>TextEdit</c>: it deletes each one that is
+    /// not preceded by <c>\</c> and only then turns every <c>\$</c> back into <c>$</c>. Text that
+    /// really contains <c>$0</c>, such as the step <c>the price should be $0.0</c>, would lose it,
+    /// so the server encodes such text with <see cref="EditTextEncoder"/> in the edits the client
+    /// applies through its own LSP client: <c>workspace/applyEdit</c>, rename and code action
+    /// edits, and on-type formatting. Visual Studio's Format Document and Format Selection are
+    /// sent and applied by the extension itself, so their edits stay plain.
+    /// </summary>
+    public bool TreatsDollarZeroInEditTextAsCaretMarker { get; init; }
 }

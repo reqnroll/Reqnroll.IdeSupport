@@ -39,6 +39,7 @@ an entry.
 
 ### Fixed
 
+- **Visual Studio:** Rename Step no longer deletes `$0` from steps: `the price should be $0.0` used to become `the price must be .0`, and `$0` disappeared entirely, leaving the step unbound. The same applies to Comment/Uncomment, the "Define step(s)" quick fix and table formatting while typing. (#1587 by @clrudolphi)
 - **Visual Studio:** In Visual Studio 2022, the CodeLens line above scenarios in `.feature` files shows its Run and hook lenses instead of staying blank, and test runs started from Test Explorer report their results to the editor. (#648 by @clrudolphi)
 - **Visual Studio:** Rename Step no longer fails every time in Visual Studio 2022 with a "Method not found" error. (#1586 by @clrudolphi)
 - **All IDEs:** Rename Step on a step definition written as a regular expression, such as `^I have (\d+) cukes$`, no longer writes regex text into `.feature` files. Renamed steps used to get the `^` and `$` anchors and escapes such as `\.` (`^I ate 3 cukes$`); they now read `I ate 3 cukes`. Optional parts such as `cukes?` or `(?:green )?` keep the text the step already had. Renaming by editing the step in the `.feature` file now works for these step definitions and keeps the anchors. When the rename changes a part that has no plain-text form for a step, the rename is refused with a message naming that step, and nothing is changed. (#1578 by @clrudolphi)

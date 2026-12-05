@@ -63,6 +63,7 @@ public static class IdeBehavioursResolver
                 NavigatesStepsViaFindStepDefinitions = true,
                 ThrottlesOutputWhileEditing = true,
                 SortsCodeActionsByPriorityThenTitle = true,
+                TreatsDollarZeroInEditTextAsCaretMarker = true,
             };
         }
 

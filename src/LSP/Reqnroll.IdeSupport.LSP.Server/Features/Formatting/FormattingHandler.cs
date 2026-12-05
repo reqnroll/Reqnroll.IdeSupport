@@ -11,6 +11,7 @@ using Reqnroll.IdeSupport.LSP.Core.Formatting;
 using Reqnroll.IdeSupport.LSP.Core.Parsing.Gherkin;
 using Reqnroll.IdeSupport.LSP.Core.Workspace;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
+using Reqnroll.IdeSupport.LSP.Server.Hosting;
 using Reqnroll.IdeSupport.LSP.Server.Performance;
 using Reqnroll.IdeSupport.LSP.Server.Protocol;
 using Reqnroll.IdeSupport.Common.Telemetry;
@@ -33,6 +34,7 @@ public sealed class FormattingHandler
     private readonly ILspTelemetryService? _telemetryService;
     private readonly IOperationDurationRecorder _recorder;
     private readonly IGherkinDocumentFormatter _formatter;
+    private readonly ClientIdeContext? _clientIde;
 
     // Scheme is set explicitly (not just Pattern) because Rider's client-side document-selector
     // matcher for the formatting-exclusivity check (decompiled from LspServerImpl: the private
@@ -51,7 +53,8 @@ public sealed class FormattingHandler
         IIdeSupportLogger logger,
         ILspTelemetryService? telemetryService = null,
         IOperationDurationRecorder? recorder = null,
-        IGherkinDocumentFormatter? formatter = null)
+        IGherkinDocumentFormatter? formatter = null,
+        ClientIdeContext? clientIde = null)
     {
         _documentBufferService = documentBufferService;
         _editorConfigOptionsProvider = editorConfigOptionsProvider;
@@ -60,6 +63,7 @@ public sealed class FormattingHandler
         _formatter = formatter ?? new GherkinDocumentFormatter();
         _telemetryService = telemetryService;
         _recorder = recorder ?? NullOperationDurationRecorder.Instance;
+        _clientIde = clientIde;
     }
 
     // ── IDocumentFormattingHandler ────────────────────────────────────────────
@@ -198,8 +202,12 @@ public sealed class FormattingHandler
             new Position(editStart, 0),
             new Position(editEnd, originalEditEndLineLength));
 
-        return Task.FromResult<TextEditContainer?>(new TextEditContainer(
-            new TextEdit { Range = editRange, NewText = formattedText }));
+        var edits = new TextEditContainer(new TextEdit { Range = editRange, NewText = formattedText });
+
+        // On-type formatting is applied by the client's own LSP client, so its edit is encoded
+        // for it. Whole-document and range formatting are not: Visual Studio's extension sends
+        // those requests itself and applies the plain text it gets back.
+        return Task.FromResult(_clientIde is null ? edits : ClientEditEncoding.Encode(edits, _clientIde.Behaviours));
     }
 
     // ── Shared implementation ─────────────────────────────────────────────────

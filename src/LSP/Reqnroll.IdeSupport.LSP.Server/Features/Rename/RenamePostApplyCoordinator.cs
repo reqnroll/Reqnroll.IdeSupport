@@ -13,6 +13,7 @@ using Reqnroll.IdeSupport.LSP.Server.Features.CodeLens;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
 using Reqnroll.IdeSupport.LSP.Server.Hosting;
 using Reqnroll.IdeSupport.LSP.Server.Performance;
+using Reqnroll.IdeSupport.LSP.Server.Protocol;
 using Reqnroll.IdeSupport.LSP.Server.Tagging;
 
 namespace Reqnroll.IdeSupport.LSP.Server.Features.Rename;
@@ -290,9 +291,12 @@ internal sealed class RenamePostApplyCoordinator
         // document VS has not opened is the spec's own meaning ("the content on disk is the
         // master"), which is the common case here — a rename routinely touches closed .feature
         // files and a .cs file VS never opened against this server.
+        //
+        // Encoded for the client only here, on the way out: the builder's own edits stay plain,
+        // because the server applies them to its copies of the closed feature files.
         var pushParams = new ApplyWorkspaceEditParams
         {
-            Edit = new WorkspaceEdit
+            Edit = ClientEditEncoding.Encode(new WorkspaceEdit
             {
                 DocumentChanges = new Container<WorkspaceEditDocumentChange>(
                     builder.GetEditsByUri().Select(kvp => new WorkspaceEditDocumentChange(new TextDocumentEdit
@@ -304,7 +308,7 @@ internal sealed class RenamePostApplyCoordinator
                         },
                         Edits = new TextEditContainer(kvp.Value)
                     })))
-            }
+            }, _clientIdeContext.Behaviours)!
         };
 
         var response = await _languageServer.SendRequest(LspStandardMethodNames.WorkspaceApplyEdit, pushParams)
