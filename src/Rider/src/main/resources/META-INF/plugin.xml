@@ -39,6 +39,12 @@ separate legacy extensions. It is in a preview period and we would like to hear 
 
 <p>See the <a href="https://github.com/reqnroll/Reqnroll.IdeSupport/blob/main/docs/site/ide-support/feature-overview.md">feature overview</a>
 for what is available in each IDE.</p>
+
+<p><b>Telemetry and privacy</b></p>
+<p>The plugin sends anonymous usage data to help us improve it. You can turn it off by setting the
+<code>REQNROLL_TELEMETRY_ENABLED</code> environment variable to <code>0</code>. Our
+<a href="https://github.com/reqnroll/Reqnroll.IdeSupport/blob/main/PRIVACY.md">privacy policy</a> explains what we
+collect and what we don't.</p>
 ]]>
   </description>
 

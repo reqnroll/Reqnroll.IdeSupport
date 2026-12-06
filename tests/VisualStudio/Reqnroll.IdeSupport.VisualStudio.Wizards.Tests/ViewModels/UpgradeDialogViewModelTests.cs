@@ -55,6 +55,17 @@ public class UpgradeDialogViewModelTests
     }
 
     [Fact]
+    public void Community_page_links_the_privacy_policy()
+    {
+        var sut = new UpgradeDialogViewModel("2.0.0", "# Changes");
+
+        var communityPage = sut.Pages[1].Should().BeOfType<MarkDownWizardPageViewModel>().Subject;
+        communityPage.Text.Should().Contain("## Telemetry and privacy");
+        communityPage.Text.Should().Contain($"[privacy policy]({UpgradeDialogViewModel.PRIVACY_POLICY_URL})");
+        UpgradeDialogViewModel.PRIVACY_POLICY_URL.Should().EndWith("/PRIVACY.md");
+    }
+
+    [Fact]
     public void Constructor_sets_dialog_title_and_finish_button_label()
     {
         var sut = new UpgradeDialogViewModel("2.0.0", "# Changes");

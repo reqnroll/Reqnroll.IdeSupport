@@ -27,8 +27,13 @@ Gherkin and [Reqnroll](https://reqnroll.net) support for Visual Studio 2022 and 
 
 See the [feature overview](https://github.com/reqnroll/Reqnroll.IdeSupport/blob/main/docs/site/ide-support/feature-overview.md) for what is available in each IDE.
 
+## Telemetry and privacy
+
+The extension sends anonymous usage data to help us improve it. You can turn it off by setting the `REQNROLL_TELEMETRY_ENABLED` environment variable to `0`. Our [privacy policy](https://github.com/reqnroll/Reqnroll.IdeSupport/blob/main/PRIVACY.md) explains what we collect and what we don't.
+
 ## Links
 
 * [Reqnroll](https://reqnroll.net)
 * [Source code and issue tracker](https://github.com/reqnroll/Reqnroll.IdeSupport)
+* [Privacy policy](https://github.com/reqnroll/Reqnroll.IdeSupport/blob/main/PRIVACY.md)
 * [Troubleshooting and FAQ](https://github.com/reqnroll/Reqnroll.IdeSupport/blob/main/docs/site/ide-support/troubleshooting.md)

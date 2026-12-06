@@ -21,6 +21,18 @@ public class UpgradeDialogViewModel : WizardViewModel
 
         """;
 
+    /// <summary>Where the extensions' privacy policy is published.</summary>
+    public const string PRIVACY_POLICY_URL = "https://github.com/reqnroll/Reqnroll.IdeSupport/blob/main/PRIVACY.md";
+
+    /// <summary>Markdown section on telemetry and privacy, shown on the "join the community" page.</summary>
+    public const string PRIVACY_INFO_TEXT = $"""
+        ## Telemetry and privacy
+
+        The extension sends anonymous usage data to help us improve it. Our
+        [privacy policy]({PRIVACY_POLICY_URL}) explains what we collect, what we don't,
+        and how to turn it off.
+        """;
+
     /// <summary>Full Markdown text for the "join the community" page.</summary>
     public const string COMMUNITY_INFO_TEXT = COMMUNITY_INFO_HEADER +
         """
@@ -34,7 +46,9 @@ public class UpgradeDialogViewModel : WizardViewModel
         our our [Discord server channel](https://go.reqnroll.net/discord-invite).
 
         Further contact details can be found on our website: https://reqnroll.net/contact/.
-        """;
+
+
+        """ + PRIVACY_INFO_TEXT;
 
 #if DEBUG
     /// <summary>Sample data used by the WPF designer.</summary>
