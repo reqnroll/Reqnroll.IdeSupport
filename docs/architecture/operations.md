@@ -174,14 +174,14 @@ Studio Marketplace has no pre-release channel. A release run:
    the version's changelog section, and pushes one commit to `main` with the rolled `CHANGELOG.md` and the version
    after the released one (`2026.3` → `2026.4`, `2027.1` → `2027.2`) in `build/Version.props` and
    `src/VSCode/package.json`/`package-lock.json`.
-   The push uses `RELEASE_GIT_SSH_KEY`, a deploy key `main`'s protection lets through. It is not forced: when `main`
-   moved during the run, it is refused, and the roll and bump are made by hand. Don't merge pull requests during a
-   release run.
+   The push uses a token of the "Reqnroll Release" GitHub App, which `main`'s protection lets through. It is not
+   forced: when `main` moved during the run, it is refused, and the roll and bump are made by hand. Don't merge pull
+   requests during a release run.
 
 The step-by-step procedures are in [RELEASING.md](../RELEASING.md): run-book 1 is the one-time setup outside CI (the
 `production_environment` environment, the trusted publishing policy on the `Reqnroll` Marketplace publisher, the
-`JETBRAINS_MARKETPLACE_TOKEN` and `RELEASE_GIT_SSH_KEY` secrets), and run-book 2 is a release, with what to do when a job
-fails.
+`JETBRAINS_MARKETPLACE_TOKEN` secret, and the release GitHub App with its `RELEASE_APP_CLIENT_ID` variable and
+`RELEASE_APP_PRIVATE_KEY` secret), and run-book 2 is a release, with what to do when a job fails.
 
 A version left in `build/Version.props` from the year before (`2026.4` after the last 2026 release) is never released
 under that number: the year's first release replaces it with `<year>.1`.

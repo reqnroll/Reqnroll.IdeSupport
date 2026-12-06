@@ -1293,9 +1293,11 @@ jobs:
   #     in build/Version.props and src/VSCode/package.json together.
   # The commit is made on top of the commit this run built. If main has moved
   # since, the push is refused rather than overwriting a newer CHANGELOG.md;
-  # make the roll and the bump by hand then. Pushing to main needs
-  # RELEASE_GIT_SSH_KEY, a deploy key that main's protection lets through,
-  # held in production_environment, so this job asks for approval as well.
+  # make the roll and the bump by hand then. Pushing to main needs a token of
+  # the "Reqnroll Release" GitHub App, which main's protection lets through. The
+  # App's private key (RELEASE_APP_PRIVATE_KEY) and client id
+  # (RELEASE_APP_CLIENT_ID) are held in production_environment, so this job asks
+  # for approval as well.
   # ---------------------------------------------------------------------------
   release-finish:
     name: Release / Tag and update main
@@ -1309,11 +1311,21 @@ jobs:
       MAIN_VERSION: ${{ needs.changes.outputs.main_version }}
       VERSION: ${{ needs.changes.outputs.build_version }}
     steps:
+      # Minted here, revoked when the job ends, valid for one hour at most. Without
+      # owner/repositories it covers only this repository.
+      - name: Get a token for the release App
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
-          ssh-key: ${{ secrets.RELEASE_GIT_SSH_KEY }}
+          token: ${{ steps.app-token.outputs.token }}
           persist-credentials: true
 
       - name: Download the release changelog
@@ -1358,14 +1370,18 @@ jobs:
       - name: Push the changelog roll and the version bump to main
         # The next version follows the released one, which is the new year's first when the release was the
         # first of a year: after 2027.1, 2027.2, whatever build/Version.props held before.
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           next=$(pwsh -NoProfile -Command "Import-Module ./tools/Versioning/Versioning.psm1; Get-NextMainVersion -ReleasedVersion '$MAIN_VERSION'")
           cp release-changelog/CHANGELOG.md CHANGELOG.md
           sed -i "s:<ReqnrollIdeSupportMainVersion>[0-9.]*</ReqnrollIdeSupportMainVersion>:<ReqnrollIdeSupportMainVersion>$next</ReqnrollIdeSupportMainVersion>:" build/Version.props
           grep -q "<ReqnrollIdeSupportMainVersion>$next</ReqnrollIdeSupportMainVersion>" build/Version.props
           (cd "$VSCODE_DIR" && npm version "$next.99999" --no-git-tag-version)
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          bot_id=$(gh api "/users/${APP_SLUG}[bot]" --jq .id)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
           git add CHANGELOG.md build/Version.props "$VSCODE_DIR/package.json" "$VSCODE_DIR/package-lock.json"
           git commit -m "Release v$VERSION: roll CHANGELOG.md, start $next"
           # Not forced: refused when main has moved since this run's commit.

@@ -23,7 +23,7 @@ Nothing here can be done from CI. Each step names who can do it.
 | 1 | Create the `production_environment` environment | GitHub, repository settings | Repository admin |
 | 2 | Create the trusted publishing policy | marketplace.visualstudio.com/manage | Member of the `Reqnroll` publisher |
 | 3 | Store the JetBrains token | plugins.jetbrains.com and GitHub | Member of the Reqnroll vendor on JetBrains, plus a repository admin |
-| 4 | Set up the credential that pushes to `main` | GitHub | Repository admin |
+| 4 | Create the release GitHub App that pushes to `main` | GitHub | Organisation owner, plus a repository admin |
 | 5 | Fill in the listing settings | The marketplaces | Publisher admin, plugin owner |
 | 6 | Rehearse | Actions tab | Anyone with write access |
 
@@ -79,34 +79,51 @@ JetBrains Marketplace has no trusted publishing; the Rider job uploads with a to
 
 - [ ] `JETBRAINS_MARKETPLACE_TOKEN` is listed under the environment's secrets.
 
-### Step 4. Set up the credential that pushes to `main`
+### Step 4. Create the release GitHub App (the push to `main`)
 
 At the end of a release, `release-finish` pushes one commit straight to `main` (the rolled `CHANGELOG.md` and the next
-version number). `main` is protected, so this needs a credential that the protection lets through. The workflow uses an
-SSH deploy key.
+version number). `main` is protected, so the job uses a short-lived token of a GitHub App that the protection lets
+through. The tag and the GitHub release use the job's own token.
 
-1. Generate a key pair. The empty passphrase must be written as `'""'` in PowerShell:
+Keep this App separate from any other App (for example one used by a docs workflow): anyone holding an App's private key
+can mint a token with every permission the App has, and this App can bypass `main`'s protection. Its key must only be
+reachable from the approval-gated `production_environment`.
 
-   ```powershell
-   ssh-keygen -t ed25519 -C "reqnroll-ide-support-release" -N '""' -f release_key
-   ```
+1. As an organisation owner: **reqnroll organisation → Settings → Developer settings → GitHub Apps → New GitHub App**.
+   - **Name:** `Reqnroll Release`
+   - **Homepage URL:** `https://github.com/reqnroll/Reqnroll.IdeSupport`
+   - **Webhook:** untick *Active*
+   - **Repository permissions:** *Contents: Read and write* (*Metadata: Read-only* is added automatically)
+   - **Where can this GitHub App be installed?** *Only on this account*
+2. On the App's page, note the **Client ID**, then under *Private keys* select **Generate a private key**. A `.pem` file
+   is downloaded.
+3. **Install App** → the `reqnroll` organisation → *Only select repositories* → `Reqnroll.IdeSupport`.
+4. In **Settings → Environments → production_environment** of the repository, add:
+   - the environment **variable** `RELEASE_APP_CLIENT_ID`, with the Client ID;
+   - the environment **secret** `RELEASE_APP_PRIVATE_KEY`, with the whole contents of the `.pem` file (including the
+     `BEGIN` and `END` lines).
 
-2. In **Settings → Deploy keys → Add deploy key**, paste the contents of `release_key.pub`, name it, and tick **Allow
-   write access**.
-3. In **Settings → Environments → production_environment**, add the environment secret `RELEASE_GIT_SSH_KEY` with the
-   whole contents of `release_key` (including the `BEGIN` and `END` lines).
-4. Delete both local key files.
-5. In **Settings → Branches**, open the rule for `main` and note what it requires. Its settings are visible to
-   admins only.
+   Then delete the local `.pem` file.
+5. In **Settings → Branches**, open the rule for `main` (its settings are visible to admins only) and add the App to
+   **Allow specified actors to bypass required pull requests**. If **Restrict who can push to matching branches** is on,
+   add it there too.
 
-- [ ] The deploy key has write access and `RELEASE_GIT_SSH_KEY` is set in `production_environment`.
+- [ ] The App is installed on `Reqnroll.IdeSupport` only, `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` are set in
+      `production_environment`, and the App is on `main`'s bypass list.
 
-**Not verified:** whether `main`'s protection lets a deploy key push. Classic branch protection can list users, teams
-and GitHub Apps as exceptions, and probably not deploy keys. If `main` requires pull requests, the push at the end of the
-first release is refused. That does not lose anything (the packages are already published and the release tagged), and
-run-book 2 has the manual finish. It is better found out here: ask an admin to read the rule, and if it requires pull
-requests, use a GitHub App instead (see the proposal in the pull request thread for the changes to `ci.yml` and the
-App's settings).
+**Not verified:**
+
+- In classic branch protection the bypass list covers the pull request requirement, not *required status checks*. None
+  were seen to be required on `main`. If `main` ever requires checks, the App's push is rejected and `main` has to move to
+  a ruleset with the App as a bypass actor.
+- How the bypass list interacts with **Do not allow bypassing the above settings** is not known; if that option is on,
+  check it.
+- Only a real release exercises the bypass of `main`'s protection. If the push is refused, nothing is lost (the packages
+  are published and the release is tagged); run-book 2 has the manual finish. To check the App and its installation
+  beforehand, an admin can run a throwaway workflow in `production_environment` that mints the token and pushes to a
+  scratch branch.
+
+The release commit is made as `reqnroll-release[bot]` (the App's slug).
 
 ### Step 5. Fill in the listing settings (not needed to publish)
 
@@ -124,7 +141,7 @@ These are settings of the listings that no build changes. Do them before the fir
 
 A rehearsal runs the release up to the approval prompt and stops there. It proves the environment, the reviewers, the
 branch rule, the changelog roll and the production build. It does **not** prove the Marketplace policy, the JetBrains
-token or the push to `main`; only a real release does.
+token, the App or the push to `main`; only a real release does.
 
 1. **Actions → CI → Run workflow**, branch `main`, tick `deploy_packages` and `is_production_release`.
 2. Wait for the build jobs. The three `Release / …` jobs then show *Waiting*.
@@ -136,7 +153,7 @@ token or the push to `main`; only a real release does.
 
 - [ ] `production_environment` exists with the four settings of step 1
 - [ ] The trusted publishing policy exists (step 2)
-- [ ] `JETBRAINS_MARKETPLACE_TOKEN` and `RELEASE_GIT_SSH_KEY` are environment secrets (steps 3 and 4)
+- [ ] `JETBRAINS_MARKETPLACE_TOKEN` and `RELEASE_APP_PRIVATE_KEY` are environment secrets, `RELEASE_APP_CLIENT_ID` an environment variable, and the App is on `main`'s bypass list (steps 3 and 4)
 - [ ] The listing settings are filled in (step 5)
 - [ ] A rehearsal reached the approval prompt (step 6)
 
@@ -196,8 +213,8 @@ A job whose version is already listed does not publish again, so re-running fail
 
 ### Step 5. Approve the finish (approver)
 
-After all three jobs succeed, `Release / Tag and update main` asks for approval too, because it uses the push
-credential. The starter cannot approve it either. Before approving, glance at the three marketplaces (step 6). Then
+After all three jobs succeed, `Release / Tag and update main` asks for approval too, because it uses the App's
+key. The starter cannot approve it either. Before approving, glance at the three marketplaces (step 6). Then
 **Approve and deploy**. The job:
 
 1. tags `v<version>` on the commit the run built;
@@ -267,7 +284,7 @@ release is always finished with the version it started with.
 | `release-finish`: the push to `main` is refused | The packages are published, and the tag and GitHub release are done. Finish by hand, below (part B only). |
 
 **Finishing by hand.** Use it when `release-finish` cannot do its work: the push to `main` was refused (because `main`
-moved, or its protection rejected the key), or the JetBrains job cannot turn green.
+moved, or its protection rejected the App), or the JetBrains job cannot turn green.
 
 *A. Tag and GitHub release* (skip when `release-finish` already created them). Download the three package artifacts and
 the `release-changelog` artifact from the run's page, then, with `<version>` the build version (for example
