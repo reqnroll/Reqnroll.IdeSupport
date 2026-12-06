@@ -240,31 +240,13 @@ The public APIs show the listings without signing in:
 - JetBrains: `https://plugins.jetbrains.com/api/plugins/35337` (`urls`) and
   `https://plugins.jetbrains.com/api/plugins/35337/updates` (`notes`).
 
-### Step 7. Check the listings and telemetry (every release; essential for the first)
+### Step 7. Check the listings and telemetry
 
-**Visual Studio**
-
-- [ ] Tags read `Reqnroll`, `Gherkin`, `BDD`, `Feature File`, with no leading spaces. `publishManifest.json` has clean
-      tags; if the listing still shows others, correct them by hand.
-- [ ] The release notes are the new user-facing notes.
-- [ ] Once the publisher domain is verified, the publisher link shows in *Extensions → Manage Extensions*.
-
-**VS Code**
-
-- [ ] A **Changelog** tab shows the release notes.
-- [ ] The listing is marked **Preview**.
-- [ ] The **License** link shows BSD 3-Clause.
-- [ ] The `plaintext` tag is gone.
-
-**Rider**
-
-- [ ] **What's New** shows the release notes (only the Rider and all-IDE entries).
-- [ ] Additional Info shows the website, source, license, bug tracker and documentation links.
-
-**Telemetry**
-
-- [ ] Install each package from its marketplace and open a Reqnroll project: events arrive in the **prod** Application
-      Insights resource, carrying the released version.
+- [ ] **Visual Studio:** the listing shows the new release notes.
+- [ ] **VS Code:** the **Changelog** tab shows the release notes.
+- [ ] **Rider:** **What's New** shows the release notes (only the Rider and all-IDE entries).
+- [ ] **Telemetry:** install each package from its marketplace and open a Reqnroll project. Events arrive in the **prod**
+      Application Insights resource, carrying the released version.
 
 ### If something goes wrong
 
