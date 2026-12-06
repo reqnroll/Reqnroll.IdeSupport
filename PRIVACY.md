@@ -27,9 +27,11 @@ The extensions send anonymous usage and error events. The full list of events an
 
   Problems in your own work, such as build errors, failing tests or mistakes in your feature files, are not reported
   as errors.
+- **Your system, in broad terms.** In every IDE: the operating system (Windows, macOS or Linux), the CPU architecture
+  (for example x64 or Arm64) and the .NET runtime version the language server runs on. Never your machine's name.
 - **Context on every event.** The IDE and its version, the extension version, a random id for the current IDE session,
   and an installation id (see below). In VS Code, VS Code's telemetry library also adds its standard context, such as
-  the operating system and VS Code's own session and machine ids.
+  the operating system and its version, and VS Code's own session and machine ids.
 
 ### What we do not collect
 
