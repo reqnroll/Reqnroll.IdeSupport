@@ -100,8 +100,8 @@ described in these docs.
 :class: note
 
 This plugin version is built for **Rider 2026.3** and declares compatibility with that release only.
-If you are still on Rider 2026.2, keep the last plugin version built for it. The IntelliJ Platform
-LSP APIs this plugin depends on are still marked `@Experimental` upstream, so behavior can shift
+If you are still on Rider 2026.2 or earlier, keep the last plugin version built for it. The IntelliJ Platform
+LSP APIs that this plugin depends on are still marked `@Experimental` upstream, so behavior can shift
 on Rider SDK updates.
 ```
 

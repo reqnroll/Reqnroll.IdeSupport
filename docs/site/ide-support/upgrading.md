@@ -5,11 +5,7 @@ it after a fresh install or an upgrade to a new version — the extension
 distinguishes "first install" from "upgrade" so you're not shown the same
 welcome content on every update.
 
-* **Visual Studio** — the existing Reqnroll for Visual Studio extension's
-  welcome page (ported WPF UI) and version-detection logic are reused, so an
-  upgrade is detected the same way it already is for that extension. The
-  dialogs are titled with this extension's name, "Reqnroll Extension for
-  Visual Studio", and after an update the dialog lists only what changed
+* **Visual Studio** — after an update the dialog lists only what changed
   since the version you had before, not the whole release history.
 * **VS Code** — a native [Walkthrough](https://code.visualstudio.com/api/ux-guidelines/walkthroughs)
   is shown.

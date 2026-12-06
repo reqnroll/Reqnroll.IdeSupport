@@ -51,11 +51,6 @@ inside a class, with a blank line between methods when there is more than one.
 No class, namespace or `using` lines are included, and no file is created or
 changed. Paste it into whichever step definition class you choose.
 
-## Steps with a table or doc string
-
-When the step has a data table, the generated method gets a `DataTable dataTable` parameter. When
-it has a doc string, it gets a `string multilineText` parameter.
-
 ## Sync vs. async skeleton style
 
 The generated method's sync/async style — and whether it uses a regular

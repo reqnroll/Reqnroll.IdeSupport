@@ -14,12 +14,11 @@ constant, `nameof(...)`, a concatenation or an interpolated string, the rename i
 Only a step definition whose source file is part of the open solution or workspace can be
 renamed. For one that comes from a referenced assembly (a DLL or NuGet package) whose source is
 not on this machine, has no source information, or lies outside the solution, the rename is
-refused and the reason is shown; rename it in the project that declares it. When a step matches
+refused and the reason is shown. Rename it in the project that declares it. When a step matches
 several step definitions and only some of them can be renamed, the others are not offered.
 
 A step definition written as a regular expression, such as `^I have (\d+) cukes$`, can be renamed
-too. The step text written into `.feature` files is plain text: the `^` and `$` anchors and
-escapes such as `\.` are left out (a renamed step reads `I ate 3 cukes`, not `^I ate 3 cukes$`), and
+too. The step text written into `.feature` files is plain text, and
 optional parts such as `cukes?` or `(?:green )?` keep the text the step already had. When you rename
 by editing the step in the `.feature` file, the step definition keeps its anchors. If the rename
 changes a part that has no plain-text form for one of the steps, the rename is refused with a
