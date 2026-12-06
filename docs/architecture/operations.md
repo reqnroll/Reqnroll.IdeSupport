@@ -178,10 +178,11 @@ Studio Marketplace has no pre-release channel. A release run:
    forced: when `main` moved during the run, it is refused, and the roll and bump are made by hand. Don't merge pull
    requests during a release run.
 
-The step-by-step procedures are in [RELEASING.md](../RELEASING.md): run-book 1 is the one-time setup outside CI (the
-`production_environment` environment, the trusted publishing policy on the `Reqnroll` Marketplace publisher, the
-`JETBRAINS_MARKETPLACE_TOKEN` secret, and the release GitHub App with its `RELEASE_APP_CLIENT_ID` variable and
-`RELEASE_APP_PRIVATE_KEY` secret), and run-book 2 is a release, with what to do when a job fails.
+The step-by-step procedures are two run-books. The [setup run-book](../runbooks/marketplace-setup.md) covers the one-time
+work outside CI: the `production_environment` environment, the trusted publishing policy on the `Reqnroll` Marketplace
+publisher, the `JETBRAINS_MARKETPLACE_TOKEN` secret, and the release GitHub App with its `RELEASE_APP_CLIENT_ID` variable
+and `RELEASE_APP_PRIVATE_KEY` secret. The [release run-book](../runbooks/marketplace-release.md) covers a release, with
+what to do when a job fails.
 
 A version left in `build/Version.props` from the year before (`2026.4` after the last 2026 release) is never released
 under that number: the year's first release replaces it with `<year>.1`.
