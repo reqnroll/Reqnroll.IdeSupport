@@ -76,7 +76,7 @@ We publish summaries of our usage statistics, usually monthly: see the
 
 ## Why we ask you to leave it on
 
-Reqnroll is a free, open-source tool. The data tells us which features people use, what is slow
+Reqnroll, and the extensions, are free, open-source tools. The data tells us which features people use, what is slow
 and what breaks, so we can spend our time where it helps most. We respect your choice to turn telemetry off, and we ask
 you to support the project by leaving it on.
 
