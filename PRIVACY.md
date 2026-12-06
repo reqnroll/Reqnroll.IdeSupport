@@ -3,7 +3,7 @@
 This policy covers the Reqnroll extensions for Visual Studio, Visual Studio Code and JetBrains Rider, built from this
 repository. It explains what usage data (telemetry) the extensions send, why, and how to turn it off.
 
-Reqnroll is maintained by an open-source community. The extensions are free, and the data they send is used only to
+Reqnroll is maintained by an open-source community. The extensions are free, and the data collected is used only to
 improve them and Reqnroll.
 
 ## What we collect
@@ -18,16 +18,23 @@ The extensions send anonymous usage and error events. The full list of events an
   Reqnroll version and the unit-test framework a project uses.
 - **Install, upgrade and daily-use events.** These tell us how many installations there are and how quickly they
   upgrade.
-- **Errors.** The type of an exception, its message with file paths, URLs and quoted text removed, and its stack trace
-  with only our own frames kept (every other frame, including your code's, is replaced by `[external]`).
+- **Errors in the extensions themselves.** When an extension or its language server hits an unexpected error or crashes,
+  we receive:
+  - the type of the error, for example `NullReferenceException`;
+  - the error message, with any file paths, URLs and quoted text removed;
+  - the stack trace, showing only the extension's own code. Every other entry, including any from your code, is
+    replaced by `[external]`.
+
+  Problems in your own work, such as build errors, failing tests or mistakes in your feature files, are not reported
+  as errors.
 - **Context on every event.** The IDE and its version, the extension version, a random id for the current IDE session,
   and an installation id (see below). In VS Code, VS Code's telemetry library also adds its standard context, such as
   the operating system and VS Code's own session and machine ids.
 
 ### What we do not collect
 
-We do not collect file paths, project or solution names, file contents, step text, test names, user names or email
-addresses.
+We do not collect identifying information. We do not collect file paths, project or solution names, file contents,
+step text, test names, user names or email addresses.
 
 Telemetry is sent to Microsoft Azure Application Insights. Application Insights uses the IP address the data arrives
 from to look up an approximate location (country, region and city) and then discards the address; it is not stored.
@@ -51,8 +58,9 @@ Usage data is sent only for a solution or workspace that uses Reqnroll. Until th
 are held back; they are sent once it finds one, and dropped if it doesn't. Events about a single project are sent only
 for projects that use Reqnroll, contain feature files, or have step definitions or hooks.
 
-Errors, installs and upgrades, and the language server failing to start or stopping unexpectedly are reported in any
-case.
+A few events are sent even before a Reqnroll project is found, because they concern the extension itself rather than
+your projects: errors in the extensions (as described above), installs and upgrades, and the language server failing to
+start or stopping unexpectedly.
 
 ## Where the data goes and who can read it
 
