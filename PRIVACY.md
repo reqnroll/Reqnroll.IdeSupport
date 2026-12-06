@@ -15,7 +15,7 @@ The extensions send anonymous usage and error events. The full list of events an
   how often each feature was used. These are counts, not the text you worked on.
 - **How fast the extension responds.** Timings for operations such as completion or semantic colouring.
 - **What your projects look like, in aggregate.** For example, the number of feature files, the target framework, the
-  Reqnroll version and the unit-test framework a project uses.
+  Reqnroll version and the unit-test framework, and version, a project uses.
 - **Install, upgrade and daily-use events.** These tell us how many installations there are and how quickly they
   upgrade.
 - **Errors in the extensions themselves.** When an extension or its language server hits an unexpected error or crashes,
@@ -29,7 +29,7 @@ The extensions send anonymous usage and error events. The full list of events an
   as errors.
 - **Your system, in broad terms.** In every IDE: the operating system (Windows, macOS or Linux), the CPU architecture
   (for example x64 or Arm64) and the .NET runtime version the language server runs on. Never your machine's name.
-- **Context on every event.** The IDE and its version, the extension version, a random id for the current IDE session,
+- **Context on every event.** A timestamp, the IDE and its version, the extension version, a random id for the current IDE session,
   and an installation id (see below). In VS Code, VS Code's telemetry library also adds its standard context, such as
   the operating system and its version, and VS Code's own session and machine ids.
 
