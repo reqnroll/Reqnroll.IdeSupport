@@ -229,6 +229,93 @@ Test-Case 'refuses to export an invalid changelog' {
     if (-not $failed) { throw 'Expected the export to fail.' }
 }
 
+Write-Host 'Update-ChangelogForRelease'
+
+$released = Join-Lines @(
+    '# Changelog'
+    ''
+    'Intro text.'
+    ''
+    '## [Unreleased]'
+    ''
+    '## [2026.3] - 2026-12-03'
+    ''
+    '### Added'
+    ''
+    '- **VS Code:** New thing. (#10 by @alice)'
+    '- **All IDEs:** Shared thing. (#11, #12 by @bob, @alice)'
+    ''
+    '### Fixed'
+    ''
+    '- **Visual Studio, Rider:** Fixed thing. (by @carol)'
+    ''
+    '## [2026.2] - 2026-10-25'
+    ''
+    '### Fixed'
+    ''
+    '- **Rider:** Old fix. (#5 by @dave)'
+    ''
+    '## [2026.1] - 2026-10-21'
+    ''
+    'Initial release.'
+    ''
+    '[Unreleased]: https://example.test/compare/v2026.3.1910...HEAD'
+    '[2026.3]: https://example.test/compare/v2026.2...v2026.3.1910'
+    '[2026.2]: https://example.test/compare/v2026.1...v2026.2'
+    '[2026.1]: https://example.test/releases/tag/v2026.1'
+)
+
+function Assert-RollFails([string] $Text, [string] $Version, [string] $Tag, [string] $Fragment) {
+    $message = $null
+    try { Update-ChangelogForRelease -Text $Text -Version $Version -Tag $Tag -Date '2026-12-03' | Out-Null }
+    catch { $message = $_.Exception.Message }
+    if ($null -eq $message) { throw "Expected the roll to fail with '$Fragment'." }
+    if (-not $message.Contains($Fragment)) { throw "Expected an error containing '$Fragment' but got '$message'." }
+}
+
+Test-Case 'rolls Unreleased into the version and adds its compare link' {
+    $rolled = Update-ChangelogForRelease -Text $valid -Version 2026.3 -Tag v2026.3.1910 -Date 2026-12-03
+    Assert-Equal $released $rolled 'rolled changelog'
+    Assert-Valid $rolled
+}
+
+Test-Case 'keeps CRLF line endings' {
+    $rolled = Update-ChangelogForRelease -Text ($valid -replace "`n", "`r`n") -Version 2026.3 -Tag v2026.3.1910 -Date 2026-12-03
+    Assert-Equal ($released -replace "`n", "`r`n") $rolled 'rolled changelog'
+}
+
+Test-Case 'exports the rolled version as the latest one' {
+    $rolledPath = Join-Path $temp 'released.md'
+    [System.IO.File]::WriteAllText($rolledPath, $released)
+    $notes = Export-Changelog -Path $rolledPath -Ide VSCode -Version Latest
+    if ($notes -notmatch '(?m)^## \[2026\.3\] - 2026-12-03') { throw "Expected 2026.3:`n$notes" }
+    if ($notes -notmatch '(?m)^\[2026\.3\]: https://example\.test/compare/v2026\.2\.\.\.v2026\.3\.1910') { throw "Expected the 2026.3 link:`n$notes" }
+}
+
+Test-Case 'refuses to roll an empty Unreleased' {
+    Assert-RollFails $released 2026.4 v2026.4.2000 'nothing to release'
+}
+
+Test-Case 'refuses a version that is already listed' {
+    Assert-RollFails $valid 2026.2 v2026.2.2000 'already in the changelog'
+}
+
+Test-Case 'refuses a version older than the last release' {
+    Assert-RollFails $valid 2026.0 v2026.0.2000 'would not be valid'
+}
+
+Test-Case 'refuses a tag that does not carry the version' {
+    Assert-RollFails $valid 2026.3 v2026.4.1910 'must be v2026.3.<build number>'
+}
+
+Test-Case 'refuses an invalid changelog' {
+    Assert-RollFails (Set-Line $valid 7 '### Improvements') 2026.3 v2026.3.1910 'not valid'
+}
+
+Test-Case 'refuses an Unreleased link that does not compare a tag with HEAD' {
+    Assert-RollFails ($valid -replace 'compare/v2026\.2\.\.\.HEAD', 'commits/main') 2026.3 v2026.3.1910 'must compare the previous release tag'
+}
+
 Remove-Item -Recurse -Force $temp
 
 Write-Host ''

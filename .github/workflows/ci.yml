@@ -35,6 +35,14 @@
 #   tsc-only (VS Code, no LSP dependency)                      [if vscode]
 #   test-rider-plugin (Rider, no LSP dependency) ────────────┴─> publish-rider-plugin
 #
+# Release path (manual run on main with deploy_packages and is_production_release; see
+# docs/architecture/operations.md, section 6.7 "Releasing"):
+#   changes also rolls CHANGELOG.md for the release and uploads it (release-changelog); every IDE is
+#   built, whatever changed, and each build job packages the rolled changelog.
+#   publish-vsix + build-vscode-extension + tsc-only + publish-rider-plugin
+#     └─> release-vs, release-vscode, release-rider   [production_environment: approval]
+#           └─> release-finish (tag, GitHub release, push of the changelog roll and version bump to main)
+#
 # NOTE: this changes the required-status-check contexts branch protection
 # rules see (workflow name / job name pairs) — the old
 # "Build VS Extension / ...", "Build VS Code Extension / ...", and
@@ -102,11 +110,26 @@ on:
           - dev
           - prod
         default: dev
+      # Same inputs as reqnroll/Reqnroll's release run. Both must be set for a release: the Visual Studio
+      # Marketplace has no pre-release channel, so a deploy that is not a production release is refused.
+      deploy_packages:
+        description: >-
+          Publish the packages to the Visual Studio, VS Code and JetBrains Marketplaces (main only; waits for
+          a release manager's approval). Forces prod telemetry.
+        type: boolean
+        default: false
+      is_production_release:
+        description: >-
+          Production release: roll CHANGELOG.md, tag, create the GitHub release and push the changelog roll and
+          version bump to main. Required with deploy_packages.
+        type: boolean
+        default: false
 
-# Cancel a superseded run (e.g. a new push to the same PR) rather than letting both finish.
+# Cancel a superseded run (e.g. a new push to the same PR) rather than letting both finish. A release run
+# has a group of its own and is never cancelled: a push to main during it must not stop a half-done release.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ inputs.deploy_packages && 'release' || github.ref }}
+  cancel-in-progress: ${{ !inputs.deploy_packages }}
 
 # Least-privilege default: every job here only checks out code and uploads its own artifacts.
 permissions:
@@ -121,14 +144,16 @@ env:
   REQNROLL_TELEMETRY_ENABLED: '0'
   # Selects the built-in Application Insights resource in every client build (#1160): read by the VS
   # project (MSBuild picks up the environment variable), VS Code's precompile script and Rider's
-  # Gradle build. Every automatic run (push, PR) is dev; only a manual run can opt into prod.
-  REQNROLL_TELEMETRY_ENV: ${{ inputs.telemetry_env || 'dev' }}
+  # Gradle build. Every automatic run (push, PR) is dev; only a manual run can opt into prod, and a
+  # release run always does.
+  REQNROLL_TELEMETRY_ENV: ${{ inputs.deploy_packages && 'prod' || inputs.telemetry_env || 'dev' }}
   NODE_VERSION: '22.x'
   RIDER_DIR: src/Rider
   VSCODE_DIR: src/VSCode
   # See test-lsp.yml for what this feeds (VersionPrefix -> AssemblyInformationalVersion ->
   # ServerInfo.Version). Applied to every project built here so the whole run carries the
-  # same build number.
+  # same build number. The VS jobs add -p:ReqnrollIdeSupportMainVersion from the changes job,
+  # which a workflow-level variable cannot read.
   BUILD_NUMBER_ARG: -p:ReqnrollIdeSupportBuildNumber=${{ github.run_number }}
   EXTENSION_PROJECT: src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/Reqnroll.IdeSupport.VisualStudio.Extension.csproj
   TESTS_PROJECT: tests/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Tests/Reqnroll.IdeSupport.VisualStudio.Tests.csproj
@@ -139,30 +164,49 @@ jobs:
   # Job 0: Detect which IDE(s) are actually affected by this change, so the
   # jobs below (and the shared lsp job) only run for the IDEs that need them.
   # Each filter includes the shared Core/LSP paths too, since a change there
-  # affects every consumer.
+  # affects every consumer. A manual run builds and tests everything: a
+  # release must ship every IDE, whatever the last commit touched.
+  #
+  # On a release run this job also checks the release inputs and rolls
+  # CHANGELOG.md for the release (release-changelog artifact), so every
+  # package is built with the release's notes rather than [Unreleased].
   # ---------------------------------------------------------------------------
   changes:
     name: Detect Changes
     runs-on: ubuntu-latest
     outputs:
-      vs: ${{ steps.filter.outputs.vs }}
-      vscode: ${{ steps.filter.outputs.vscode }}
-      rider: ${{ steps.filter.outputs.rider }}
-      core_lsp: ${{ steps.filter.outputs.core_lsp }}
+      vs: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.vs }}
+      vscode: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.vscode }}
+      rider: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.rider }}
+      core_lsp: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.core_lsp }}
+      main_version: ${{ steps.version.outputs.main_version }}
       build_version: ${{ steps.version.outputs.build_version }}
+      release: ${{ steps.release.outputs.release }}
     steps:
+      - name: Check release inputs
+        id: release
+        env:
+          DEPLOY_PACKAGES: ${{ inputs.deploy_packages || false }}
+          IS_PRODUCTION_RELEASE: ${{ inputs.is_production_release || false }}
+        run: |
+          if [ "$DEPLOY_PACKAGES" != "$IS_PRODUCTION_RELEASE" ]; then
+            echo "::error::A release needs both deploy_packages and is_production_release; set both or neither. The Visual Studio Marketplace has no pre-release channel, so a deploy that is not a production release is not supported."
+            exit 1
+          fi
+          if [ "$DEPLOY_PACKAGES" = "true" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::A release runs on main only, not on $GITHUB_REF."
+            exit 1
+          fi
+          echo "release=$DEPLOY_PACKAGES" >> "$GITHUB_OUTPUT"
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      # <ReqnrollIdeSupportMainVersion>.<run number> — the same version build/Version.props gives the .NET
-      # projects via BUILD_NUMBER_ARG, computed once here so the VS Code and Rider packages (which
-      # don't go through MSBuild) carry it too. Every IDE installs a package as an upgrade only when
-      # its version is higher than the installed one, so each CI build must carry its run number
-      # (issue #746).
-      - name: Compute build version
-        id: version
+      # The repository's ReqnrollIdeSupportMainVersion, checked against the VS Code package.json.
+      - name: Read the repository version
+        id: repo
         run: |
           main_version=$(sed -n 's:.*<ReqnrollIdeSupportMainVersion>\(.*\)</ReqnrollIdeSupportMainVersion>.*:\1:p' build/Version.props)
           # Numeric major.minor only: the VSIX manifest needs a plain System.Version (no suffix), and
@@ -178,10 +222,66 @@ jobs:
             echo "::error::src/VSCode/package.json version is '$vscode_version', expected '$main_version.99999' (ReqnrollIdeSupportMainVersion in build/Version.props)"
             exit 1
           fi
-          echo "build_version=$main_version.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "main_version=$main_version" >> "$GITHUB_OUTPUT"
+
+      # <main version>.<run number>, the version every package of this run carries: computed once here and
+      # passed to every build (-p:ReqnrollIdeSupportMainVersion for the .NET projects, npm version for VS Code,
+      # -PpluginVersion for Rider). Every IDE installs a package as an upgrade only when its version is higher
+      # than the installed one, so each CI build must carry its run number (issue #746).
+      #
+      # The main version is the repository's, except on a release run in a year after the repository
+      # version's: that release is the new year's first, <year>.1 (tools/Versioning/Versioning.psm1). The date is
+      # the release date the changelog roll uses too.
+      - name: Compute build version
+        id: version
+        shell: pwsh
+        env:
+          REPOSITORY_VERSION: ${{ steps.repo.outputs.main_version }}
+          RELEASE: ${{ steps.release.outputs.release }}
+        run: |
+          # A child process, so the tests' exit code is the one checked (a script run in-process sets it
+          # only when it calls exit, which the tests do only on failure).
+          pwsh -NoProfile -File ./tools/Versioning/Versioning.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Import-Module ./tools/Versioning/Versioning.psm1
+          $today = [DateTime]::UtcNow.Date
+          $main = $env:REPOSITORY_VERSION
+          if ($env:RELEASE -eq 'true') {
+            $main = Get-ReleaseMainVersion -RepositoryVersion $env:REPOSITORY_VERSION -Date $today
+            if ($main -ne $env:REPOSITORY_VERSION) {
+              Write-Host "::notice::First release of $($today.Year): released as $main, not $($env:REPOSITORY_VERSION) (build/Version.props)."
+            }
+          }
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value @(
+            "main_version=$main"
+            "build_version=$main.${{ github.run_number }}"
+            "release_date=$($today.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture))"
+          )
+
+      # The release's notes: [Unreleased] becomes [<main version>] - <release date>, linked to the tag v<build version>.
+      # Fails the run when [Unreleased] is empty, when the version is already in the file or when the file
+      # breaks the format. Only the artifact changes here; release-finish commits it to main after publishing.
+      - name: Roll the changelog for the release
+        if: steps.release.outputs.release == 'true'
+        shell: pwsh
+        run: |
+          ./tools/Changelog.ps1 Release -Version '${{ steps.version.outputs.main_version }}' -Tag 'v${{ steps.version.outputs.build_version }}' -Date '${{ steps.version.outputs.release_date }}' -OutputPath release-changelog/CHANGELOG.md
+          # The GitHub release's description: this version's entries for every IDE, without the file title.
+          $notes = ./tools/Changelog.ps1 Export -Path release-changelog/CHANGELOG.md -Version '${{ steps.version.outputs.main_version }}'
+          $body = ($notes -split '\r?\n' | Select-Object -Skip 1) -join "`n"
+          [System.IO.File]::WriteAllText("$PWD/release-changelog/RELEASE_NOTES.md", $body.Trim() + "`n")
+
+      - name: Upload the release changelog
+        if: steps.release.outputs.release == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-changelog
+          path: release-changelog/
+          if-no-files-found: error
 
       - name: Filter changed paths
         id: filter
+        if: github.event_name != 'workflow_dispatch'
         uses: dorny/paths-filter@v4
         with:
           filters: |
@@ -253,6 +353,7 @@ jobs:
     uses: ./.github/workflows/test-lsp.yml
     with:
       skip-tests: ${{ needs.changes.outputs.core_lsp != 'true' }}
+      main-version: ${{ needs.changes.outputs.main_version }}
 
   # ===========================================================================
   # Visual Studio extension
@@ -278,6 +379,20 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      # A release run packages the changelog rolled by the changes job, so the notes carry the release's
+      # version heading. Other runs use the checked-out file as it is.
+      - name: Use the release changelog
+        if: needs.changes.outputs.release == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: release-changelog
+          path: release-changelog
+
+      - name: Replace CHANGELOG.md with the release changelog
+        if: needs.changes.outputs.release == 'true'
+        shell: bash
+        run: cp release-changelog/CHANGELOG.md CHANGELOG.md
 
       - name: Setup .NET ${{ env.DOTNET_VERSION }}
         uses: actions/setup-dotnet@v6
@@ -305,7 +420,7 @@ jobs:
         run: dotnet restore ${{ env.EXTENSION_PROJECT }} -p:UseExternalLspServerBuild=true "-p:LspServerBuildDir=${{ github.workspace }}\lsp-server-win-x64\"
 
       - name: Build VSIX (${{ env.CONFIGURATION }})
-        run: dotnet build ${{ env.EXTENSION_PROJECT }} --no-restore --configuration ${{ env.CONFIGURATION }} -p:UseExternalLspServerBuild=true "-p:LspServerBuildDir=${{ github.workspace }}\lsp-server-win-x64\" ${{ env.BUILD_NUMBER_ARG }}
+        run: dotnet build ${{ env.EXTENSION_PROJECT }} --no-restore --configuration ${{ env.CONFIGURATION }} -p:UseExternalLspServerBuild=true "-p:LspServerBuildDir=${{ github.workspace }}\lsp-server-win-x64\" ${{ env.BUILD_NUMBER_ARG }} -p:ReqnrollIdeSupportMainVersion=${{ needs.changes.outputs.main_version }}
 
       # VS installs a VSIX as an upgrade only when its manifest Identity Version is higher than the
       # installed one (issue #746). The version comes from a GetVsixVersion token that silently
@@ -358,7 +473,7 @@ jobs:
   # ---------------------------------------------------------------------------
   test-vs-extension:
     name: VS / Test (Extension)
-    needs: [build-vs-extension]
+    needs: [changes, build-vs-extension]
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -395,7 +510,7 @@ jobs:
         run: dotnet restore ${{ env.TESTS_PROJECT }} -p:UseExternalLspServerBuild=true "-p:LspServerBuildDir=${{ github.workspace }}\lsp-server-win-x64\"
 
       - name: Test
-        run: dotnet test ${{ env.TESTS_PROJECT }} --no-restore --configuration ${{ env.CONFIGURATION }} --logger trx --logger "GitHubActions;summary-include-passed=false" --results-directory TestResults -p:UseExternalLspServerBuild=true "-p:LspServerBuildDir=${{ github.workspace }}\lsp-server-win-x64\" ${{ env.BUILD_NUMBER_ARG }}
+        run: dotnet test ${{ env.TESTS_PROJECT }} --no-restore --configuration ${{ env.CONFIGURATION }} --logger trx --logger "GitHubActions;summary-include-passed=false" --results-directory TestResults -p:UseExternalLspServerBuild=true "-p:LspServerBuildDir=${{ github.workspace }}\lsp-server-win-x64\" ${{ env.BUILD_NUMBER_ARG }} -p:ReqnrollIdeSupportMainVersion=${{ needs.changes.outputs.main_version }}
 
       - name: Upload Test Result TRX Files
         uses: actions/upload-artifact@v7
@@ -452,11 +567,8 @@ jobs:
   # ---------------------------------------------------------------------------
   # Publish VSIX — promotes the candidate .vsix built in build-vs-extension to
   # its final artifact name, but only once every LSP and VS-extension test
-  # suite above has passed. Does not push to the Visual Studio Marketplace (no
-  # marketplace credentials are configured for this repo yet; see
-  # reqnroll/Reqnroll.VisualStudio's `release` job for the
-  # CodingWithCalvin/GHA-VSMarketplacePublisher pattern to adopt once
-  # publishing is desired).
+  # suite above has passed. Does not push to the Visual Studio Marketplace:
+  # release-vs below does, on a release run.
   # ---------------------------------------------------------------------------
   publish-vsix:
     name: VS / Publish
@@ -483,7 +595,7 @@ jobs:
   # ---------------------------------------------------------------------------
   # Extension build — compiles TypeScript, bundles the server binaries
   # published by the lsp job, and produces the .vsix package. Does not publish
-  # to the Marketplace (same rationale as the VS extension above).
+  # to the Marketplace: release-vscode below does, on a release run.
   #
   # extension.ts's resolveServerPath() looks for server/<rid>/<binary>, not
   # server/server-<rid>/<binary> — so each RID is downloaded to an explicit
@@ -505,6 +617,20 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      # A release run packages the changelog rolled by the changes job, so the notes carry the release's
+      # version heading. Other runs use the checked-out file as it is.
+      - name: Use the release changelog
+        if: needs.changes.outputs.release == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: release-changelog
+          path: release-changelog
+
+      - name: Replace CHANGELOG.md with the release changelog
+        if: needs.changes.outputs.release == 'true'
+        shell: bash
+        run: cp release-changelog/CHANGELOG.md CHANGELOG.md
 
       - name: Setup Node.js ${{ env.NODE_VERSION }}
         uses: actions/setup-node@v7
@@ -796,6 +922,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # A release run packages the changelog rolled by the changes job, so the notes carry the release's
+      # version heading. Other runs use the checked-out file as it is.
+      - name: Use the release changelog
+        if: needs.changes.outputs.release == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: release-changelog
+          path: release-changelog
+
+      - name: Replace CHANGELOG.md with the release changelog
+        if: needs.changes.outputs.release == 'true'
+        shell: bash
+        run: cp release-changelog/CHANGELOG.md CHANGELOG.md
+
       - name: Setup JDK and Gradle cache
         uses: ./.github/actions/setup-rider-gradle-env
 
@@ -976,7 +1116,9 @@ jobs:
   # ---------------------------------------------------------------------------
   # Publish Rider plugin — promotes the candidate .zip built in
   # build-rider-plugin to its final artifact name, but only once
-  # test-rider-plugin has also passed. Mirrors publish-vsix above.
+  # test-rider-plugin has also passed. Mirrors publish-vsix above. Does not
+  # publish to the JetBrains Marketplace: release-rider below does, on a
+  # release run.
   # ---------------------------------------------------------------------------
   publish-rider-plugin:
     name: Rider / Publish
@@ -995,3 +1137,294 @@ jobs:
           name: reqnroll-ide-support-rider
           path: plugin/*.zip
           if-no-files-found: error
+
+  # ===========================================================================
+  # Release (manual run on main with deploy_packages and is_production_release)
+  # ===========================================================================
+  #
+  # The three release-<marketplace> jobs publish the packages this run built and
+  # tested. Each waits in production_environment for a release manager's
+  # approval; they wait together, so one approval releases all three. They run
+  # in parallel and are each safe to re-run ("Re-run failed jobs"): a version a
+  # marketplace already lists is not uploaded again. release-finish tags and
+  # writes back to main only once all three have succeeded.
+  #
+  # Trusted publishing: release-vs and release-vscode hold no Marketplace
+  # secret. GitHub gives them an OIDC token (id-token: write), which the
+  # Marketplace exchanges for a short-lived credential because a trusted
+  # publishing policy on the Reqnroll publisher names this repository, ci.yml
+  # and production_environment. JetBrains has no equivalent, so release-rider
+  # uses a token held as a production_environment secret.
+  # ---------------------------------------------------------------------------
+
+  # ---------------------------------------------------------------------------
+  # Visual Studio Marketplace — VsixPublisher.exe from the runner's Visual
+  # Studio installation, with the listing metadata in publishManifest.json
+  # (and the overview.md it names) from the commit this run built.
+  # ---------------------------------------------------------------------------
+  release-vs:
+    name: Release / Visual Studio Marketplace
+    needs: [changes, publish-vsix, build-vscode-extension, tsc-only, publish-rider-plugin]
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.release == 'true'
+    runs-on: windows-latest
+    environment: production_environment
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      EXTENSION_ID: Reqnroll.reqnroll-ide-support-vs
+      VERSION: ${{ needs.changes.outputs.build_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/publishManifest.json
+            src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/overview.md
+            tools/Test-MarketplaceVersion.ps1
+          sparse-checkout-cone-mode: false
+
+      - name: Download VSIX artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: reqnroll-ide-support-vs
+          path: vsix
+
+      - name: Check whether the version is already published
+        id: published
+        shell: pwsh
+        run: ./tools/Test-MarketplaceVersion.ps1 -ExtensionId $env:EXTENSION_ID -Version $env:VERSION
+
+      - name: Publish to the Visual Studio Marketplace
+        if: steps.published.outputs.listed != 'true'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VSSDK -property installationPath
+          if (-not $vs) { $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath }
+          $publisher = Join-Path $vs 'VSSDK\VisualStudioIntegration\Tools\Bin\VsixPublisher.exe'
+          if (-not (Test-Path -LiteralPath $publisher)) {
+            Write-Host "::error::VsixPublisher.exe not found under $vs"
+            exit 1
+          }
+          Write-Host "VsixPublisher.exe $((Get-Item -LiteralPath $publisher).VersionInfo.FileVersion): $publisher"
+          $payload = (Get-Item "vsix/Reqnroll.IdeSupport.VisualStudio.$env:VERSION.vsix").FullName
+          $manifest = (Get-Item 'src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/publishManifest.json').FullName
+          # -oidc: trusted publishing. Never add -personalAccessToken: the tool does not fall back to it.
+          & $publisher publish -payload $payload -publishManifest $manifest -oidc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # The Marketplace scans an upload before it lists it, so allow it some time.
+      - name: Check that the Marketplace lists the version
+        shell: pwsh
+        run: ./tools/Test-MarketplaceVersion.ps1 -ExtensionId $env:EXTENSION_ID -Version $env:VERSION -TimeoutMinutes 30 -Require
+
+  # ---------------------------------------------------------------------------
+  # VS Code Marketplace — vsce from src/VSCode's lockfile, the same version
+  # that packaged the VSIX.
+  # ---------------------------------------------------------------------------
+  release-vscode:
+    name: Release / VS Code Marketplace
+    needs: [changes, publish-vsix, build-vscode-extension, tsc-only, publish-rider-plugin]
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    environment: production_environment
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      EXTENSION_ID: Reqnroll.reqnroll-ide-support-vscode
+      VERSION: ${{ needs.changes.outputs.build_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: ${{ env.VSCODE_DIR }}/package-lock.json
+
+      - name: Download VSIX artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: reqnroll-ide-support-vscode
+          path: vsix
+
+      - name: Check whether the version is already published
+        id: published
+        shell: pwsh
+        run: ./tools/Test-MarketplaceVersion.ps1 -ExtensionId $env:EXTENSION_ID -Version $env:VERSION
+
+      # --ignore-scripts: only vsce is needed here, not the extension's build.
+      - name: Install vsce
+        if: steps.published.outputs.listed != 'true'
+        run: npm ci --ignore-scripts
+        working-directory: ${{ env.VSCODE_DIR }}
+
+      # --oidc: trusted publishing; no PAT is configured, and vsce does not fall back to one.
+      - name: Publish to the VS Code Marketplace
+        if: steps.published.outputs.listed != 'true'
+        run: npx vsce publish --oidc --skip-duplicate --packagePath "${{ github.workspace }}/vsix/Reqnroll.IdeSupport.VSCode.$VERSION.vsix"
+        working-directory: ${{ env.VSCODE_DIR }}
+
+      - name: Check that the Marketplace lists the version
+        shell: pwsh
+        run: ./tools/Test-MarketplaceVersion.ps1 -ExtensionId $env:EXTENSION_ID -Version $env:VERSION -TimeoutMinutes 30 -Require
+
+  # ---------------------------------------------------------------------------
+  # JetBrains Marketplace — the tested plugin zip, uploaded through the
+  # Marketplace's upload API with JETBRAINS_MARKETPLACE_TOKEN (a permanent
+  # token from a Reqnroll account's My Tokens, held in production_environment).
+  # The API rather than Gradle's publishPlugin: publishPlugin would configure
+  # the whole Rider build (and download the Rider SDK) only to upload a file,
+  # and by default it uploads what it builds itself rather than the zip the
+  # Plugin Verifier and tests checked. The plugin is not author-signed.
+  #
+  # JetBrains reviews each update before users see it, and its public API does
+  # not list an update under review, so the check here is the upload's own
+  # response; approval is followed on the plugin's Marketplace page.
+  # ---------------------------------------------------------------------------
+  release-rider:
+    name: Release / JetBrains Marketplace
+    needs: [changes, publish-vsix, build-vscode-extension, tsc-only, publish-rider-plugin]
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    environment: production_environment
+    permissions:
+      contents: read
+    env:
+      PLUGIN_XML_ID: net.reqnroll.idesupport
+      VERSION: ${{ needs.changes.outputs.build_version }}
+    steps:
+      - name: Download plugin artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: reqnroll-ide-support-rider
+          path: plugin
+
+      - name: Upload to the JetBrains Marketplace
+        env:
+          TOKEN: ${{ secrets.JETBRAINS_MARKETPLACE_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::The JETBRAINS_MARKETPLACE_TOKEN secret of production_environment is not set."
+            exit 1
+          fi
+          status=$(curl --silent --show-error --output response.txt --write-out '%{http_code}' \
+            --header "Authorization: Bearer $TOKEN" \
+            --form "xmlId=$PLUGIN_XML_ID" \
+            --form "file=@plugin/Reqnroll.IdeSupport.Rider.$VERSION.zip" \
+            https://plugins.jetbrains.com/api/updates/upload)
+          echo "HTTP $status"
+          cat response.txt; echo
+          if [ "$status" -lt 200 ] || [ "$status" -ge 300 ]; then
+            echo "::error::The JetBrains Marketplace refused the upload (HTTP $status). A version it already has is refused too: if an earlier attempt of this job uploaded it, check the plugin's Marketplace page and re-run only the failed jobs that remain."
+            exit 1
+          fi
+
+  # ---------------------------------------------------------------------------
+  # Finish the release, once every marketplace has the packages:
+  #  1. Tag v<build version> on the commit this run built and create the GitHub
+  #     release, with the three packages and the release's changelog section.
+  #  2. Push one commit to main: the rolled CHANGELOG.md (exactly what the
+  #     packages carry) and the version after the released one (Get-NextMainVersion),
+  #     in build/Version.props and src/VSCode/package.json together.
+  # The commit is made on top of the commit this run built. If main has moved
+  # since, the push is refused rather than overwriting a newer CHANGELOG.md;
+  # make the roll and the bump by hand then. Pushing to main needs a token of
+  # the "Reqnroll Release" GitHub App, which main's protection lets through. The
+  # App's private key (RELEASE_APP_PRIVATE_KEY) and client id
+  # (RELEASE_APP_CLIENT_ID) are held in production_environment, so this job asks
+  # for approval as well.
+  # ---------------------------------------------------------------------------
+  release-finish:
+    name: Release / Tag and update main
+    needs: [changes, release-vs, release-vscode, release-rider]
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    environment: production_environment
+    permissions:
+      contents: write
+    env:
+      MAIN_VERSION: ${{ needs.changes.outputs.main_version }}
+      VERSION: ${{ needs.changes.outputs.build_version }}
+    steps:
+      # Minted here, revoked when the job ends, valid for one hour at most. Without
+      # owner/repositories it covers only this repository.
+      - name: Get a token for the release App
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: true
+
+      - name: Download the release changelog
+        uses: actions/download-artifact@v8
+        with:
+          name: release-changelog
+          path: release-changelog
+
+      - name: Download the VS package
+        uses: actions/download-artifact@v8
+        with:
+          name: reqnroll-ide-support-vs
+          path: packages
+
+      - name: Download the VS Code package
+        uses: actions/download-artifact@v8
+        with:
+          name: reqnroll-ide-support-vscode
+          path: packages
+
+      - name: Download the Rider package
+        uses: actions/download-artifact@v8
+        with:
+          name: reqnroll-ide-support-rider
+          path: packages
+
+      - name: Tag and create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$VERSION"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "The GitHub release $tag already exists (an earlier attempt of this job created it)."
+          else
+            date=$(sed -n "s/^## \[$MAIN_VERSION\] - \([0-9-]*\)$/\1/p" release-changelog/CHANGELOG.md)
+            gh release create "$tag" packages/* \
+              --target "$GITHUB_SHA" \
+              --title "v$MAIN_VERSION - $date" \
+              --notes-file release-changelog/RELEASE_NOTES.md
+          fi
+
+      - name: Push the changelog roll and the version bump to main
+        # The next version follows the released one, which is the new year's first when the release was the
+        # first of a year: after 2027.1, 2027.2, whatever build/Version.props held before.
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          next=$(pwsh -NoProfile -Command "Import-Module ./tools/Versioning/Versioning.psm1; Get-NextMainVersion -ReleasedVersion '$MAIN_VERSION'")
+          cp release-changelog/CHANGELOG.md CHANGELOG.md
+          sed -i "s:<ReqnrollIdeSupportMainVersion>[0-9.]*</ReqnrollIdeSupportMainVersion>:<ReqnrollIdeSupportMainVersion>$next</ReqnrollIdeSupportMainVersion>:" build/Version.props
+          grep -q "<ReqnrollIdeSupportMainVersion>$next</ReqnrollIdeSupportMainVersion>" build/Version.props
+          (cd "$VSCODE_DIR" && npm version "$next.99999" --no-git-tag-version)
+          bot_id=$(gh api "/users/${APP_SLUG}[bot]" --jq .id)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git add CHANGELOG.md build/Version.props "$VSCODE_DIR/package.json" "$VSCODE_DIR/package-lock.json"
+          git commit -m "Release v$VERSION: roll CHANGELOG.md, start $next"
+          # Not forced: refused when main has moved since this run's commit.
+          git push origin "HEAD:refs/heads/main"

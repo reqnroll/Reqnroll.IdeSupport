@@ -44,7 +44,11 @@ sequenceDiagram
     C->>J: build-vs-extension → test → publish-vsix
     C->>J: build-vscode-extension / tsc-only
     C->>J: build-rider-plugin → test-rider-plugin → publish-rider-plugin
-    J-->>D: package artifacts (not published to a marketplace)
+    J-->>D: package artifacts
+    opt release run (manual, main, deploy_packages + is_production_release)
+        C->>J: release-vs / release-vscode / release-rider (after approval)
+        C->>C: release-finish: tag, GitHub release, changelog roll + version bump pushed to main
+    end
 ```
 
 ## 4. Glossary
@@ -83,15 +87,16 @@ sequenceDiagram
 Two workflows carry the build: `ci.yml` (push to `main`, PRs, manual dispatch; path-filtered to the source and test trees;
 a `changes` job gates the per-client jobs) and the reusable `test-lsp.yml` (builds the server self-contained for all six
 RIDs and runs `LSP.Core.Tests`, `LSP.Server.Tests`, `LSP.Server.Specs`). The per-client jobs are inside `ci.yml`, not
-separate workflows. `publish-vsix` and `publish-rider-plugin` upload the package as a CI artifact; **marketplace
-publication is not automated today.** The server tests run on Windows runners and the six server builds are cross-published from a Linux runner, which the
-LSP separation from IDE-specific code makes possible.
+separate workflows. `publish-vsix` and `publish-rider-plugin` upload the package as a CI artifact; only a release run
+publishes to the marketplaces (section 6.7). The server tests run on Windows runners and the six server builds are
+cross-published from a Linux runner, which the LSP separation from IDE-specific code makes possible.
 The VS Code job downloads all six server artifacts and runs `vsce package`; the Rider job takes them through
-`-PlspServerBuildDir`.
+`-PlspServerBuildDir`. A manual run builds and tests every client, whatever changed.
 
-Publication requirements, performed outside CI at present: the VSIX must be code-signed; the VS Code `.vsix` is
-published through `vsce` with a verified publisher; the Rider plugin is published through the JetBrains Marketplace API
-with a token held as a secret. The bundled server inherits signing from its package.
+Neither Microsoft marketplace requires a code-signed package: the Visual Studio Marketplace scans each upload, and the
+VS Code Marketplace signs extensions itself. JetBrains Marketplace signs every plugin it serves; the Rider plugin is not
+author-signed, so Rider warns about an unsigned author at install. The bundled server binaries are not
+Authenticode-signed.
 
 ### 6.3 Versioning
 
@@ -134,17 +139,66 @@ timing differs: **Visual Studio** eagerly at extension load; **Rider** at projec
 **VS Code** lazily on a matching activation event (`onLanguage:reqnroll`) or earlier when
 `workspaceContains:**/*.feature`.
 
+### 6.7 Releasing
+
+A release is a manual run of `ci.yml` on `main` with `deploy_packages` and `is_production_release` both set (the inputs
+reqnroll/Reqnroll uses). One input without the other, or a branch other than `main`, fails the run at once: the Visual
+Studio Marketplace has no pre-release channel. A release run:
+
+1. **Picks the version** in the `changes` job (`tools/Versioning/Versioning.psm1`): `ReqnrollIdeSupportMainVersion` from
+   `build/Version.props`, unless the release is made in a later year than that version's, which makes it the new
+   year's first release, `<year>.1` (for example `2027.1` in January 2027 after `2026.3` was released). Every package,
+   and the server they bundle, carries `<that version>.<run number>`; the .NET builds get it through
+   `-p:ReqnrollIdeSupportMainVersion`.
+2. **Rolls the changelog** in the `changes` job (`tools/Changelog.ps1 Release`): `## [Unreleased]` becomes
+   `## [<main version>] - <date>` under a new empty `[Unreleased]`, with a compare link to the tag
+   `v<main version>.<run number>`. It fails when `[Unreleased]` is empty, when the version is already listed or when
+   the file breaks the format. The result is the `release-changelog` artifact; the repository is not changed yet.
+3. **Builds and tests every client** with `prod` telemetry. Each build job copies the rolled changelog over
+   `CHANGELOG.md` first, so the VSIX `CHANGELOG.txt`, the VS Code `CHANGELOG.md` and Rider's change notes carry the
+   release's heading.
+4. **Publishes** in three parallel jobs, which wait in the `production_environment` environment for a release
+   manager's approval (one approval releases all three):
+   - `release-vs`: `VsixPublisher.exe publish -oidc` with the extension's `publishManifest.json`.
+   - `release-vscode`: `vsce publish --oidc --skip-duplicate`, with the `vsce` from `src/VSCode`'s lockfile.
+   - `release-rider`: the JetBrains Marketplace upload API with the `JETBRAINS_MARKETPLACE_TOKEN` secret.
+
+   The Visual Studio and VS Code jobs hold no secret: they use trusted publishing (OIDC, `id-token: write`), which
+   works only because a policy on the `Reqnroll` Marketplace publisher names this repository, `ci.yml` and
+   `production_environment`. Each skips a version its Marketplace already lists, so "Re-run failed jobs" is safe, and
+   then waits up to 30 minutes for the Marketplace to list the new version (`tools/Test-MarketplaceVersion.ps1`).
+   JetBrains reviews an update before it is public and its API does not list one under review, so `release-rider`
+   checks only the upload's response.
+5. **Finishes** in `release-finish`, once all three succeeded (it asks for approval too, since it uses an environment
+   secret): tags `v<build version>` on the commit the run built, creates the GitHub release with the three packages and
+   the version's changelog section, and pushes one commit to `main` with the rolled `CHANGELOG.md` and the version
+   after the released one (`2026.3` → `2026.4`, `2027.1` → `2027.2`) in `build/Version.props` and
+   `src/VSCode/package.json`/`package-lock.json`.
+   The push uses a token of the "Reqnroll Release" GitHub App, which `main`'s protection lets through. It is not
+   forced: when `main` moved during the run, it is refused, and the roll and bump are made by hand. Don't merge pull
+   requests during a release run.
+
+The step-by-step procedures are two run-books. The [setup run-book](../runbooks/marketplace-setup.md) covers the one-time
+work outside CI: the `production_environment` environment, the trusted publishing policy on the `Reqnroll` Marketplace
+publisher, the `JETBRAINS_MARKETPLACE_TOKEN` secret, and the release GitHub App with its `RELEASE_APP_CLIENT_ID` variable
+and `RELEASE_APP_PRIVATE_KEY` secret. The [release run-book](../runbooks/marketplace-release.md) covers a release, with
+what to do when a job fails.
+
+A version left in `build/Version.props` from the year before (`2026.4` after the last 2026 release) is never released
+under that number: the year's first release replaces it with `<year>.1`.
+
 ## 7. Pitfalls and design decisions
 
 1. **Build the VS extension from a short path.** Deep worktree paths break IDE builds with misleading errors.
 2. **Share one version.** Per-client versions would let a client meet a server it was not tested against.
 3. **Rider's Marketplace plugin ID must avoid the substring "rider"**; the Plugin Verifier rejects it.
 4. **Verbose by default for developers only.** Installed clients default to Warning to keep logs small.
-5. **Do not treat `publish-*` job names as publication.** They only upload artifacts.
+5. **Do not treat `publish-*` job names as publication.** They only upload artifacts; the `release-*` jobs publish.
 
 ## 8. Known limitations
 
-- Marketplace publication and signing are manual.
+- The Rider plugin and the bundled server binaries are not signed by us (section 6.2).
+- JetBrains Marketplace approval of a release is followed by hand on the plugin's page.
 - No automated end-to-end suite against real IDE instances; it is required before the Preview label is lifted.
 
 ## 9. Testing
