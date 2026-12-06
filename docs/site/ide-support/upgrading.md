@@ -7,19 +7,24 @@ welcome content on every update.
 
 * **Visual Studio** — the existing Reqnroll for Visual Studio extension's
   welcome page (ported WPF UI) and version-detection logic are reused, so an
-  upgrade is detected the same way it already is for that extension.
+  upgrade is detected the same way it already is for that extension. The
+  dialogs are titled with this extension's name, "Reqnroll Extension for
+  Visual Studio", and after an update the dialog lists only what changed
+  since the version you had before, not the whole release history.
 * **VS Code** — a native [Walkthrough](https://code.visualstudio.com/api/ux-guidelines/walkthroughs)
   is shown.
-* **Rider** — the plugin's own change-notes panel is shown.
+* **Rider** — the plugin's own change-notes panel ("What's New") is shown.
 
 ![The "What's New" panel Visual Studio shows after an upgrade](upgrading/upgrading-vs.png)
 
 ## Release notes
 
 The authoritative, always-up-to-date changelog for all three IDEs is the
+[`CHANGELOG.md`](https://github.com/reqnroll/Reqnroll.IdeSupport/blob/main/CHANGELOG.md) file in
+the repository; every entry names the IDE it applies to and links the issue or pull request
+that shipped it. The
 [Reqnroll.IdeSupport GitHub Releases page](https://github.com/reqnroll/Reqnroll.IdeSupport/releases)
-— every release lists what changed, cross-linked to the issues/PRs that
-shipped it. Each IDE also surfaces a version-appropriate subset natively:
+lists the releases. Each IDE also surfaces a version-appropriate subset natively:
 
 * **Visual Studio** — the "What's New" panel above.
 * **VS Code** — the Walkthrough, or the Marketplace listing's "Version

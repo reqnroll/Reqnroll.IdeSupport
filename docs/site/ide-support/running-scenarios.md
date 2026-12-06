@@ -152,6 +152,11 @@ Kit's own Test Explorer for results on those projects.
 ````{tab-item} Rider
 :sync: rider
 
+Rider shows its own test gutter marks next to each `Scenario:`, `Scenario Outline:` and `Feature:`
+line. A mark opens Rider's usual Run/Debug menu and shows pass/fail icons, and a run started from it
+appears in Rider's Unit Tests window. The inline lens described next is hidden wherever a gutter mark
+is shown; it stays on `Rule:` lines, which have no gutter mark.
+
 Above each scenario, an inline `▶ Run` lens runs the generated test directly (`dotnet test
 --filter`, scoped to that scenario's method). Once it's been run, the lens updates to `✓ Run` or
 `✗ Run` depending on the last outcome — and, for a Scenario Outline, each `Examples:` row is
@@ -166,16 +171,28 @@ scenario's lens, just over the whole container. `Background:` steps are never ru
 
 After a run, the step that failed gets a red failed-test icon in the editor gutter. Hovering it
 shows the traced step and the error text. The icon is located from Reqnroll's step trace, not the
-stack trace, so it points at the right step rather than the scenario's last one.
+stack trace, so it points at the right step rather than the scenario's last one. This applies to
+a run started from the inline lens, from a gutter mark, or from Rider's Unit Tests window.
 
-```{admonition} Run only — no Debug, no Test Runner tool window presence
-:class: warning
+**Breakpoints in `.feature` files.** You can set a breakpoint on a step in a `.feature` file
+(click in the gutter) and debug the scenario from its gutter mark or from the Unit Tests window.
+Rider stops at the step, and **Step Into** (F7) goes to the step definition instead of stepping
+over the step. If the step has no single step definition whose source is on this machine
+(it is undefined, ambiguous, or comes from a referenced assembly), Step Into behaves as it
+normally does in Rider.
 
-This lens only runs the test; there's no debug variant, and the run doesn't show up in Rider's
-native Unit Tests tool window — Rider's .NET test integration has no extension point this plugin
-can currently plug into for that. Treat it as a quick way to check one scenario without leaving the
-`.feature` file; for debugging, or for running/reviewing a whole suite, use Rider's own Test Runner
-against the generated test project directly.
+- A breakpoint on a `Background:` step stops in one scenario only, not in every scenario of the
+  feature. To stop in all of them, set the breakpoint in the step definition.
+- **Rebuild after editing the `.feature` file.** The debugger uses the line numbers from the
+  last build, so an edit that moves steps up or down makes it stop at the wrong line until
+  you rebuild.
+
+```{admonition} The inline lens only runs
+:class: note
+
+The inline lens only runs the test: there's no debug variant, and its run doesn't show up in
+Rider's Unit Tests tool window. To debug a scenario, or to run and review a whole suite, use the
+gutter mark or Rider's own Unit Tests window.
 ```
 
 ```{admonition} Microsoft.Testing.Platform projects

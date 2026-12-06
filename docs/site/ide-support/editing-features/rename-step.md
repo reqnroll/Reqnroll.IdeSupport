@@ -17,6 +17,14 @@ not on this machine, has no source information, or lies outside the solution, th
 refused and the reason is shown; rename it in the project that declares it. When a step matches
 several step definitions and only some of them can be renamed, the others are not offered.
 
+A step definition written as a regular expression, such as `^I have (\d+) cukes$`, can be renamed
+too. The step text written into `.feature` files is plain text: the `^` and `$` anchors and
+escapes such as `\.` are left out (a renamed step reads `I ate 3 cukes`, not `^I ate 3 cukes$`), and
+optional parts such as `cukes?` or `(?:green )?` keep the text the step already had. When you rename
+by editing the step in the `.feature` file, the step definition keeps its anchors. If the rename
+changes a part that has no plain-text form for one of the steps, the rename is refused with a
+message naming that step, and nothing is changed.
+
 ::::{tab-set}
 
 ```{tab-item} Visual Studio
@@ -77,7 +85,8 @@ parameter count), the reason is shown in a modal dialog.
 :sync: rider
 
 - **On the `.feature` step line:** press **Shift+F6**, or right-click →
-  **Reqnroll: Rename Step...**.
+  **Reqnroll: Rename Step...**. Rider's own **Rename** from the Refactor menu or the context menu
+  does the same thing there: it renames the step and its step definition.
 - **On the C# attribute:** right-click → **Reqnroll: Rename Step...** — it sits
   in the Reqnroll group of the context menu, set off by separators from Rider's
   native "Rename" entry, and the `Reqnroll: ` prefix marks it as ours, since

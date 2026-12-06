@@ -28,7 +28,8 @@ StepDefinitions/PriceCalculationStepDefinitions.cs"*). The folder is:
    exists, or the feature file's own folder.
 
 If a file with that name already exists, a number is added (`…StepDefinitions2.cs`).
-The namespace follows the folder. The new file uses a file-scoped namespace
+The namespace follows the folder, starting from the project's default namespace (its
+`RootNamespace`, which can differ from the project name). The new file uses a file-scoped namespace
 (`namespace MyProject.StepDefinitions;`) when the `.editorconfig` that applies to it sets
 `csharp_style_namespace_declarations = file_scoped` (a severity suffix such as
 `file_scoped:suggestion` is fine), and a block-scoped namespace otherwise.
@@ -49,6 +50,11 @@ Only the method is copied: its attribute, signature and body, indented to sit
 inside a class, with a blank line between methods when there is more than one.
 No class, namespace or `using` lines are included, and no file is created or
 changed. Paste it into whichever step definition class you choose.
+
+## Steps with a table or doc string
+
+When the step has a data table, the generated method gets a `DataTable dataTable` parameter. When
+it has a doc string, it gets a `string multilineText` parameter.
 
 ## Sync vs. async skeleton style
 
