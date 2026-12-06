@@ -69,6 +69,7 @@ Read in this order if you are new:
 | [Test-Outcomes-Pipeline.md](Test-Outcomes-Pipeline.md) | How results of real test runs reach the Run CodeLens |
 | [Test-Runner-Integration-Design.md](Test-Runner-Integration-Design.md) | Mapping scenarios to generated test methods; Run/Debug per IDE |
 | [Telemetry-Events-Inventory.md](Telemetry-Events-Inventory.md) | Every telemetry event and its schema |
+| [RELEASING.md](RELEASING.md) | Run-books for publishing to the marketplaces: the one-time setup, and each release |
 | [LSP-IDE-Support-Open-Questions.md](LSP-IDE-Support-Open-Questions.md) | Open questions, accepted limitations and settled decisions. Check before assuming something is decided or re-opening it |
 | [VS-LSP-Activation.md](VS-LSP-Activation.md) | How the Visual Studio client gets the language server and Gherkin editor features attached to restored `.feature` tabs |
 | [Onboarding-And-Scaffolding.md](Onboarding-And-Scaffolding.md) | First-run experience, New Project/Item wizards, and the VS Code parity proposal |
@@ -92,6 +93,7 @@ The [status table](#document-status) shows how each document relates to the conv
 |---|---|
 | Test-Outcomes-Pipeline.md, Test-Runner-Integration-Design.md, VS-LSP-Activation.md, Onboarding-And-Scaffolding.md | Conforms |
 | LSP-Protocol-Extensions.md, Telemetry-Events-Inventory.md | Reference |
+| RELEASING.md | Run-book (procedures; the workflow wins if they disagree) |
 | LSP-Spec-Gap-Analysis.md, architecture/complexity-hotspots.md | Reference (point-in-time analyses) |
 | LSP-IDE-Support-Overview.md, LSP-IDE-Support-Architecture.md (hub), architecture/* (except complexity-hotspots.md), features/* | Conforms (architecture/design-decisions.md is a register) |
 | LSP-IDE-Support-Open-Questions.md | Register (open questions, accepted limitations, settled decisions) |

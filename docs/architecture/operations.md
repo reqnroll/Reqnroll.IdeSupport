@@ -178,11 +178,10 @@ Studio Marketplace has no pre-release channel. A release run:
    moved during the run, it is refused, and the roll and bump are made by hand. Don't merge pull requests during a
    release run.
 
-One-time setup, outside CI: the `production_environment` environment (required reviewers: the `release-managers`
-team, prevent self-review on, admin bypass allowed, deployment branches `main` only) with the
-`JETBRAINS_MARKETPLACE_TOKEN` and `RELEASE_GIT_SSH_KEY` secrets; and a trusted publishing policy on the `Reqnroll`
-Visual Studio Marketplace publisher (repository owner `reqnroll`, repository `Reqnroll.IdeSupport`, workflow
-`ci.yml`, environment `production_environment`).
+The step-by-step procedures are in [RELEASING.md](../RELEASING.md): run-book 1 is the one-time setup outside CI (the
+`production_environment` environment, the trusted publishing policy on the `Reqnroll` Marketplace publisher, the
+`JETBRAINS_MARKETPLACE_TOKEN` and `RELEASE_GIT_SSH_KEY` secrets), and run-book 2 is a release, with what to do when a job
+fails.
 
 A version left in `build/Version.props` from the year before (`2026.4` after the last 2026 release) is never released
 under that number: the year's first release replaces it with `<year>.1`.
