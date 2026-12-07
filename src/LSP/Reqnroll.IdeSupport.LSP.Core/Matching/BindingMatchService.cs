@@ -209,6 +209,21 @@ public sealed class BindingMatchService : IBindingMatchService, IDisposable
         return false;
     }
 
+    /// <inheritdoc />
+    public void Invalidate(MatchSetKey key)
+    {
+        _sync.EnterWriteLock();
+        try
+        {
+            if (_cache.TryRemove(key, out var removed))
+                RemoveFromReverseIndex(key, removed);
+        }
+        finally
+        {
+            _sync.ExitWriteLock();
+        }
+    }
+
     /// <summary>Removes all cached match sets for the given document, across every project owner.</summary>
     public void InvalidateAllForDocument(string documentId)
     {

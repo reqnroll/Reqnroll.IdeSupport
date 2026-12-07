@@ -297,6 +297,36 @@ public class BindingMatchServiceTests
     }
 
     [Fact]
+    public void Invalidate_drops_one_owners_entry_and_its_usages_and_keeps_the_other_owners()
+    {
+        var sut     = new BindingMatchService(new DocumentGenerations(), Substitute.For<IIdeSupportLogger>());
+        var binding = GivenBinding("my step");
+        var reg     = RegistryWith(binding);
+        sut.Store(BuildSet(DefinedFeature, reg, owner: OwnerA));
+        sut.Store(BuildSet(DefinedFeature, reg, owner: OwnerB));
+
+        sut.Invalidate(new MatchSetKey(Uri, OwnerA));
+
+        sut.TryGet(new MatchSetKey(Uri, OwnerA), out _).Should().BeFalse();
+        sut.TryGet(new MatchSetKey(Uri, OwnerB), out _).Should().BeTrue();
+        sut.FindUsages(BindingId.For(binding), [OwnerA]).Should().BeEmpty();
+        sut.FindUsages(BindingId.For(binding), [OwnerB]).Should().ContainSingle();
+        sut.FindUsages(new SourceLocation("Steps.cs", 5, 1)).Should().ContainSingle();
+        sut.AuditIndexConsistency().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Invalidate_of_a_key_that_is_not_cached_changes_nothing()
+    {
+        var sut = new BindingMatchService(new DocumentGenerations(), Substitute.For<IIdeSupportLogger>());
+        sut.Store(BuildSet(DefinedFeature, RegistryWith(GivenBinding("my step")), owner: OwnerA));
+
+        sut.Invalidate(new MatchSetKey(SecondUri, OwnerA));
+
+        sut.TryGet(new MatchSetKey(Uri, OwnerA), out _).Should().BeTrue();
+    }
+
+    [Fact]
     public void InvalidateAll_clears_every_entry()
     {
         var sut = new BindingMatchService(new DocumentGenerations(), Substitute.For<IIdeSupportLogger>());

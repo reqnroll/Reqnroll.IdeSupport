@@ -9,6 +9,11 @@ using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.ProjectSystem.Configuration;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Roslyn;
+using Reqnroll.IdeSupport.LSP.Server.Concurrency;
+using Reqnroll.IdeSupport.LSP.Server.Documents;
+using Reqnroll.IdeSupport.LSP.Server.Parsing;
+using Reqnroll.IdeSupport.LSP.Core.Documents;
+using Reqnroll.IdeSupport.LSP.Core.Matching;
 using Reqnroll.IdeSupport.LSP.Server.Performance;
 using Reqnroll.IdeSupport.LSP.Server.Registry;
 using Reqnroll.IdeSupport.LSP.Server.Pipeline;
@@ -34,6 +39,11 @@ namespace Reqnroll.IdeSupport.LSP.Server.Workspace;
 ///     <description>Remove the deleted file's step definitions from the binding registry so that
 ///     stale entries do not appear in Find Unused Step Definitions results.</description>
 ///   </item>
+///   <item><term>Feature file creations and deletions (<c>*.feature</c>)</term>
+///     <description>Drop the file's match sets for every project and rebuild them from disk, so a
+///     deleted file stops counting as a step usage and a re-created one counts again. An open file is
+///     left alone: its editor buffer is its text until the client closes it.</description>
+///   </item>
 /// </list>
 /// </summary>
 public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
@@ -43,6 +53,11 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
     private readonly IIdeSupportLogger              _logger;
     private readonly IEditorConfigOptionsProvider _editorConfigProvider;
     private readonly ICSharpBindingDiscoveryService _csharpDiscoveryService;
+    private readonly IDocumentBufferService _documentBufferService;
+    private readonly IBindingMatchService _bindingMatchService;
+    private readonly IDocumentGenerations _documentGenerations;
+    private readonly IFeatureDocumentReparser _reparser;
+    private readonly IParseCoordinator _parseCoordinator;
     private readonly IOperationDurationRecorder _recorder;
 
     /// <summary>Initializes a new instance of the <see cref="WatchedFilesHandler"/> class.</summary>
@@ -52,6 +67,11 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
         IIdeSupportLogger logger,
         IEditorConfigOptionsProvider editorConfigProvider,
         ICSharpBindingDiscoveryService csharpDiscoveryService,
+        IDocumentBufferService documentBufferService,
+        IBindingMatchService bindingMatchService,
+        IDocumentGenerations documentGenerations,
+        IFeatureDocumentReparser reparser,
+        IParseCoordinator parseCoordinator,
         IOperationDurationRecorder? recorder = null)
     {
         _scopeManager           = scopeManager;
@@ -59,6 +79,11 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
         _logger                 = logger;
         _editorConfigProvider   = editorConfigProvider;
         _csharpDiscoveryService = csharpDiscoveryService;
+        _documentBufferService  = documentBufferService;
+        _bindingMatchService    = bindingMatchService;
+        _documentGenerations    = documentGenerations;
+        _reparser               = reparser;
+        _parseCoordinator       = parseCoordinator;
         _recorder               = recorder ?? NullOperationDurationRecorder.Instance;
     }
 
@@ -118,6 +143,10 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
             {
                 await HandleCsSourceDeletedAsync(uri, filePath, cancellationToken)
                     .ConfigureAwait(false);
+            }
+            else if (IsFeatureFile(filePath) && changeType != FileChangeType.Changed)
+            {
+                HandleFeatureFileCreatedOrDeleted(filePath, changeType);
             }
         }
 
@@ -204,6 +233,27 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
         await _csharpDiscoveryService.RemoveFileAsync(uri, ct).ConfigureAwait(false);
     }
 
+    // ── Feature file creation / deletion ──────────────────────────────────────
+
+    private void HandleFeatureFileCreatedOrDeleted(string filePath, FileChangeType changeType)
+    {
+        // The spelling the closed-file scans use, so that the generation bumped here is the one they read.
+        var uri = DocumentUri.FromFileSystemPath(filePath);
+        if (_documentBufferService.TryGet(uri, out _))
+        {
+            _logger.LogVerbose($"Feature file {changeType}: {filePath} is open; its editor buffer stays in charge.");
+            return;
+        }
+
+        _logger.LogVerbose($"Feature file {changeType}: {filePath} — rebuilding its match sets from disk.");
+        // The file's text changed: a scan that read the old text is rejected when it tries to store.
+        _documentGenerations.Bump(uri.ToString());
+        _bindingMatchService.InvalidateAllForDocument(uri.ToString());
+        // Off the notification's dispatch lane, because a branch switch reports many files at once.
+        // The rescan stores nothing for a file that is gone, and refreshes the usage code lenses either way.
+        _parseCoordinator.Schedule(uri, ct => _reparser.RescanClosedDocumentAsync(uri, ct));
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static bool IsReqnrollConfig(string filePath)
@@ -215,6 +265,9 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
 
     private static bool IsCsSource(string filePath)
         => filePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsFeatureFile(string filePath)
+        => filePath.EndsWith(".feature", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsOutputAssembly(string filePath)
         => filePath.IndexOf(

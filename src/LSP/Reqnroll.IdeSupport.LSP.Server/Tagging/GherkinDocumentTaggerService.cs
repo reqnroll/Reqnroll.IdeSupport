@@ -110,7 +110,8 @@ public class GherkinDocumentTaggerService : IGherkinDocumentTaggerService
             uri.ToString(), snapshot.Version, stamp, tags, owner);
         // The store drops a derivation that is out of date and logs why; the tags above carry their own
         // stamp, so the semantic token cache keys on it and needs no eviction here.
-        _bindingMatchService.Store(matchSet);
+        if (_bindingMatchService.Store(matchSet) == StoreOutcome.Accepted && primaryOwner is not null)
+            DropIfLeftProject(uri, primaryOwner, matchSet.Key);
 
         return Task.FromResult(tags);
     }
@@ -156,7 +157,20 @@ public class GherkinDocumentTaggerService : IGherkinDocumentTaggerService
         }
 
         _logger.LogVerbose($"ScanClosedFile: stored {matchSet.Steps.Count} step(s) for {uri} [{project.ProjectName}]");
+        DropIfLeftProject(uri, project, matchSet.Key);
         return Task.CompletedTask;
+    }
+
+    // A membership change can take the file out of the project while it is being derived, and the
+    // eviction that follows the change may already have run. Checked after the store, so that one of
+    // the two always sees the other: the membership is updated before the eviction starts.
+    private void DropIfLeftProject(DocumentUri uri, LspReqnrollProject project, MatchSetKey key)
+    {
+        if (!_scopeManager.HasLeftProject(uri, project))
+            return;
+
+        _bindingMatchService.Invalidate(key);
+        _logger.LogVerbose($"'{uri}' is no longer part of '{project.ProjectName}'; its match set was dropped.");
     }
 
     /// <inheritdoc/>

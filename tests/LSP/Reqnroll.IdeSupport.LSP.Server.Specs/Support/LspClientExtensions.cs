@@ -322,10 +322,14 @@ public static class LspClientExtensions
     /// file is removed from disk.
     /// </summary>
     public static void NotifyCsFileDeleted(this ILanguageClient client, DocumentUri uri)
+        => client.NotifyWatchedFileChanged(uri, FileChangeType.Deleted);
+
+    /// <summary>Sends a <c>workspace/didChangeWatchedFiles</c> notification with a single event for <paramref name="uri"/>.</summary>
+    public static void NotifyWatchedFileChanged(this ILanguageClient client, DocumentUri uri, FileChangeType changeType)
         => client.SendNotification(LspStandardMethodNames.WorkspaceDidChangeWatchedFiles, new DidChangeWatchedFilesParams
         {
             Changes = new Container<FileEvent>(
-                new FileEvent { Uri = uri, Type = FileChangeType.Deleted })
+                new FileEvent { Uri = uri, Type = changeType })
         });
 
     /// <summary>
