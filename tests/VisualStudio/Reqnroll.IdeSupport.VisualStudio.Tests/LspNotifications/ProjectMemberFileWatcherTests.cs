@@ -1,0 +1,439 @@
+using System.IO;
+using Microsoft.Extensions.Logging.Abstractions;
+using Reqnroll.IdeSupport.VisualStudio.Extension.LspNotifications;
+
+namespace Reqnroll.IdeSupport.VisualStudio.Tests.LspNotifications;
+
+/// <summary>
+/// <see cref="ProjectMemberFileWatcher"/> against a fake file system and a hand-driven quiet period.
+/// <see cref="ProjectMemberFileWatcherDiskTests"/> runs it against real folders.
+/// </summary>
+public class ProjectMemberFileWatcherTests : IDisposable
+{
+    private const int Feature = 0;
+    private const int Binding = 1;
+    private const string Tfm = ".NETCoreApp,Version=v8.0";
+
+    private const string ProjectFolder = @"C:\repo\Specs";
+    private const string ProjectFile = @"C:\repo\Specs\Specs.csproj";
+    private const string Steps = @"C:\repo\Specs\StepDefinitions\Steps.cs";
+    private const string Hooks = @"C:\repo\Specs\StepDefinitions\Hooks.cs";
+    private const string FeatureFile = @"C:\repo\Specs\Features\Cart.feature";
+    private const string LinkedSteps = @"C:\repo\Shared\SharedSteps.cs";
+
+    private readonly FakeFileSystem _disk = new();
+    private readonly ManualQuietPeriod _quietPeriod = new();
+    private readonly List<ProjectMemberFileChanges> _reported = new();
+    private readonly ProjectMemberFileWatcher _sut;
+
+    public ProjectMemberFileWatcherTests()
+    {
+        _sut = new ProjectMemberFileWatcher(
+            _disk,
+            elapsed => { _quietPeriod.Elapsed = elapsed; return _quietPeriod; },
+            _reported.AddRange,
+            NullLogger.Instance);
+    }
+
+    public void Dispose() => _sut.Dispose();
+
+    private void Load(string projectFile, params string[] paths)
+    {
+        foreach (var path in paths)
+            _disk.Files.Add(path);
+        _sut.SetProjectFiles(projectFile, Tfm, paths.Select(p => new ProjectMemberFile(p, RoleOf(p))));
+        _quietPeriod.Elapse();
+    }
+
+    private static int RoleOf(string path) => path.EndsWith(".feature") ? Feature : Binding;
+
+    private static MemberFileChange Removed(string path) => new(path, RoleOf(path), MemberFileChangeKind.Removed);
+
+    private static MemberFileChange Restored(string path) => new(path, RoleOf(path), MemberFileChangeKind.Restored);
+
+    [Fact]
+    public void A_deleted_member_file_is_reported_with_its_project_and_role()
+    {
+        Load(ProjectFile, Steps, FeatureFile);
+
+        _disk.Delete(Steps);
+        _quietPeriod.Elapse();
+
+        _reported.Should().ContainSingle();
+        _reported[0].ProjectFile.Should().Be(ProjectFile);
+        _reported[0].TargetFrameworkMoniker.Should().Be(Tfm);
+        _reported[0].Files.Should().Equal(Removed(Steps));
+    }
+
+    [Fact]
+    public void Nothing_is_reported_until_the_quiet_period_elapses()
+    {
+        Load(ProjectFile, Steps);
+
+        _disk.Delete(Steps);
+
+        _reported.Should().BeEmpty();
+        _quietPeriod.IsRunning.Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_file_written_again_within_the_quiet_period_is_not_reported()
+    {
+        Load(ProjectFile, Steps);
+
+        _disk.Delete(Steps);
+        _disk.Create(Steps);
+        _quietPeriod.Elapse();
+
+        _reported.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Many_deletions_are_reported_in_one_batch_per_project()
+    {
+        Load(ProjectFile, Steps, Hooks, FeatureFile);
+
+        _disk.Delete(Steps);
+        _disk.Delete(Hooks);
+        _disk.Delete(FeatureFile);
+        _quietPeriod.Elapse();
+
+        _reported.Should().ContainSingle();
+        _reported[0].Files.Should().BeEquivalentTo(new[] { Removed(Steps), Removed(Hooks), Removed(FeatureFile) });
+    }
+
+    [Fact]
+    public void A_file_of_two_projects_is_reported_for_both()
+    {
+        Load(ProjectFile, Steps, LinkedSteps);
+        Load(@"C:\repo\Other\Other.csproj", LinkedSteps);
+
+        _disk.Delete(LinkedSteps);
+        _quietPeriod.Elapse();
+
+        _reported.Select(p => p.ProjectFile).Should()
+            .BeEquivalentTo(ProjectFile, @"C:\repo\Other\Other.csproj");
+        _reported.Should().OnlyContain(p => p.Files.Single() == Removed(LinkedSteps));
+    }
+
+    [Fact]
+    public void A_removed_file_that_comes_back_is_reported_as_restored_once()
+    {
+        Load(ProjectFile, Steps);
+        _disk.Delete(Steps);
+        _quietPeriod.Elapse();
+        _reported.Clear();
+
+        _disk.Create(Steps);
+        _quietPeriod.Elapse();
+        _disk.Create(Steps);
+        _quietPeriod.Elapse();
+
+        _reported.Should().ContainSingle().Which.Files.Should().Equal(Restored(Steps));
+    }
+
+    [Fact]
+    public void An_event_for_a_folder_checks_every_member_file_below_it()
+    {
+        Load(ProjectFile, Steps, Hooks, FeatureFile);
+
+        // A folder moved away raises one event, for the folder only.
+        _disk.Files.Remove(Steps);
+        _disk.Files.Remove(Hooks);
+        _disk.Raise(@"C:\repo\Specs\StepDefinitions");
+        _quietPeriod.Elapse();
+
+        _reported.Should().ContainSingle().Which.Files.Should().BeEquivalentTo(new[] { Removed(Steps), Removed(Hooks) });
+    }
+
+    [Fact]
+    public void A_failed_watch_checks_the_files_below_it_and_is_replaced()
+    {
+        Load(ProjectFile, Steps, FeatureFile);
+        var failed = _disk.Watches.Single();
+
+        _disk.Files.Remove(Steps); // lost event
+        failed.Fail(new InternalBufferOverflowException());
+        _quietPeriod.Elapse();
+
+        failed.Disposed.Should().BeTrue();
+        _disk.ActiveWatches.Should().ContainSingle().Which.Should().NotBeSameAs(failed);
+        _reported.Should().ContainSingle().Which.Files.Should().Equal(Removed(Steps));
+    }
+
+    [Fact]
+    public void Changes_of_other_files_do_not_postpone_the_check()
+    {
+        Load(ProjectFile, Steps);
+
+        _disk.Raise(@"C:\repo\Specs\obj\Debug\net8.0\Specs.AssemblyInfo.cs");
+        _disk.Raise(@"C:\repo\Specs\bin\Debug\net8.0\Specs.dll");
+        _disk.Raise(@"C:\repo\Specs\notes.txt");
+
+        _quietPeriod.IsRunning.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Files_below_the_projects_bin_and_obj_folders_are_ignored()
+    {
+        var generated = @"C:\repo\Specs\obj\Debug\Cart.feature.cs";
+        var output = @"C:\repo\Specs\bin\Debug\Copied.feature";
+        var binFolderDeeperDown = @"C:\repo\Specs\Warehouse\Bin\BinSteps.cs";
+        Load(ProjectFile, generated, output, binFolderDeeperDown);
+
+        _disk.Delete(generated);
+        _disk.Delete(output);
+        _disk.Delete(binFolderDeeperDown);
+        _quietPeriod.Elapse();
+
+        _reported.Should().ContainSingle().Which.Files.Should().Equal(Removed(binFolderDeeperDown));
+    }
+
+    [Fact]
+    public void The_project_folder_is_watched_with_subfolders_and_an_outside_folder_on_its_own()
+    {
+        Load(ProjectFile, Steps, LinkedSteps);
+
+        _disk.ActiveWatches.Select(w => (w.Folder, w.IncludeSubfolders)).Should()
+            .BeEquivalentTo(new[] { (ProjectFolder, true), (@"C:\repo\Shared", false) });
+
+        _disk.Delete(LinkedSteps);
+        _quietPeriod.Elapse();
+
+        _reported.Should().ContainSingle().Which.Files.Should().Equal(Removed(LinkedSteps));
+    }
+
+    [Fact]
+    public void A_folder_already_covered_by_another_watch_is_not_watched_again()
+    {
+        Load(@"C:\repo\Specs\Nested\Nested.csproj", @"C:\repo\Specs\Nested\NestedSteps.cs");
+        Load(ProjectFile, Steps);
+
+        _disk.ActiveWatches.Select(w => w.Folder).Should().Equal(ProjectFolder);
+    }
+
+    [Fact]
+    public void Removing_a_project_releases_the_watches_only_it_needed()
+    {
+        Load(ProjectFile, Steps, LinkedSteps);
+        Load(@"C:\repo\Other\Other.csproj", @"C:\repo\Other\OtherSteps.cs", LinkedSteps);
+
+        _sut.RemoveProject(ProjectFile.ToUpperInvariant());
+
+        _disk.ActiveWatches.Select(w => w.Folder).Should().BeEquivalentTo(@"C:\repo\Other", @"C:\repo\Shared");
+        _disk.Delete(Steps);
+        _quietPeriod.Elapse();
+        _reported.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Clearing_releases_every_watch()
+    {
+        Load(ProjectFile, Steps, LinkedSteps);
+
+        _sut.Clear();
+
+        _disk.ActiveWatches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Disposing_releases_every_watch_and_reports_nothing_afterwards()
+    {
+        Load(ProjectFile, Steps);
+        _disk.Delete(Steps);
+
+        _sut.Dispose();
+        _quietPeriod.Elapse();
+        _sut.SetProjectFiles(ProjectFile, Tfm, new[] { new ProjectMemberFile(Hooks, Binding) });
+
+        _disk.ActiveWatches.Should().BeEmpty();
+        _quietPeriod.Disposed.Should().BeTrue();
+        _reported.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_baseline_listing_a_missing_file_reports_it()
+    {
+        _disk.Files.Add(Steps);
+        _sut.SetProjectFiles(ProjectFile, Tfm,
+            new[] { new ProjectMemberFile(Steps, Binding), new ProjectMemberFile(Hooks, Binding) });
+
+        _quietPeriod.Elapse();
+
+        _reported.Should().ContainSingle().Which.Files.Should().Equal(Removed(Hooks));
+    }
+
+    [Fact]
+    public void A_deleted_file_is_still_reported_when_a_baseline_without_it_comes_first()
+    {
+        Load(ProjectFile, Steps, LinkedSteps);
+
+        _disk.Delete(LinkedSteps);
+        _sut.SetProjectFiles(ProjectFile, Tfm, new[] { new ProjectMemberFile(Steps, Binding) });
+        _sut.SetProjectFiles(ProjectFile, Tfm, new[] { new ProjectMemberFile(Steps, Binding) });
+        _quietPeriod.Elapse();
+
+        _reported.Should().ContainSingle().Which.Files.Should().Equal(Removed(LinkedSteps));
+        _disk.ActiveWatches.Select(w => w.Folder).Should().Equal(ProjectFolder);
+    }
+
+    [Fact]
+    public void A_file_left_out_of_a_baseline_but_still_on_disk_is_forgotten()
+    {
+        Load(ProjectFile, Steps, Hooks);
+
+        _sut.SetProjectFiles(ProjectFile, Tfm, new[] { new ProjectMemberFile(Steps, Binding) });
+        _quietPeriod.Elapse();
+        _disk.Delete(Hooks);
+        _quietPeriod.Elapse();
+
+        _reported.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_removal_Visual_Studio_reported_itself_is_not_reported_again()
+    {
+        Load(ProjectFile, Steps);
+
+        _disk.Delete(Steps);
+        _sut.ApplyDelta(ProjectFile, new[] { new ProjectFileDelta(Steps, Binding, Added: false) });
+        _quietPeriod.Elapse();
+
+        _reported.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_file_Visual_Studio_reported_as_added_is_watched()
+    {
+        Load(ProjectFile, Steps);
+        _disk.Files.Add(LinkedSteps);
+
+        _sut.ApplyDelta(ProjectFile, new[] { new ProjectFileDelta(LinkedSteps, Binding, Added: true) });
+        _disk.Delete(LinkedSteps);
+        _quietPeriod.Elapse();
+
+        _reported.Should().ContainSingle().Which.Files.Should().Equal(Removed(LinkedSteps));
+    }
+
+    [Fact]
+    public void A_delta_for_a_project_without_a_baseline_is_ignored()
+    {
+        _sut.ApplyDelta(ProjectFile, new[] { new ProjectFileDelta(Steps, Binding, Added: true) });
+
+        _disk.Watches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_project_removed_while_files_are_looked_up_is_not_reported()
+    {
+        Load(ProjectFile, Steps);
+        _disk.Delete(Steps);
+        _disk.OnLookup = () =>
+        {
+            _disk.OnLookup = null;
+            _sut.RemoveProject(ProjectFile);
+        };
+
+        _quietPeriod.Elapse();
+
+        _reported.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_folder_that_cannot_be_watched_does_not_stop_the_others()
+    {
+        _disk.Unwatchable.Add(@"C:\repo\Shared");
+        Load(ProjectFile, Steps, LinkedSteps);
+
+        _disk.Delete(Steps);
+        _quietPeriod.Elapse();
+
+        _reported.Should().ContainSingle().Which.Files.Should().Equal(Removed(Steps));
+    }
+
+    private sealed class ManualQuietPeriod : IQuietPeriodTimer
+    {
+        public Action Elapsed { get; set; } = () => { };
+        public bool IsRunning { get; private set; }
+        public bool Disposed { get; private set; }
+
+        public void Restart() => IsRunning = true;
+
+        public void Dispose() => Disposed = true;
+
+        public void Elapse()
+        {
+            IsRunning = false;
+            Elapsed();
+        }
+    }
+
+    private sealed class FakeFileSystem : IMemberFileSystem
+    {
+        public HashSet<string> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> Unwatchable { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<FakeWatch> Watches { get; } = new();
+        public IEnumerable<FakeWatch> ActiveWatches => Watches.Where(w => !w.Disposed);
+        public Action? OnLookup { get; set; }
+
+        public bool FileExists(string path)
+        {
+            OnLookup?.Invoke();
+            return Files.Contains(path);
+        }
+
+        public IDisposable Watch(string folder, bool includeSubfolders, Action<string> pathChanged, Action<Exception> failed)
+        {
+            if (Unwatchable.Contains(folder))
+                throw new UnauthorizedAccessException();
+
+            var watch = new FakeWatch(folder, includeSubfolders, pathChanged, failed);
+            Watches.Add(watch);
+            return watch;
+        }
+
+        public void Create(string path)
+        {
+            Files.Add(path);
+            Raise(path);
+        }
+
+        public void Delete(string path)
+        {
+            Files.Remove(path);
+            Raise(path);
+        }
+
+        /// <summary>Notifies the watches that cover <paramref name="path"/>.</summary>
+        public void Raise(string path)
+        {
+            foreach (var watch in ActiveWatches.ToList())
+            {
+                var covered = watch.IncludeSubfolders
+                    ? PathUtils.IsUnderFolder(path, watch.Folder)
+                    : string.Equals(Path.GetDirectoryName(path), watch.Folder, StringComparison.OrdinalIgnoreCase);
+                if (covered)
+                    watch.PathChanged(path);
+            }
+        }
+    }
+
+    private sealed class FakeWatch : IDisposable
+    {
+        public FakeWatch(string folder, bool includeSubfolders, Action<string> pathChanged, Action<Exception> failed)
+        {
+            Folder = folder;
+            IncludeSubfolders = includeSubfolders;
+            PathChanged = pathChanged;
+            Fail = failed;
+        }
+
+        public string Folder { get; }
+        public bool IncludeSubfolders { get; }
+        public Action<string> PathChanged { get; }
+        public Action<Exception> Fail { get; }
+        public bool Disposed { get; private set; }
+
+        public void Dispose() => Disposed = true;
+    }
+}

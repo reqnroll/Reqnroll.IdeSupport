@@ -42,6 +42,11 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspNotifications;
 ///
 /// Folder operations raise only the directory events, not per-file events for the files inside,
 /// so those re-send the affected projects' full baseline instead of a delta.
+///
+/// A file deleted outside Visual Studio (a branch switch, <c>git rm</c>) raises none of these events.
+/// <see cref="ProjectMemberFileWatcher"/> watches the member files of every baseline and delta sent
+/// here, and its findings go out as <c>reqnroll/projectFiles</c> deltas. A removal that both it and
+/// Visual Studio report is harmless: the server ignores a file it no longer knows.
 /// </remarks>
 internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocumentsEvents2
 {
@@ -63,6 +68,12 @@ internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocume
 
     private bool _disposed;
     private readonly CancellationTokenSource _cts = new();
+
+    // How long the member files must be left alone before the ones that vanished are reported.
+    private static readonly TimeSpan FileQuietPeriod = TimeSpan.FromSeconds(1);
+
+    // Notices member files deleted outside Visual Studio.
+    private readonly ProjectMemberFileWatcher _memberFiles;
 
     // Resolved lazily (not in the constructor) since MEF composition may not be ready yet at
     // construction time; cached thereafter. Used only for evicting its cached project scopes on
@@ -96,6 +107,12 @@ internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocume
 
         _dte = (DTE2)serviceProvider.GetService(typeof(DTE))
                ?? throw new InvalidOperationException("DTE service not available.");
+
+        _memberFiles = new ProjectMemberFileWatcher(
+            new PhysicalMemberFileSystem(),
+            elapsed => new QuietPeriodTimer(FileQuietPeriod, elapsed),
+            ReportMemberFileChanges,
+            logger);
 
         _solutionEvents = _dte.Events.SolutionEvents;
         _buildEvents    = _dte.Events.BuildEvents;
@@ -171,15 +188,14 @@ internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocume
                 return;
             }
 
+            var projectFile = project.FullName;
             var tfm = VsUtils.GetTargetFrameworkMoniker(project) ?? string.Empty;
-            var paramsObj = new
-            {
-                projectFile            = project.FullName,
-                targetFrameworkMoniker = tfm,
-                kind                   = 1,  // ProjectFilesKind.Delta = 1
-                files                  = new[] { new { path = filePath, role = 1, added = true } }
-            };
-            var paramsJson = JsonConvert.SerializeObject(paramsObj, Formatting.None);
+            var entries = new[] { new ProjectFileDelta(filePath, Role: 1, Added: true) };
+            // Only a file that is on disk already is watched: one still to be written would be reported
+            // as deleted. Visual Studio's own add event, or the next baseline, picks it up later.
+            if (File.Exists(filePath))
+                TrackMemberFiles(() => _memberFiles.ApplyDelta(projectFile, entries));
+            var paramsJson = VsProjectPayloadBuilder.SerializeProjectFilesDelta(projectFile, tfm, entries);
             await _pipe.SendNotificationToServerAsync(CustomLspMethodNames.ReqnrollProjectFiles, paramsJson, ct)
                        .ConfigureAwait(false);
 
@@ -250,6 +266,11 @@ internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocume
         // Evicted synchronously, while DTE still guarantees the removed Project is readable — the
         // notification below is deferred and only reads it after a thread hop.
         RemoveCachedProjectScopes(ideScope => ideScope.RemoveProjectScope(project));
+        TrackMemberFiles(() =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            _memberFiles.RemoveProject(project.FullName);
+        });
         FireAndForget(ct => TrySendProjectUnloadedAsync(project, ct));
     }
 
@@ -263,6 +284,7 @@ internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocume
         // before this fires. Sweep the IDE scope's project-scope cache anyway, so a scope cached under
         // a path no removal named (e.g. a renamed project's old path) does not outlive the solution.
         RemoveCachedProjectScopes(ideScope => ideScope.RemoveAllProjectScopes());
+        TrackMemberFiles(_memberFiles.Clear);
     }
 
     /// <summary>
@@ -464,7 +486,12 @@ internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocume
             if (!IsSolutionProject(project))
                 return;
 
-            var paramsJson = VsProjectPayloadBuilder.BuildProjectFilesParamsJson(project, _logger);
+            var snapshot = VsProjectPayloadBuilder.ReadProjectFiles(project, _logger);
+            // Tracked here, on the UI thread, so a project removed while the send is in flight is not
+            // tracked again afterwards.
+            TrackMemberFiles(() => _memberFiles.SetProjectFiles(
+                snapshot.ProjectFile, snapshot.TargetFrameworkMoniker, snapshot.Files));
+            var paramsJson = VsProjectPayloadBuilder.SerializeProjectFilesBaseline(snapshot);
             await _pipe.SendNotificationToServerAsync(CustomLspMethodNames.ReqnrollProjectFiles, paramsJson, ct)
                        .ConfigureAwait(false);
 
@@ -518,17 +545,17 @@ internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocume
             if (project is null)
                 continue;
 
-            var entries = new List<object>();
+            var entries = new List<ProjectFileDelta>();
             for (var i = start; i < start + count; i++)
             {
                 if (ClassifyRole(oldPaths[i]) is { } oldRole)
-                    entries.Add(new { path = oldPaths[i], role = oldRole, added = false });
+                    entries.Add(new ProjectFileDelta(oldPaths[i], oldRole, Added: false));
                 if (ClassifyRole(newPaths[i]) is { } newRole)
-                    entries.Add(new { path = newPaths[i], role = newRole, added = true });
+                    entries.Add(new ProjectFileDelta(newPaths[i], newRole, Added: true));
             }
 
             if (entries.Count > 0)
-                await SendProjectFilesDeltaAsync(project, entries, ct).ConfigureAwait(false);
+                await SendProjectItemDeltaAsync(project, entries, ct).ConfigureAwait(false);
         }
     }
 
@@ -543,15 +570,15 @@ internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocume
             if (project is null)
                 continue;
 
-            var entries = new List<object>();
+            var entries = new List<ProjectFileDelta>();
             for (var i = start; i < start + count; i++)
             {
                 if (ClassifyRole(paths[i]) is { } role)
-                    entries.Add(new { path = paths[i], role, added });
+                    entries.Add(new ProjectFileDelta(paths[i], role, added));
             }
 
             if (entries.Count > 0)
-                await SendProjectFilesDeltaAsync(project, entries, ct).ConfigureAwait(false);
+                await SendProjectItemDeltaAsync(project, entries, ct).ConfigureAwait(false);
         }
     }
 
@@ -587,31 +614,80 @@ internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocume
         return null;
     }
 
-    private async Task SendProjectFilesDeltaAsync(Project project, List<object> entries, CancellationToken ct)
+    /// <summary>Sends the delta for a change Visual Studio reported to a project's items.</summary>
+    private async Task SendProjectItemDeltaAsync(Project project, List<ProjectFileDelta> entries, CancellationToken ct)
     {
         await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(ct);
+        string projectFile, tfm;
         try
         {
-            var tfm = VsUtils.GetTargetFrameworkMoniker(project) ?? string.Empty;
-            var paramsObj = new
-            {
-                projectFile            = project.FullName,
-                targetFrameworkMoniker = tfm,
-                kind                   = 1, // ProjectFilesKind.Delta
-                files                  = entries,
-            };
-            var paramsJson = JsonConvert.SerializeObject(paramsObj, Formatting.None);
+            projectFile = project.FullName;
+            tfm         = VsUtils.GetTargetFrameworkMoniker(project) ?? string.Empty;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "VsProjectEventMonitor: failed to read the project of a file change.");
+            return;
+        }
+
+        TrackMemberFiles(() => _memberFiles.ApplyDelta(projectFile, entries));
+        await SendProjectFilesDeltaAsync(projectFile, tfm, entries, ct).ConfigureAwait(false);
+    }
+
+    private async Task SendProjectFilesDeltaAsync(
+        string projectFile, string targetFrameworkMoniker, IReadOnlyCollection<ProjectFileDelta> entries,
+        CancellationToken ct)
+    {
+        var projectName = Path.GetFileNameWithoutExtension(projectFile);
+        try
+        {
+            var paramsJson = VsProjectPayloadBuilder.SerializeProjectFilesDelta(
+                projectFile, targetFrameworkMoniker, entries);
             await _pipe.SendNotificationToServerAsync(CustomLspMethodNames.ReqnrollProjectFiles, paramsJson, ct)
                        .ConfigureAwait(false);
 
             _logger.LogDebug(
                 "VsProjectEventMonitor: sent projectFiles delta ({EntryCount} entrie(s)) for {ProjectName}",
-                entries.Count, project.Name);
+                entries.Count, projectName);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex,
-                "VsProjectEventMonitor: failed to send projectFiles delta for {ProjectName}", project.Name);
+                "VsProjectEventMonitor: failed to send projectFiles delta for {ProjectName}", projectName);
+        }
+    }
+
+    // ── Files changed on disk ─────────────────────────────────────────────────
+
+    // Called on a thread-pool thread; needs no DTE, so it never touches the UI thread.
+    private void ReportMemberFileChanges(IReadOnlyList<ProjectMemberFileChanges> changes)
+        => FireAndForget(async ct =>
+        {
+            foreach (var project in changes)
+            {
+                var entries = project.Files
+                    .Select(f => new ProjectFileDelta(f.Path, f.Role, f.Kind == MemberFileChangeKind.Restored))
+                    .ToList();
+
+                _logger.LogDebug(
+                    "VsProjectEventMonitor: {RemovedCount} file(s) deleted and {RestoredCount} restored on disk in {ProjectFile}",
+                    entries.Count(e => !e.Added), entries.Count(e => e.Added), project.ProjectFile);
+
+                await SendProjectFilesDeltaAsync(project.ProjectFile, project.TargetFrameworkMoniker, entries, ct)
+                    .ConfigureAwait(false);
+            }
+        });
+
+    /// <summary>Updates the disk watcher; a failure there must not stop the notification or event around it.</summary>
+    private void TrackMemberFiles(Action update)
+    {
+        try
+        {
+            update();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "VsProjectEventMonitor: updating the file watcher failed.");
         }
     }
 
@@ -762,6 +838,8 @@ internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocume
         ThreadHelper.ThrowIfNotOnUIThread();
         if (_disposed) return;
         _disposed = true;
+
+        _memberFiles.Dispose();
 
         _cts.Cancel();
         _cts.Dispose();

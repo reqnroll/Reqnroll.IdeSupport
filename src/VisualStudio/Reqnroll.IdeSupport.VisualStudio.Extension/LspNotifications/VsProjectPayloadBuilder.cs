@@ -99,27 +99,51 @@ internal static class VsProjectPayloadBuilder
     public static string BuildProjectFilesParamsJson(Project project, ILogger logger)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        return SerializeProjectFilesBaseline(ReadProjectFiles(project, logger));
+    }
 
-        var tfm     = VsUtils.GetTargetFrameworkMoniker(project) ?? string.Empty;
-        var entries = BuildProjectFileEntries(project, logger);
+    /// <summary>Reads the project's identity and its feature/binding files. Must run on the UI thread.</summary>
+    public static ProjectFilesSnapshot ReadProjectFiles(Project project, ILogger logger)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
 
+        var tfm = VsUtils.GetTargetFrameworkMoniker(project) ?? string.Empty;
+        return new ProjectFilesSnapshot(project.FullName, tfm, ReadMemberFiles(project, logger));
+    }
+
+    /// <summary>Serializes the <c>reqnroll/projectFiles</c> params of a baseline. Pure, so it can run on any thread.</summary>
+    internal static string SerializeProjectFilesBaseline(ProjectFilesSnapshot snapshot)
+        => SerializeProjectFilesParams(
+            snapshot.ProjectFile,
+            snapshot.TargetFrameworkMoniker,
+            kind: 0, // ProjectFilesKind.Baseline = 0
+            snapshot.Files.Select(f => new ProjectFileDelta(f.Path, f.Role, Added: true)));
+
+    /// <summary>Serializes the <c>reqnroll/projectFiles</c> params of a delta. Pure, so it can run on any thread.</summary>
+    internal static string SerializeProjectFilesDelta(
+        string projectFile, string targetFrameworkMoniker, IEnumerable<ProjectFileDelta> entries)
+        => SerializeProjectFilesParams(projectFile, targetFrameworkMoniker, kind: 1, entries); // ProjectFilesKind.Delta = 1
+
+    private static string SerializeProjectFilesParams(
+        string projectFile, string targetFrameworkMoniker, int kind, IEnumerable<ProjectFileDelta> entries)
+    {
         var paramsObj = new
         {
-            projectFile            = project.FullName,
-            targetFrameworkMoniker = tfm,
-            kind                   = 0,      // ProjectFilesKind.Baseline = 0
-            files                  = entries,
+            projectFile,
+            targetFrameworkMoniker,
+            kind,
+            files = entries.Select(e => new { path = e.Path, role = e.Role, added = e.Added }).ToArray(),
         };
 
         return JsonConvert.SerializeObject(paramsObj, Formatting.None);
     }
 
-    private static object[] BuildProjectFileEntries(Project project, ILogger logger)
+    private static IReadOnlyList<ProjectMemberFile> ReadMemberFiles(Project project, ILogger logger)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         try
         {
-            var entries = new List<object>();
+            var entries = new List<ProjectMemberFile>();
             // DTE can surface the same file on more than one path (e.g. a generated .feature.cs is
             // nested under its .feature via DependentUpon, causing the feature node to be walked
             // twice). Deduplicate by full path so the server receives each file once.
@@ -142,16 +166,16 @@ internal static class VsProjectPayloadBuilder
                 if (!seen.Add(path))
                     continue;
 
-                entries.Add(new { path, role, added = true });
+                entries.Add(new ProjectMemberFile(path, role));
             }
-            return entries.ToArray();
+            return entries;
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex,
                 "VsProjectPayloadBuilder: could not enumerate project items for {ProjectName}",
                 project.Name);
-            return Array.Empty<object>();
+            return Array.Empty<ProjectMemberFile>();
         }
     }
 
@@ -211,3 +235,13 @@ internal static class VsProjectPayloadBuilder
 /// actually available -- see <see cref="VsProjectPayloadBuilder.BuildProjectLoadedParamsJsonAsync"/>.
 /// </summary>
 internal readonly record struct ProjectLoadedPayload(string Json, bool PackageReferencesReady);
+
+/// <summary>A feature or binding file of a project; <paramref name="Role"/> is the wire value of its membership role.</summary>
+internal readonly record struct ProjectMemberFile(string Path, int Role);
+
+/// <summary>One entry of a <c>reqnroll/projectFiles</c> notification.</summary>
+internal readonly record struct ProjectFileDelta(string Path, int Role, bool Added);
+
+/// <summary>A project's identity and member files, as read from DTE.</summary>
+internal sealed record ProjectFilesSnapshot(
+    string ProjectFile, string TargetFrameworkMoniker, IReadOnlyList<ProjectMemberFile> Files);
