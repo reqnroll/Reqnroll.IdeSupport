@@ -33,6 +33,18 @@ public static class ProjectOwnership
     }
 
     /// <summary>
+    /// Returns whether <paramref name="project"/>'s membership is known and no longer includes
+    /// <paramref name="uri"/>, so nothing derived from the document may be kept for that project.
+    /// Before a baseline nothing has left, because the membership has not been reported.
+    /// </summary>
+    public static bool HasLeftProject(
+        this ILspWorkspaceScopeManager scopeManager,
+        DocumentUri uri,
+        LspReqnrollProject project)
+        => scopeManager.HasBaselineForProject(project)
+           && !scopeManager.GetProjectsForUri(uri).Contains(project);
+
+    /// <summary>
     /// Returns the paths of the feature files that belong to <paramref name="project"/>: the indexed
     /// feature files once a baseline has arrived, otherwise every <c>.feature</c> file under the
     /// project folder (none when the folder does not exist).
