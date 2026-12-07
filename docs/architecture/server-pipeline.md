@@ -199,7 +199,9 @@ Because parse and match are not separate stages, there is no "parsed" event: `Fe
 
 Both discovery sources converge on one path. On a `.cs` `didOpen`/`didChange`, `TextDocumentSyncHandler` calls
 `ICSharpBindingDiscoveryService` directly (no extra notification hop). That patches the owning project's
-`ConnectorBindingRegistryProvider`, which raises `BindingRegistryChanged`. A build detected through
+`ConnectorBindingRegistryProvider`, which raises `BindingRegistryChanged`. `.cs` files that changed on disk, reported
+through `workspace/didChangeWatchedFiles`, go through the same service in the background, which raises the event once
+per project and notification (see [binding-discovery.md](binding-discovery.md)). A build detected through
 `WatchedFilesHandler` raises the same event after the Connector refresh. `BindingRegistryChangedHandler` then
 has `IProjectFeatureFileReconciler` re-parse every open feature file against the updated registry, atomically
 replacing the tag tree and match set, and republish `MatchCacheChangedNotification` for each. The same reconciler

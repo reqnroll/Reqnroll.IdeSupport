@@ -104,20 +104,6 @@ public class ProjectMemberFileWatcherDiskTests : IDisposable
     }
 
     [Fact]
-    public void A_deleted_and_rewritten_file_is_not_reported()
-    {
-        var rewritten = Write("Specs", "Rewritten.cs");
-        var deleted = Write("Specs", "Deleted.cs");
-        Load(rewritten, deleted);
-
-        File.Delete(rewritten);
-        File.WriteAllText(rewritten, "new content");
-        File.Delete(deleted);
-
-        NextChanges(1).Single().Path.Should().Be(deleted);
-    }
-
-    [Fact]
     public void A_linked_file_is_reported_when_its_whole_folder_outside_the_project_is_deleted()
     {
         var own = Write("Specs", "Steps.cs");
@@ -136,7 +122,7 @@ public class ProjectMemberFileWatcherDiskTests : IDisposable
 
     private WatchedFileChange NextWatchedChange()
     {
-        _reports.TryTake(out var report, Timeout).Should().BeTrue("a configuration file change was expected");
+        _reports.TryTake(out var report, Timeout).Should().BeTrue("a watched file change was expected");
         report!.Files.Should().BeEmpty();
         return report.WatchedFiles.Should().ContainSingle().Which;
     }
@@ -157,6 +143,30 @@ public class ProjectMemberFileWatcherDiskTests : IDisposable
 
         File.Delete(config);
         NextWatchedChange().Should().Be(new WatchedFileChange(config, WatchedFileChangeType.Deleted));
+    }
+
+    // How git replaces a file in a branch switch or a pull: deleted and written anew.
+    [Fact]
+    public void A_deleted_and_rewritten_file_is_reported_as_changed_not_as_removed()
+    {
+        var rewritten = Write("Specs", "Rewritten.cs");
+        Load(rewritten);
+
+        File.Delete(rewritten);
+        File.WriteAllText(rewritten, "new content");
+
+        NextWatchedChange().Should().Be(new WatchedFileChange(rewritten, WatchedFileChangeType.Changed));
+    }
+
+    [Fact]
+    public void A_binding_file_written_in_place_is_reported_as_changed()
+    {
+        var steps = Write("Specs", "StepDefinitions", "Steps.cs");
+        Load(steps);
+
+        File.WriteAllText(steps, "new content");
+
+        NextWatchedChange().Should().Be(new WatchedFileChange(steps, WatchedFileChangeType.Changed));
     }
 
     [Theory]

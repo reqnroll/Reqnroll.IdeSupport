@@ -71,6 +71,22 @@ public interface ICSharpBindingDiscoveryService
         IReadOnlyCollection<string> removedFilePaths, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Re-reads the <c>.cs</c> files in <paramref name="filePaths"/> that changed or appeared on
+    /// disk, and replaces their entries in the registry of every owning project and of every project
+    /// that consumes them (see <see cref="BindingSourceConsumers"/>). Each project whose bindings may
+    /// have changed raises one registry-change event, as a source-level patch, however many files it
+    /// was given. Used for <c>workspace/didChangeWatchedFiles</c>.
+    /// </summary>
+    /// <remarks>
+    /// Left alone are files that are open (their editor buffer is authoritative), files no project
+    /// owns, files below an owning project's <c>bin</c> or <c>obj</c> folder, generated
+    /// <c>*.feature.cs</c> files, and files that are not on disk. Calls run one at a time, so text
+    /// read earlier is never applied over text read later. A failure on one file or project is logged
+    /// and the remaining work continues.
+    /// </remarks>
+    Task RefreshClosedFilesAsync(IReadOnlyCollection<string> filePaths, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Removes the bindings declared in each of <paramref name="filePaths"/> from
     /// <paramref name="owner"/>'s registry and from every project that consumes them (see
     /// <see cref="BindingSourceConsumers"/>), without raising any registry-change event. Used

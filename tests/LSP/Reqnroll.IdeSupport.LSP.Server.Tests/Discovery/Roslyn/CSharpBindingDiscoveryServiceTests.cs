@@ -1095,4 +1095,188 @@ namespace Lib
         net8.Dispose();
         net48.Dispose();
     }
+
+    // ── Binding files changed on disk ─────────────────────────────────────────
+
+    // Ownership as ResolveOwners reports it for files the membership index lists.
+    private void IndexOwnershipWithOwners(params (LspReqnrollProject Project, string[] Files)[] ownership)
+    {
+        IndexOwnership(ownership);
+        _scopeManager.ResolveOwners(Arg.Any<DocumentUri>())
+            .Returns(call => _scopeManager.GetProjectsForUri(call.Arg<DocumentUri>()));
+    }
+
+    private static List<bool> RecordChanges(ConnectorBindingRegistryProvider provider)
+    {
+        var changes = new List<bool>();
+        provider.BindingRegistryChanged += (_, isFullReplacement) => changes.Add(isFullReplacement);
+        return changes;
+    }
+
+    [Fact]
+    public async Task RefreshClosedFilesAsync_replaces_the_bindings_and_announces_each_project_once()
+    {
+        var (owner, provider) = MakeProjectWithProvider(_root1);
+        var steps = Path.Combine(_root1, "Steps.cs");
+        var other = Path.Combine(_root1, "OtherSteps.cs");
+        var sut = CreateSut();
+        await sut.UpdateFromSourceForProjectAsync(owner, steps, StepSource("the old step"), CancellationToken.None);
+        WriteFile(_root1, "Steps.cs", StepSource("the new step"));
+        WriteFile(_root1, "OtherSteps.cs", StepSource("another step", "OtherSteps"));
+        IndexOwnershipWithOwners((owner, [steps, other]));
+        var changes = RecordChanges(provider);
+
+        await sut.RefreshClosedFilesAsync([steps, other, steps.ToUpperInvariant()], CancellationToken.None);
+
+        Expressions(provider).Should().HaveCount(2)
+            .And.Contain(e => e.Contains("the new step"))
+            .And.Contain(e => e.Contains("another step"));
+        changes.Should().Equal([false], "one patch announcement per project, however many files changed");
+
+        provider.Dispose();
+        owner.Dispose();
+    }
+
+    [Fact]
+    public async Task RefreshClosedFilesAsync_leaves_an_open_file_to_its_editor_buffer()
+    {
+        var (owner, provider) = MakeProjectWithProvider(_root1);
+        var steps = WriteFile(_root1, "Steps.cs", StepSource("the saved step"));
+        var sut = CreateSut();
+        await sut.UpdateFromSourceForProjectAsync(owner, steps, StepSource("the unsaved step"), CancellationToken.None);
+        _csharpFileTextCache.Update(DocumentUri.FromFileSystemPath(steps), StepSource("the unsaved step"));
+        IndexOwnershipWithOwners((owner, [steps]));
+        var changes = RecordChanges(provider);
+
+        await sut.RefreshClosedFilesAsync([steps], CancellationToken.None);
+
+        Expressions(provider).Should().ContainSingle().Which.Should().Contain("the unsaved step");
+        changes.Should().BeEmpty();
+
+        provider.Dispose();
+        owner.Dispose();
+    }
+
+    [Theory]
+    [InlineData(@"obj\Debug\net8.0\Generated.cs")]
+    [InlineData(@"bin\Debug\net8.0\Copied.cs")]
+    [InlineData(@"Features\Calculator.feature.cs")]
+    public async Task RefreshClosedFilesAsync_ignores_generated_files(string relativePath)
+    {
+        var (owner, provider) = MakeProjectWithProvider(_root1);
+        var file = Path.Combine(_root1, relativePath.Replace('\\', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, StepSource("a generated step"));
+        IndexOwnershipWithOwners((owner, [file]));
+        var changes = RecordChanges(provider);
+
+        await CreateSut().RefreshClosedFilesAsync([file], CancellationToken.None);
+
+        provider.Current.Should().BeSameAs(ProjectBindingRegistry.Invalid);
+        changes.Should().BeEmpty();
+
+        provider.Dispose();
+        owner.Dispose();
+    }
+
+    [Fact]
+    public async Task RefreshClosedFilesAsync_ignores_a_file_no_project_owns()
+    {
+        var (project, provider) = MakeProjectWithProvider(_root1);
+        var stray = WriteFile(_root1, "Excluded.cs", StepSource("an excluded step"));
+        IndexOwnershipWithOwners((project, []));
+
+        await CreateSut().RefreshClosedFilesAsync([stray], CancellationToken.None);
+
+        provider.Current.Should().BeSameAs(ProjectBindingRegistry.Invalid);
+
+        provider.Dispose();
+        project.Dispose();
+    }
+
+    [Fact]
+    public async Task RefreshClosedFilesAsync_announces_nothing_for_files_without_bindings()
+    {
+        var (owner, provider) = MakeProjectWithProvider(_root1);
+        var model = WriteFile(_root1, "Model.cs", "namespace S { public class Model { } }");
+        IndexOwnershipWithOwners((owner, [model]));
+        var changes = RecordChanges(provider);
+
+        await CreateSut().RefreshClosedFilesAsync([model], CancellationToken.None);
+
+        changes.Should().BeEmpty();
+
+        provider.Dispose();
+        owner.Dispose();
+    }
+
+    [Fact]
+    public async Task RefreshClosedFilesAsync_announces_a_file_that_lost_all_its_bindings()
+    {
+        var (owner, provider) = MakeProjectWithProvider(_root1);
+        var steps = Path.Combine(_root1, "Steps.cs");
+        var sut = CreateSut();
+        await sut.UpdateFromSourceForProjectAsync(owner, steps, StepSource("the old step"), CancellationToken.None);
+        WriteFile(_root1, "Steps.cs", "namespace S { public class Steps { } }");
+        IndexOwnershipWithOwners((owner, [steps]));
+        var changes = RecordChanges(provider);
+
+        await sut.RefreshClosedFilesAsync([steps], CancellationToken.None);
+
+        provider.Current.StepDefinitions.Should().BeEmpty();
+        changes.Should().Equal(false);
+
+        provider.Dispose();
+        owner.Dispose();
+    }
+
+    [Fact]
+    public async Task RefreshClosedFilesAsync_keeps_the_bindings_of_a_file_that_is_not_on_disk()
+    {
+        // A deletion has its own path; a change event overtaken by one must not touch the registry.
+        var (owner, provider) = MakeProjectWithProvider(_root1);
+        var steps = Path.Combine(_root1, "Steps.cs");
+        var sut = CreateSut();
+        await sut.UpdateFromSourceForProjectAsync(owner, steps, StepSource("a step"), CancellationToken.None);
+        IndexOwnershipWithOwners((owner, [steps]));
+        var changes = RecordChanges(provider);
+
+        await sut.RefreshClosedFilesAsync([steps], CancellationToken.None);
+
+        Expressions(provider).Should().ContainSingle();
+        changes.Should().BeEmpty();
+
+        provider.Dispose();
+        owner.Dispose();
+    }
+
+    [Fact]
+    public async Task RefreshClosedFilesAsync_updates_and_announces_a_consumer_of_a_library_once()
+    {
+        // The second file had no bindings before, so only the library's other file shows who consumes it.
+        var (library, libraryProvider) = MakeProjectWithProvider(_root1);
+        var (specs, specsProvider) = MakeProjectWithProvider(_root2);
+        var steps = Path.Combine(_root1, "Steps.cs");
+        var helper = Path.Combine(_root1, "Helper.cs");
+        var sut = CreateSut();
+        await sut.UpdateFromSourceForProjectAsync(specs, steps, StepSource("the old step"), CancellationToken.None);
+        WriteFile(_root1, "Steps.cs", StepSource("the new step"));
+        WriteFile(_root1, "Helper.cs", StepSource("a helper step", "HelperSteps"));
+        IndexOwnershipWithOwners((library, [steps, helper]), (specs, []));
+        var libraryChanges = RecordChanges(libraryProvider);
+        var specsChanges = RecordChanges(specsProvider);
+
+        await sut.RefreshClosedFilesAsync([steps, helper], CancellationToken.None);
+
+        Expressions(specsProvider).Should().HaveCount(2)
+            .And.Contain(e => e.Contains("the new step"))
+            .And.Contain(e => e.Contains("a helper step"));
+        libraryChanges.Should().Equal(false);
+        specsChanges.Should().Equal(false);
+
+        libraryProvider.Dispose();
+        specsProvider.Dispose();
+        library.Dispose();
+        specs.Dispose();
+    }
 }

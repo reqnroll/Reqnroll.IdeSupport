@@ -291,16 +291,71 @@ public class WatchedFilesHandlerTests : IDisposable
                 Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task Handle_ignores_cs_source_create_and_change_events()
+    // ── C# source changes ─────────────────────────────────────────────────────
+
+    // Changed files are re-read in the background, so the call is awaited through this.
+    private Task<IReadOnlyCollection<string>> CaptureRefreshedFiles()
     {
-        var csPath = Path.Combine(_projectFolder, "Steps.cs");
-        var sut = CreateSut();
+        var refreshed = new TaskCompletionSource<IReadOnlyCollection<string>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        _csharpDiscoveryService
+            .RefreshClosedFilesAsync(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                refreshed.TrySetResult(call.Arg<IReadOnlyCollection<string>>());
+                return Task.CompletedTask;
+            });
+        return refreshed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
 
-        await sut.Handle(MakeParams(csPath, FileChangeType.Created), CancellationToken.None);
-        await sut.Handle(MakeParams(csPath, FileChangeType.Changed), CancellationToken.None);
+    private static DidChangeWatchedFilesParams MakeParams(params (string Path, FileChangeType Type)[] events)
+        => new()
+        {
+            Changes = new Container<FileEvent>(events.Select(e =>
+                new FileEvent { Uri = DocumentUri.FromFileSystemPath(e.Path), Type = e.Type }))
+        };
 
+    [Fact]
+    public async Task Handle_rereads_the_created_and_changed_cs_files_of_a_notification_in_one_call()
+    {
+        var changed = Path.Combine(_projectFolder, "Changed.cs");
+        var created = Path.Combine(_projectFolder, "Created.cs");
+        var refreshed = CaptureRefreshedFiles();
+
+        await CreateSut().Handle(
+            MakeParams((changed, FileChangeType.Changed), (created, FileChangeType.Created)),
+            CancellationToken.None);
+
+        (await refreshed).Select(Path.GetFileName).Should().BeEquivalentTo("Changed.cs", "Created.cs");
+        await _csharpDiscoveryService.ReceivedWithAnyArgs(1).RefreshClosedFilesAsync(default!, default);
         await _csharpDiscoveryService.DidNotReceiveWithAnyArgs()
             .RemoveFileAsync(Arg.Any<DocumentUri>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_rereads_a_cs_file_reported_deleted_that_is_on_disk_again()
+    {
+        // A file replaced on disk can be reported as deleted and created in one notification.
+        // Removing its bindings first would also forget which projects consume them.
+        var replaced = Path.Combine(_projectFolder, "Steps.cs");
+        File.WriteAllText(replaced, string.Empty);
+        var refreshed = CaptureRefreshedFiles();
+
+        await CreateSut().Handle(
+            MakeParams((replaced, FileChangeType.Deleted), (replaced, FileChangeType.Created)),
+            CancellationToken.None);
+
+        (await refreshed).Select(Path.GetFileName).Should().OnlyContain(name => name == "Steps.cs");
+        await _csharpDiscoveryService.DidNotReceiveWithAnyArgs()
+            .RemoveFileAsync(Arg.Any<DocumentUri>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void GetRegistrationOptions_watches_cs_source_files_for_creation_and_change()
+    {
+        var options = CreateSut().GetRegistrationOptions(null!, null!);
+
+        options.Watchers.Should().ContainSingle(w => w.GlobPattern.ToString()!.EndsWith("/*.cs"))
+            .Which.Kind.Should().Be(WatchKind.Create | WatchKind.Change);
     }
 }

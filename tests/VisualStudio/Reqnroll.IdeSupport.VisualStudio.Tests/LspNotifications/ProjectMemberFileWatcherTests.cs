@@ -357,7 +357,7 @@ public class ProjectMemberFileWatcherTests : IDisposable
     private void ShouldHaveReportedOnly(params WatchedFileChange[] expected)
     {
         _reported.Should().ContainSingle();
-        _reported[0].Files.Should().BeEmpty("a configuration file is not a member of the project");
+        _reported[0].Files.Should().BeEmpty("a change of content is not a change of membership");
         _reported[0].WatchedFiles.Should().Equal(expected);
     }
 
@@ -453,12 +453,14 @@ public class ProjectMemberFileWatcherTests : IDisposable
     }
 
     [Fact]
-    public void Content_changes_of_member_files_and_folders_do_not_start_a_check()
+    public void Content_changes_of_feature_files_generated_code_and_folders_do_not_start_a_check()
     {
+        var codeBehind = @"C:\repo\Specs\Features\Cart.feature.cs";
         _disk.Files.Add(ReqnrollJson);
-        Load(ProjectFile, Steps);
+        Load(ProjectFile, Steps, FeatureFile, codeBehind);
 
-        _disk.Modify(Steps);
+        _disk.Modify(FeatureFile);
+        _disk.Modify(codeBehind);
         _disk.RaiseContentChanged(@"C:\repo\Specs\StepDefinitions");
 
         _quietPeriod.IsRunning.Should().BeFalse();
@@ -475,6 +477,133 @@ public class ProjectMemberFileWatcherTests : IDisposable
         _quietPeriod.Elapse();
 
         _reported.Should().BeEmpty();
+    }
+
+    // ── Content of C# files ──────────────────────────────────────────────────
+
+    private static WatchedFileChange Changed(string path) => new(path, WatchedFileChangeType.Changed);
+
+    [Fact]
+    public void A_changed_binding_file_is_reported_as_a_watched_file_change()
+    {
+        Load(ProjectFile, Steps, Hooks);
+
+        _disk.Modify(Steps);
+        _quietPeriod.Elapse();
+        _quietPeriod.Elapse();
+
+        ShouldHaveReportedOnly(Changed(Steps));
+    }
+
+    [Fact]
+    public void Loading_a_project_does_not_report_its_binding_files_as_changed()
+    {
+        Load(ProjectFile, Steps, Hooks);
+
+        _sut.ApplyDelta(ProjectFile, new[] { new ProjectFileDelta(Hooks, Binding, Added: true) });
+        _quietPeriod.Elapse();
+
+        _reported.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_binding_file_changed_before_its_first_check_is_reported()
+    {
+        _disk.Files.Add(Steps);
+        _sut.SetProjectFiles(ProjectFile, Tfm, new[] { new ProjectMemberFile(Steps, Binding) });
+
+        _disk.Modify(Steps);
+        _quietPeriod.Elapse();
+
+        ShouldHaveReportedOnly(Changed(Steps));
+    }
+
+    [Fact]
+    public void A_binding_file_added_by_Visual_Studio_and_then_changed_is_reported()
+    {
+        Load(ProjectFile, Steps);
+        _disk.Files.Add(Hooks);
+
+        _sut.ApplyDelta(ProjectFile, new[] { new ProjectFileDelta(Hooks, Binding, Added: true) });
+        _disk.Modify(Hooks);
+        _quietPeriod.Elapse();
+
+        ShouldHaveReportedOnly(Changed(Hooks));
+    }
+
+    [Fact]
+    public void A_content_change_is_still_reported_when_a_baseline_comes_first()
+    {
+        Load(ProjectFile, Steps);
+
+        _disk.Modify(Steps);
+        _sut.SetProjectFiles(ProjectFile, Tfm, new[] { new ProjectMemberFile(Steps, Binding) });
+        _quietPeriod.Elapse();
+
+        ShouldHaveReportedOnly(Changed(Steps));
+    }
+
+    [Fact]
+    public void A_content_change_is_still_reported_when_Visual_Studio_adds_the_file_again_first()
+    {
+        Load(ProjectFile, Steps);
+
+        _disk.Modify(Steps);
+        _sut.ApplyDelta(ProjectFile, new[] { new ProjectFileDelta(Steps, Binding, Added: true) });
+        _quietPeriod.Elapse();
+
+        ShouldHaveReportedOnly(Changed(Steps));
+    }
+
+    [Fact]
+    public void A_binding_file_deleted_and_written_again_within_the_quiet_period_is_reported_as_changed()
+    {
+        Load(ProjectFile, Steps);
+
+        _disk.Delete(Steps);
+        _disk.Files.Add(Steps);
+        _disk.Modify(Steps);
+        _quietPeriod.Elapse();
+
+        ShouldHaveReportedOnly(Changed(Steps));
+    }
+
+    [Fact]
+    public void Many_changed_binding_files_are_reported_in_one_batch()
+    {
+        Load(ProjectFile, Steps, Hooks, LinkedSteps);
+
+        _disk.Modify(Steps);
+        _disk.Modify(Hooks);
+        _disk.Modify(LinkedSteps);
+        _quietPeriod.Elapse();
+
+        _reported.Should().ContainSingle();
+        _reported[0].Files.Should().BeEmpty();
+        _reported[0].WatchedFiles.Should().BeEquivalentTo(new[] { Changed(Steps), Changed(Hooks), Changed(LinkedSteps) });
+    }
+
+    [Fact]
+    public void A_removed_binding_file_that_comes_back_changed_is_reported_as_restored_only()
+    {
+        Load(ProjectFile, Steps);
+        _disk.Delete(Steps);
+        _quietPeriod.Elapse();
+        _reported.Clear();
+
+        _disk.Modify(Steps); // written while it is not there: the new file has another stamp
+        _disk.Create(Steps);
+        _quietPeriod.Elapse();
+
+        var report = _reported.Should().ContainSingle().Which;
+        report.Files.Should().Equal(Restored(Steps));
+        report.WatchedFiles.Should().BeEmpty("the server reads a file the delta adds");
+
+        _reported.Clear();
+        _disk.Modify(Steps);
+        _quietPeriod.Elapse();
+
+        ShouldHaveReportedOnly(Changed(Steps));
     }
 
     private sealed class ManualQuietPeriod : IQuietPeriodTimer
@@ -512,6 +641,7 @@ public class ProjectMemberFileWatcherTests : IDisposable
 
         public FileStamp? GetFileStamp(string path)
         {
+            OnLookup?.Invoke();
             if (!Files.Contains(path))
                 return null;
             _writes.TryGetValue(path, out var writes);

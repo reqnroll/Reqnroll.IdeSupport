@@ -3,9 +3,11 @@ using OmniSharp.Extensions.LanguageServer.Protocol;
 using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 using OmniSharp.Extensions.LanguageServer.Protocol.Workspace;
+using Reqnroll.IdeSupport.Common;
 using Reqnroll.IdeSupport.Common.Configuration.EditorConfig;
 using Reqnroll.IdeSupport.Common.Configuration.Loading;
 using Reqnroll.IdeSupport.Common.Logging;
+using Reqnroll.IdeSupport.Common.ProjectSystem;
 using Reqnroll.IdeSupport.Common.ProjectSystem.Configuration;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Roslyn;
@@ -35,6 +37,11 @@ namespace Reqnroll.IdeSupport.LSP.Server.Workspace;
 ///     <description>Remove the deleted file's step definitions from the binding registry so that
 ///     stale entries do not appear in Find Unused Step Definitions results.</description>
 ///   </item>
+///   <item><term>C# source files created or changed (<c>*.cs</c>)</term>
+///     <description>Re-read the ones that are not open, in the background and once per notification, so
+///     that a branch switch updates step definitions and hooks without a build. See
+///     <see cref="ICSharpBindingDiscoveryService.RefreshClosedFilesAsync"/>.</description>
+///   </item>
 /// </list>
 /// </summary>
 public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
@@ -45,6 +52,7 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
     private readonly IEditorConfigOptionsProvider _editorConfigProvider;
     private readonly ICSharpBindingDiscoveryService _csharpDiscoveryService;
     private readonly IOperationDurationRecorder _recorder;
+    private readonly IFileSystemForIDE _fileSystem;
 
     /// <summary>Initializes a new instance of the <see cref="WatchedFilesHandler"/> class.</summary>
     public WatchedFilesHandler(
@@ -53,7 +61,8 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
         IIdeSupportLogger logger,
         IEditorConfigOptionsProvider editorConfigProvider,
         ICSharpBindingDiscoveryService csharpDiscoveryService,
-        IOperationDurationRecorder? recorder = null)
+        IOperationDurationRecorder? recorder = null,
+        IFileSystemForIDE? fileSystem = null)
     {
         _scopeManager           = scopeManager;
         _mediator               = mediator;
@@ -61,9 +70,10 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
         _editorConfigProvider   = editorConfigProvider;
         _csharpDiscoveryService = csharpDiscoveryService;
         _recorder               = recorder ?? NullOperationDurationRecorder.Instance;
+        _fileSystem             = fileSystem ?? new FileSystemForIDE();
     }
 
-    /// <summary>Builds the LSP registration options requesting file-watch notifications for every configuration file the provider loads, <c>.editorconfig</c>, and rebuilt output assemblies.</summary>
+    /// <summary>Builds the LSP registration options requesting file-watch notifications for every configuration file the provider loads, <c>.editorconfig</c>, rebuilt output assemblies, and C# source files.</summary>
     public DidChangeWatchedFilesRegistrationOptions GetRegistrationOptions(
         DidChangeWatchedFilesCapability capability,
         ClientCapabilities clientCapabilities)
@@ -76,6 +86,10 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
                 // OutputAssemblyPath per project once a reqnroll/projectLoaded notification
                 // has been received and the path is known.
                 .Append(Watcher("**/bin/**/*.dll", WatchKind.Create | WatchKind.Change))
+                // No Delete: a client reports a deleted source file through its project's file list (or
+                // its own watcher). A second report that overtook that one would purge the bindings
+                // by which the consumers of a renamed library file are found.
+                .Append(Watcher("**/*.cs", WatchKind.Create | WatchKind.Change))
                 .ToArray()
         };
 
@@ -89,12 +103,14 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
             Kind = kind
         };
 
-    /// <summary>Handles <c>workspace/didChangeWatchedFiles</c> for watched <c>reqnroll.json</c>, <c>.editorconfig</c>, and rebuilt-assembly events, invalidating caches and re-running discovery/config reconciliation as appropriate.</summary>
+    /// <summary>Handles <c>workspace/didChangeWatchedFiles</c> for watched <c>reqnroll.json</c>, <c>.editorconfig</c>, rebuilt-assembly and C# source events, invalidating caches and re-running discovery/config reconciliation as appropriate.</summary>
     public async Task<MediatR.Unit> Handle(
         DidChangeWatchedFilesParams request,
         CancellationToken cancellationToken)
     {
         using var _perf = _recorder.Measure(LspStandardMethodNames.WorkspaceDidChangeWatchedFiles);
+
+        var changedSources = new List<string>();
 
         foreach (var fileEvent in request.Changes)
         {
@@ -115,12 +131,23 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
             {
                 HandleOutputAssemblyChange(filePath, changeType);
             }
-            else if (IsCsSource(filePath) && changeType == FileChangeType.Deleted)
+            else if (IsCsSource(filePath))
             {
-                await HandleCsSourceDeletedAsync(uri, filePath, cancellationToken)
-                    .ConfigureAwait(false);
+                // A file reported deleted that is on disk was replaced. Removing its bindings would
+                // also forget which projects consume them, so it is re-read like a changed one.
+                if (changeType == FileChangeType.Deleted && !_fileSystem.File.Exists(filePath))
+                {
+                    await HandleCsSourceDeletedAsync(uri, filePath, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    changedSources.Add(filePath);
+                }
             }
         }
+
+        RefreshChangedSources(changedSources);
 
         return MediatR.Unit.Value;
     }
@@ -206,6 +233,22 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
     {
         _logger.LogInfo($"C# source deleted: removing bindings for '{filePath}'");
         await _csharpDiscoveryService.RemoveFileAsync(uri, ct).ConfigureAwait(false);
+    }
+
+    // ── C# source changes ─────────────────────────────────────────────────────
+
+    // In the background: a branch switch changes many files, and notifications queued behind this one
+    // would wait for all of them to be parsed.
+    private void RefreshChangedSources(IReadOnlyCollection<string> filePaths)
+    {
+        if (filePaths.Count == 0)
+            return;
+
+        _logger.LogVerbose($"{filePaths.Count} C# source file event(s) for created or changed files.");
+        // CancellationToken.None: the work outlives this notification.
+        FireAndForgetExtensions.FireAndForget(
+            () => _csharpDiscoveryService.RefreshClosedFilesAsync(filePaths, CancellationToken.None),
+            _logger, nameof(RefreshChangedSources));
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

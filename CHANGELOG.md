@@ -39,6 +39,7 @@ an entry.
 
 ### Fixed
 
+- **All IDEs:** Step definitions and hooks in `.cs` files that change while they are not open in the editor, for example when you switch branches or pull, are now updated straight away, instead of keeping the old version until a build. (#1610 by @clrudolphi)
 - **All IDEs:** A change to `reqnroll.json`, for example to its `bindingAssemblies`, now updates the step definitions and hooks without a build. In Visual Studio the change is now noticed while the solution is open; before, it waited for the next build. (#1613 by @clrudolphi)
 - **Visual Studio:** Step definitions and hooks from a `.cs` file deleted outside Visual Studio (a branch switch, `git rm`) are now dropped while the solution is open, instead of staying until the next build or reload. (#1609 by @clrudolphi)
 - **Visual Studio, Rider:** Step-definition and hook files added to a project while the solution is open (for example by switching or checking out a branch) are now picked up straight away, instead of their steps showing as undefined until each file is opened or the project is built. (#1611 by @clrudolphi)

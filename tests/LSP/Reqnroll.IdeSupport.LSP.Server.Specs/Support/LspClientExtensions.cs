@@ -333,10 +333,17 @@ public static class LspClientExtensions
     /// <paramref name="uri"/>, as a client does when a watched file is saved.
     /// </summary>
     public static void NotifyFileChanged(this ILanguageClient client, DocumentUri uri)
+        => client.NotifyFilesChanged(uri);
+
+    /// <summary>
+    /// Sends one <c>workspace/didChangeWatchedFiles</c> notification with a Changed event for each of
+    /// <paramref name="uris"/>, as a client does after a branch switch.
+    /// </summary>
+    public static void NotifyFilesChanged(this ILanguageClient client, params DocumentUri[] uris)
         => client.SendNotification(LspStandardMethodNames.WorkspaceDidChangeWatchedFiles, new DidChangeWatchedFilesParams
         {
             Changes = new Container<FileEvent>(
-                new FileEvent { Uri = uri, Type = FileChangeType.Changed })
+                uris.Select(uri => new FileEvent { Uri = uri, Type = FileChangeType.Changed }))
         });
 
     /// <summary>

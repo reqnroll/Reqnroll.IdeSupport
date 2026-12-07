@@ -124,3 +124,54 @@ Scenario: Removing a feature file via a project files delta does not disturb oth
 		| path         | role    |
 		| Extra.feature | Feature |
 	Then the feature step "I press add" is reported as bound
+
+Scenario: A binding file removed and later restored with other content is discovered again
+	Given the file "Steps.cs" exists on disk with
+		"""
+		using Reqnroll;
+		namespace Sample
+		{
+			[Binding]
+			public class Steps
+			{
+				[When("I press add")]
+				public void WhenIPressAdd() { }
+			}
+		}
+		"""
+	When the project is announced with output assembly "Sample.dll" for "Calculator.feature"
+	And the project files baseline is announced for "Sample.csproj" with
+		| path               | role    |
+		| Steps.cs           | Binding |
+		| Calculator.feature | Feature |
+	And the feature file "Calculator.feature" is opened with
+		"""
+		Feature: Calculator
+
+		Scenario: Add
+			When I press add
+			When I press multiply
+		"""
+	Then the feature step "I press multiply" is reported as unbound
+	And the feature step "I press add" is reported as bound
+	When the project files delta removes files for "Sample.csproj" with
+		| path     | role    |
+		| Steps.cs | Binding |
+	Then the feature step "I press add" is reported as unbound
+	When the file "Steps.cs" exists on disk with
+		"""
+		using Reqnroll;
+		namespace Sample
+		{
+			[Binding]
+			public class Steps
+			{
+				[When("I press multiply")]
+				public void WhenIPressMultiply() { }
+			}
+		}
+		"""
+	And the project files delta adds files for "Sample.csproj" with
+		| path     | role    |
+		| Steps.cs | Binding |
+	Then the feature step "I press multiply" is reported as bound
