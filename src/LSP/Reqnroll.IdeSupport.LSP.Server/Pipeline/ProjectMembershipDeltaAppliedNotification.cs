@@ -12,10 +12,12 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// <remarks>
 /// <para>
 /// Published only by <see cref="Workspace.MembershipIndex"/>, once per applied delta, after the index has
-/// been updated. <see cref="RemovedBindingPaths"/> lists the binding-role <c>.cs</c> files the delta removed
-/// (empty when it removed none). The binding registry has not been touched yet: the handler that purges
-/// those files' bindings does so itself, and then reconciles the project's feature files, in that order
-/// within one handler, so no ordering between notifications is relied on.
+/// been updated. <see cref="AddedBindingPaths"/> and <see cref="RemovedBindingPaths"/> list the binding-role
+/// <c>.cs</c> files the delta added and removed; each is empty when there are none, and a path the delta names
+/// more than once appears only according to its last entry. The binding registry has not been touched yet:
+/// the handler that discovers the added files' bindings and purges the removed ones does so itself, and then
+/// reconciles the project's feature files, in that order within one handler, so no ordering between
+/// notifications is relied on.
 /// </para>
 /// <para>
 /// Visual Studio never sends <c>workspace/didChangeWatchedFiles</c> for a binding-file deletion, so this is
@@ -23,9 +25,15 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// </para>
 /// <para>
 /// <b>Consumers must be idempotent:</b> handling the same notification twice leaves the same observable
-/// state as handling it once. Purging an already-purged file's bindings is a no-op.
+/// state as handling it once. Discovering a file again replaces its own bindings, and purging an
+/// already-purged file's bindings is a no-op.
 /// </para>
 /// </remarks>
-public sealed record ProjectMembershipDeltaAppliedNotification(
-    LspReqnrollProject Project,
-    IReadOnlyCollection<string> RemovedBindingPaths) : INotification;
+public sealed record ProjectMembershipDeltaAppliedNotification(LspReqnrollProject Project) : INotification
+{
+    /// <summary>The binding-role files the delta added to the project.</summary>
+    public IReadOnlyCollection<string> AddedBindingPaths { get; init; } = [];
+
+    /// <summary>The binding-role files the delta removed from the project.</summary>
+    public IReadOnlyCollection<string> RemovedBindingPaths { get; init; } = [];
+}

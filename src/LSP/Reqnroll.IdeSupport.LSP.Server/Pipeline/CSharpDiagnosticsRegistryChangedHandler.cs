@@ -8,7 +8,7 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// <summary>
 /// Handles the binding-registry-change events and membership baselines and deltas by re-pushing binding-validation
 /// diagnostics for every currently-open <c>.cs</c> file owned by the affected
-/// project. This is the sole trigger for <c>.cs</c> diagnostics — see
+/// project. This is the main trigger for <c>.cs</c> diagnostics — see
 /// <see cref="ICSharpDiagnosticsPublisher"/>'s remarks for the two cases folded into this one
 /// republish: a live doc-sync edit (including one that changes only a binding's validity, not
 /// its expression or scope/order) and a registry change that didn't originate from this file's
@@ -27,10 +27,11 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// Deliberately undiscriminating across the event types rather than implementing each
 /// separately: this handler wants "anything about the registry or a file's owner changed", not the
 /// finer distinctions the separate events exist to expose to other consumers. A membership delta is
-/// included because it can re-attribute an open <c>.cs</c> file to a different project. A delta that
-/// removes binding files purges them without a registry-change event, and this handler may run before
-/// that purge. That is safe: a file's diagnostics come only from the bindings declared in that file,
-/// so purging a removed file cannot change any other file's diagnostics. Handling is idempotent by
+/// included because it can re-attribute an open <c>.cs</c> file to a different project. A delta's
+/// binding files are discovered or purged without a registry-change event, and this handler may run
+/// before that. A file's diagnostics come only from the bindings declared in that file, so a purge
+/// cannot change another file's diagnostics, and <see cref="BindingRegistryChangedHandler"/> publishes
+/// those of an added file that is open once it has discovered it. Handling is idempotent by
 /// construction.
 /// </para>
 /// </remarks>
