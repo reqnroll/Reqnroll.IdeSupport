@@ -113,6 +113,69 @@ public class ConnectorDiscoveryServiceTests : IDisposable
 
     private ConnectorDiscoveryService CreateSut() => new(_logger, _factory, new FileSystemForIDE());
 
+    // ── reqnroll.json is a discovery input ────────────────────────
+
+    private string ConfigPath => Path.Combine(_projectFolder, "reqnroll.json");
+
+    private const string ConfigWithLibrary = """{ "bindingAssemblies": [ { "assembly": "BindingLib" } ] }""";
+
+    /// <summary>Runs discovery once, applies <paramref name="change"/>, and returns the status of a second run.</summary>
+    private ConnectorDiscoveryStatus StatusAfter(Action change)
+    {
+        GivenConnectorReturns(SuccessfulResult());
+        var sut = CreateSut();
+        var scope = MakeScope(_assemblyPath);
+        var (registry, hash) = sut.RunDiscovery(scope, ProjectBindingRegistry.Invalid, string.Empty, CancellationToken.None);
+
+        change();
+
+        return sut.RunDiscovery(scope, registry, hash, CancellationToken.None).Status;
+    }
+
+    [Fact]
+    public void RunDiscovery_runs_again_when_reqnroll_json_has_new_content_and_the_assembly_is_unchanged()
+    {
+        File.WriteAllText(ConfigPath, ConfigWithLibrary);
+        var written = File.GetLastWriteTimeUtc(ConfigPath);
+
+        var status = StatusAfter(() =>
+        {
+            // The same timestamp, so only the content tells the two apart.
+            File.WriteAllText(ConfigPath, "{ }");
+            File.SetLastWriteTimeUtc(ConfigPath, written);
+        });
+
+        status.Should().Be(ConnectorDiscoveryStatus.Discovered);
+    }
+
+    [Fact]
+    public void RunDiscovery_runs_again_when_reqnroll_json_is_created()
+        => StatusAfter(() => File.WriteAllText(ConfigPath, ConfigWithLibrary))
+            .Should().Be(ConnectorDiscoveryStatus.Discovered);
+
+    [Fact]
+    public void RunDiscovery_runs_again_when_reqnroll_json_is_deleted()
+    {
+        File.WriteAllText(ConfigPath, ConfigWithLibrary);
+
+        StatusAfter(() => File.Delete(ConfigPath)).Should().Be(ConnectorDiscoveryStatus.Discovered);
+    }
+
+    [Fact]
+    public void RunDiscovery_is_unchanged_when_reqnroll_json_is_rewritten_with_the_same_content()
+    {
+        // A repeated change notice, or a branch switched away from and back to.
+        File.WriteAllText(ConfigPath, ConfigWithLibrary);
+
+        var status = StatusAfter(() =>
+        {
+            File.WriteAllText(ConfigPath, ConfigWithLibrary);
+            File.SetLastWriteTimeUtc(ConfigPath, DateTime.UtcNow.AddMinutes(1));
+        });
+
+        status.Should().Be(ConnectorDiscoveryStatus.Unchanged);
+    }
+
     // ── Connector telemetry whitelist ─────────────────────────────
 
     [Fact]

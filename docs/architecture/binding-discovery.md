@@ -70,6 +70,13 @@ sequenceDiagram
 An initial discovery run is also triggered on `reqnroll/projectLoaded`. Visual Studio does not rely on file watching
 for builds: its client hooks `DTE.Events.BuildEvents.OnBuildDone` directly.
 
+A change to a configuration file needs no build. `reqnroll.json` goes to the Connector, and its `bindingAssemblies`
+decide which assemblies are searched. On a `workspace/didChangeWatchedFiles` event for a configuration file,
+`WatchedFilesHandler` asks for discovery whether or not the IDE's own view of the configuration changed, and the
+last-good hash decides whether the Connector runs. So a repeated notice, or a branch switched away from and back to,
+costs nothing. The server does not watch files itself: VS Code and Rider act on its watcher registration, and the
+Visual Studio extension [watches the files itself](client-visualstudio.md).
+
 ## 4. Glossary
 
 | Term | Meaning here |
@@ -79,7 +86,7 @@ for builds: its client hooks `DTE.Events.BuildEvents.OnBuildDone` directly.
 | **Roslyn patch** | A per-file replacement of bindings layered on the current registry. |
 | **Connector** | `Reqnroll.IdeSupport.LSP.Connector`: the out-of-process reflection scanner. |
 | **Discovery result** | `DiscoveryResult` (`Reqnroll.IdeSupport.LSP.Connector.Models`): the Connector's JSON output. |
-| **Last-good hash** | The assembly hash the registry was last built from; a rebuild changes it. |
+| **Last-good hash** | The hash of what the registry was last built from: the output assembly (path and last-write time) and the content of the project's `reqnroll.json`. A rebuild or an edit of that file changes it. |
 | **Scope** | A binding's `[Scope]` restriction (tag, feature title, scenario title). |
 | **Alternatives scope** | `BindingScope.Alternatives`: several scopes OR-ed. |
 | **Test project** | A Reqnroll project that owns at least one feature file, as opposed to a bindings library. |

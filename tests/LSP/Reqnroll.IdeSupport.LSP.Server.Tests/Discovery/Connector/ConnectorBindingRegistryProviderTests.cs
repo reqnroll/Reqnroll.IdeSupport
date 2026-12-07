@@ -228,6 +228,49 @@ public class ConnectorBindingRegistryProviderTests : IDisposable
     }
 
     [Fact]
+    public async Task TriggerRefresh_after_reqnroll_json_changed_while_a_run_is_in_flight_restarts_discovery()
+    {
+        GivenBuiltAssembly(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var configPath = Path.Combine(_project.ProjectFolder, "reqnroll.json");
+        File.WriteAllText(configPath, """{ "bindingAssemblies": [ { "assembly": "BindingLib" } ] }""");
+        var release = new ManualResetEventSlim();
+        var started = new TaskCompletionSource();
+        var restarted = new TaskCompletionSource();
+        var calls = 0;
+        _discovery.RunDiscovery(Arg.Any<IProjectScope>(), Arg.Any<ProjectBindingRegistry>(),
+                Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    started.TrySetResult();
+                    release.Wait(10000);
+                }
+                else
+                {
+                    restarted.TrySetResult();
+                }
+
+                return ConnectorDiscoveryOutcome.Unchanged(ProjectBindingRegistry.Invalid, string.Empty);
+            });
+
+        var sut = CreateSut();
+        sut.TriggerRefresh();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        File.WriteAllText(configPath, "{ }");
+        sut.TriggerRefresh(); // the running discovery read the old configuration
+
+        try
+        {
+            await restarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            release.Set();
+        }
+    }
+
+    [Fact]
     public async Task TriggerRefresh_after_the_previous_run_finished_starts_a_new_run_for_the_same_assembly()
     {
         GivenBuiltAssembly(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));

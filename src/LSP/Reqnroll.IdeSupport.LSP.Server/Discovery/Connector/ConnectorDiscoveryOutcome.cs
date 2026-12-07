@@ -29,16 +29,16 @@ public enum ConnectorDiscoveryStatus
 
 /// <summary>
 /// The result of one <see cref="IConnectorDiscoveryService.RunDiscovery"/> call: its
-/// <see cref="Status"/> plus the registry and assembly hash the caller should hold afterwards.
+/// <see cref="Status"/> plus the registry and input hash the caller should hold afterwards.
 /// </summary>
 /// <remarks>
 /// Every status except <see cref="ConnectorDiscoveryStatus.Discovered"/> carries the caller's own
-/// last-good registry and hash back unchanged, so the hash alone cannot tell an unchanged assembly
+/// last-good registry and hash back unchanged, so the hash alone cannot tell unchanged inputs
 /// from a failed or skipped run; <see cref="Status"/> does.
 /// </remarks>
 /// <param name="Status">How the run ended.</param>
 /// <param name="Registry">The new registry when discovered; otherwise the caller's last-good registry.</param>
-/// <param name="Hash">The new assembly hash when discovered; otherwise the caller's last hash.</param>
+/// <param name="Hash">The new input hash when discovered; otherwise the caller's last hash.</param>
 /// <param name="FailureReason">
 /// For <see cref="ConnectorDiscoveryStatus.Failed"/>: the connector's error message, or the message
 /// of the exception it threw; otherwise <see langword="null"/>.
@@ -46,11 +46,11 @@ public enum ConnectorDiscoveryStatus
 public sealed record ConnectorDiscoveryOutcome(
     ConnectorDiscoveryStatus Status, ProjectBindingRegistry Registry, string Hash, string? FailureReason = null)
 {
-    /// <summary>A new registry for a changed assembly.</summary>
+    /// <summary>A new registry for changed inputs.</summary>
     public static ConnectorDiscoveryOutcome Discovered(ProjectBindingRegistry registry, string hash) =>
         new(ConnectorDiscoveryStatus.Discovered, registry, hash);
 
-    /// <summary>The assembly is unchanged; the last-good state is kept.</summary>
+    /// <summary>The assembly and <c>reqnroll.json</c> are unchanged; the last-good state is kept.</summary>
     public static ConnectorDiscoveryOutcome Unchanged(ProjectBindingRegistry lastGood, string lastHash) =>
         new(ConnectorDiscoveryStatus.Unchanged, lastGood, lastHash);
 

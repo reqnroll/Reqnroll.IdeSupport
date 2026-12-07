@@ -329,6 +329,17 @@ public static class LspClientExtensions
         });
 
     /// <summary>
+    /// Sends a <c>workspace/didChangeWatchedFiles</c> notification with a single Changed event for
+    /// <paramref name="uri"/>, as a client does when a watched file is saved.
+    /// </summary>
+    public static void NotifyFileChanged(this ILanguageClient client, DocumentUri uri)
+        => client.SendNotification(LspStandardMethodNames.WorkspaceDidChangeWatchedFiles, new DidChangeWatchedFilesParams
+        {
+            Changes = new Container<FileEvent>(
+                new FileEvent { Uri = uri, Type = FileChangeType.Changed })
+        });
+
+    /// <summary>
     /// Sends a <c>reqnroll/findUnusedStepDefinitions</c> request (F15 — Find Unused).
     /// Returns binding expressions with zero matching feature steps across the workspace.
     /// </summary>

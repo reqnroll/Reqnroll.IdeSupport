@@ -27,7 +27,7 @@ public interface IConnectorDiscoveryService
     /// <see cref="ConnectorDiscoveryStatus.Discovered"/> with a new <see cref="ProjectBindingRegistry"/>
     /// and its content hash when discovery succeeds. Otherwise <paramref name="lastGood"/> and
     /// <paramref name="lastHash"/> unchanged, with a status saying why:
-    /// <see cref="ConnectorDiscoveryStatus.Unchanged"/> (assembly hash match),
+    /// <see cref="ConnectorDiscoveryStatus.Unchanged"/> (input hash match),
     /// <see cref="ConnectorDiscoveryStatus.Failed"/> (the connector threw or reported failure) or
     /// <see cref="ConnectorDiscoveryStatus.Skipped"/> (no output assembly) or
     /// <see cref="ConnectorDiscoveryStatus.NotReqnrollProject"/> (not a Reqnroll test project).

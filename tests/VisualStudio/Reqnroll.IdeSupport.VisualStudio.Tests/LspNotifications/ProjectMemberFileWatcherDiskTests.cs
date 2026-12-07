@@ -134,6 +134,37 @@ public class ProjectMemberFileWatcherDiskTests : IDisposable
         File.WriteAllText(linked, "content");
     }
 
+    private WatchedFileChange NextWatchedChange()
+    {
+        _reports.TryTake(out var report, Timeout).Should().BeTrue("a configuration file change was expected");
+        report!.Files.Should().BeEmpty();
+        return report.WatchedFiles.Should().ContainSingle().Which;
+    }
+
+    [Fact]
+    public void A_configuration_file_created_edited_and_deleted_on_disk_is_reported()
+    {
+        var steps = Write("Specs", "Steps.cs");
+        Load(steps);
+        var config = Path.Combine(_root, "Specs", "reqnroll.json");
+
+        File.WriteAllText(config, "{}");
+        NextWatchedChange().Should().Be(new WatchedFileChange(config, WatchedFileChangeType.Created));
+
+        // An in-place edit raises no create, delete or rename event.
+        File.WriteAllText(config, "{ \"bindingAssemblies\": [] }");
+        NextWatchedChange().Should().Be(new WatchedFileChange(config, WatchedFileChangeType.Changed));
+
+        File.Delete(config);
+        NextWatchedChange().Should().Be(new WatchedFileChange(config, WatchedFileChangeType.Deleted));
+    }
+
+    [Theory]
+    [InlineData(@"http://localhost/WebSite/reqnroll.json")]
+    [InlineData(@"C:\repo\a|b\reqnroll.json")]
+    public void A_path_that_is_not_a_file_system_path_has_no_stamp(string path)
+        => new PhysicalMemberFileSystem().GetFileStamp(path).Should().BeNull();
+
     [Fact]
     public void A_large_batch_of_deletions_is_reported_completely()
     {

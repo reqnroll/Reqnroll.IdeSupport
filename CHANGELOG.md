@@ -39,6 +39,7 @@ an entry.
 
 ### Fixed
 
+- **All IDEs:** A change to `reqnroll.json`, for example to its `bindingAssemblies`, now updates the step definitions and hooks without a build. In Visual Studio the change is now noticed while the solution is open; before, it waited for the next build. (#1613 by @clrudolphi)
 - **Visual Studio:** Step definitions and hooks from a `.cs` file deleted outside Visual Studio (a branch switch, `git rm`) are now dropped while the solution is open, instead of staying until the next build or reload. (#1609 by @clrudolphi)
 - **Visual Studio:** Rename Step no longer deletes `$0` from steps: `the price should be $0.0` used to become `the price must be .0`, and `$0` disappeared entirely, leaving the step unbound. The same applies to Comment/Uncomment, the "Define step(s)" quick fix and table formatting while typing. (#1587 by @clrudolphi)
 - **Visual Studio:** In Visual Studio 2022, the CodeLens line above scenarios in `.feature` files shows its Run and hook lenses instead of staying blank, and test runs started from Test Explorer report their results to the editor. (#648 by @clrudolphi)

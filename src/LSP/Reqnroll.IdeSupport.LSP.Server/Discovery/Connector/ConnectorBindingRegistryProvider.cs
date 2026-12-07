@@ -70,9 +70,10 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
     private readonly object _cts_lock = new();
     private CancellationTokenSource? _cts;
 
-    // The assembly stamp (path + last-write time) the in-flight run was scheduled for, and that
-    // run's token; null when no run is pending or running. Guarded by _cts_lock. Lets TriggerRefresh
-    // recognise a no-change re-send (same assembly, run not finished) and not restart discovery.
+    // The discovery inputs (ConnectorDiscoveryService.ComputeHash) the in-flight run was scheduled
+    // for, and that run's token; null when no run is pending or running. Guarded by _cts_lock. Lets
+    // TriggerRefresh recognise a no-change re-send (same inputs, run not finished) and not restart
+    // discovery.
     private string? _inFlightStamp;
     private CancellationToken _inFlightToken;
     private readonly IFileSystemForIDE _fileSystem;
@@ -187,15 +188,16 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
     /// the new run starts after <c>500 ms</c> to absorb rapid successive triggers (e.g.
     /// several output files being written by a build).
     /// <para>
-    /// A trigger is skipped when a run for the very same output assembly (same path and
-    /// last-write time) is still pending or running: the in-flight run will already see exactly what
-    /// this trigger would, so restarting it would only throw its work away (and the connector process
-    /// it launched cannot be cancelled). A rebuilt assembly has a new stamp and always restarts.
+    /// A trigger is skipped when a run for the very same inputs (output assembly path and last-write
+    /// time, and <c>reqnroll.json</c> content) is still pending or running: the in-flight run will
+    /// already see exactly what this trigger would, so restarting it would only throw its work away
+    /// (and the connector process it launched cannot be cancelled). A rebuilt assembly or an edited
+    /// <c>reqnroll.json</c> has a new stamp and always restarts.
     /// </para>
     /// </summary>
     public void TriggerRefresh()
     {
-        var stamp = TryGetAssemblyStamp();
+        var stamp = TryGetInputStamp();
 
         CancellationTokenSource? oldCts;
         var newCts = new CancellationTokenSource();
@@ -212,7 +214,7 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
             if (stamp != null && stamp == _inFlightStamp)
             {
                 _logger.LogVerbose(
-                    $"[{_project.ProjectName}] Discovery already in flight for the same assembly; " +
+                    $"[{_project.ProjectName}] Discovery already in flight for the same inputs; " +
                     "ignoring duplicate trigger.");
                 newCts.Dispose();
                 return;
@@ -257,9 +259,9 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
     /// instant feedback as the user edits a step-definition file, without waiting for a build.
     /// The patch is layered on top of <see cref="Current"/> and intentionally does <b>not</b>
     /// advance the connector's last-good hash, so the next successful connector run (after a real
-    /// build, whose assembly hash differs) replaces the whole registry with the authoritative
-    /// post-build result. If no build has happened, the connector run is a hash-match no-op and
-    /// the Roslyn patch survives.
+    /// build or a <c>reqnroll.json</c> edit, whose input hash differs) replaces the whole registry
+    /// with the connector's result. If neither has happened, the connector run is a hash-match no-op
+    /// and the Roslyn patch survives.
     /// </remarks>
     public async Task ApplyRoslynFileUpdateAsync(CSharpStepDefinitionFile file, bool notify = true)
     {
@@ -435,17 +437,17 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
     }
 
     /// <summary>
-    /// The current output assembly's path and last-write time, or null when it does not exist (or
+    /// The current discovery inputs, or null when the output assembly does not exist (or the inputs
     /// cannot be read), in which case nothing is deduplicated.
     /// </summary>
-    private string? TryGetAssemblyStamp()
+    private string? TryGetInputStamp()
     {
         try
         {
             var path = _project.OutputAssemblyPath;
             if (string.IsNullOrEmpty(path) || !_fileSystem.File.Exists(path))
                 return null;
-            return $"{path}@{_fileSystem.File.GetLastWriteTimeUtc(path).Ticks}";
+            return ConnectorDiscoveryService.ComputeHash(_fileSystem, _project);
         }
         catch
         {
@@ -453,7 +455,7 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
         }
     }
 
-    // Marks the run owning ct as finished so the next trigger for the same assembly may start one
+    // Marks the run owning ct as finished so the next trigger for the same inputs may start one
     // (e.g. after a failed run). A superseded run must not clear its successor's stamp.
     private void ClearInFlight(CancellationToken ct)
     {
@@ -499,7 +501,7 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
             ct.ThrowIfCancellationRequested();
 
             // The connector has finished: from here the run's outcome (a swapped registry and
-            // advanced hash, or a hash match) answers any further trigger for this assembly, so it
+            // advanced hash, or a hash match) answers any further trigger for these inputs, so it
             // is no longer "in flight" -- and clearing it before the registry-changed event below
             // means a trigger raised in response to that event is never mistaken for a duplicate.
             // The Discovered case clears again after committing, so a trigger can't slip in between
@@ -549,7 +551,7 @@ public sealed class ConnectorBindingRegistryProvider : IBindingRegistryProvider,
 
             var (newRegistry, newHash) = outcome;
 
-            // Skip the swap if nothing changed (an unchanged assembly; RunDiscovery returned lastGood).
+            // Skip the swap if nothing changed (unchanged inputs; RunDiscovery returned lastGood).
             if (outcome.Status == ConnectorDiscoveryStatus.Unchanged)
             {
                 // Lightweight telemetry: connector hash-noop rate (membership index / telemetry
