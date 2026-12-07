@@ -8,7 +8,7 @@ import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
 plugins {
-    kotlin("jvm") version "2.4.21"
+    kotlin("jvm") version "2.5.0"
     id("org.jetbrains.intellij.platform") version "2.20.1"
     // Only for markdownToHTML, which turns the release notes into the HTML plugin.xml's change notes need.
     id("org.jetbrains.changelog") version "2.5.0"
