@@ -457,9 +457,13 @@ internal sealed class ProjectMemberFileWatcher : IDisposable
 
                 if (file.Role is { } role)
                 {
-                    // Membership only: whether the file is there.
-                    projectChanges.Members.Add(new MemberFileChange(
-                        file.Path, role, exists ? MemberFileChangeKind.Restored : MemberFileChangeKind.Removed));
+                    // A membership change is only about whether the file is there: new content must
+                    // not reach the server as an added file.
+                    if (existenceChanged)
+                    {
+                        projectChanges.Members.Add(new MemberFileChange(
+                            file.Path, role, exists ? MemberFileChangeKind.Restored : MemberFileChangeKind.Removed));
+                    }
                 }
                 else
                 {
