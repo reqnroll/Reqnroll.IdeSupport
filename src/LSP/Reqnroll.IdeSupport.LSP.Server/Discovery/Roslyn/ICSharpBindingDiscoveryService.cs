@@ -46,6 +46,31 @@ public interface ICSharpBindingDiscoveryService
     Task RemoveFileAsync(DocumentUri uri, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Discovers the bindings declared in each of <paramref name="filePaths"/> into
+    /// <paramref name="owner"/>'s registry and into every project that consumes them (see
+    /// <see cref="BindingSourceConsumers"/>), without raising any registry-change event. The text
+    /// of an open buffer is used in preference to the file on disk; a file that is not open and
+    /// not on disk is skipped. Used for binding files a <c>reqnroll/projectFiles</c> delta added.
+    /// </summary>
+    /// <param name="owner">The project the files joined.</param>
+    /// <param name="filePaths">The added files.</param>
+    /// <param name="removedFilePaths">
+    /// The files the same delta removed. Their bindings help to find the consumers of
+    /// <paramref name="owner"/>, so call this before they are purged.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the remaining files.</param>
+    /// <returns>
+    /// The consuming projects (other than <paramref name="owner"/>) that were updated, each once.
+    /// The caller reconciles <paramref name="owner"/> and these projects once all files are done.
+    /// </returns>
+    /// <remarks>
+    /// A failure on one file or project is logged and the remaining work continues.
+    /// </remarks>
+    Task<IReadOnlyList<LspReqnrollProject>> AddFilesToProjectAsync(
+        LspReqnrollProject owner, IReadOnlyCollection<string> filePaths,
+        IReadOnlyCollection<string> removedFilePaths, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Removes the bindings declared in each of <paramref name="filePaths"/> from
     /// <paramref name="owner"/>'s registry and from every project that consumes them (see
     /// <see cref="BindingSourceConsumers"/>), without raising any registry-change event. Used

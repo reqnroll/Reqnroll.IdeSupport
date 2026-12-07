@@ -41,6 +41,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
     private readonly IIdeSupportLogger              _logger        = Substitute.For<IIdeSupportLogger>();
     private readonly IFileSystemForIDE            _fileSystem    = new FileSystemForIDE();
     private readonly IDocumentGenerations         _documentGenerations = new DocumentGenerations();
+    private readonly ICSharpDiagnosticsPublisher  _diagnosticsPublisher = Substitute.For<ICSharpDiagnosticsPublisher>();
 
     private readonly IIdeSupportLogger _ideLogger = Substitute.For<IIdeSupportLogger>();
     private readonly LspIdeScope     _ideScope;
@@ -71,7 +72,12 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         // ParseAsync: NSubstitute returns Task.FromResult(null) by default — that is fine
         // since the handler discards the return value.
 
-        // Default: a binding-file purge affects no consuming project.
+        // Default: neither discovering added files nor purging removed ones affects a consuming project.
+        _csharpDiscovery
+            .AddFilesToProjectAsync(
+                Arg.Any<LspReqnrollProject>(), Arg.Any<IReadOnlyCollection<string>>(),
+                Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<LspReqnrollProject>>([]));
         _csharpDiscovery
             .RemoveFilesFromProjectAsync(
                 Arg.Any<LspReqnrollProject>(), Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
@@ -94,7 +100,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             new ProjectFeatureFileReconciler(
                 _bufferService, _taggerService, _scopeManager, _languageServer, clientIde, _reparser,
                 _rescanDebouncer, _parseCoordinator, _logger, _fileSystem, _documentGenerations),
-            _logger, _fileSystem);
+            _logger, _fileSystem, _diagnosticsPublisher);
 
     // ── Closed-file scanning — index-driven (baseline received) ───────────────
 
@@ -705,7 +711,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         _scopeManager.GetIndexedFeatureFiles(_project).Returns(Array.Empty<string>());
 
         await CreateSut().Handle(
-            new ProjectMembershipDeltaAppliedNotification(_project, new[] { deletedPath }),
+            new ProjectMembershipDeltaAppliedNotification(_project) { RemovedBindingPaths = new[] { deletedPath } },
             CancellationToken.None);
 
         await _csharpDiscovery.Received(1).RemoveFilesFromProjectAsync(
@@ -720,7 +726,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         // Every applied delta is published, most of them without removed binding files, so an
         // empty RemovedBindingPaths must purge nothing.
         var act = async () => await CreateSut().Handle(
-            new ProjectMembershipDeltaAppliedNotification(_project, Array.Empty<string>()),
+            new ProjectMembershipDeltaAppliedNotification(_project),
             CancellationToken.None);
 
         await act.Should().NotThrowAsync();
@@ -740,7 +746,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         _scopeManager.GetIndexedFeatureFiles(_project).Returns(Array.Empty<string>());
 
         await CreateSut().Handle(
-            new ProjectMembershipDeltaAppliedNotification(_project, paths),
+            new ProjectMembershipDeltaAppliedNotification(_project) { RemovedBindingPaths = paths },
             CancellationToken.None);
         await _parseCoordinator.WaitForReadyAsync(openUri, CancellationToken.None);
 
@@ -767,7 +773,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             .Returns(new[] { consumer });
 
         await CreateSut().Handle(
-            new ProjectMembershipDeltaAppliedNotification(_project, new[] { deletedPath }),
+            new ProjectMembershipDeltaAppliedNotification(_project) { RemovedBindingPaths = new[] { deletedPath } },
             CancellationToken.None);
         await _parseCoordinator.WaitForReadyAsync(consumerUri, CancellationToken.None);
 
@@ -798,7 +804,7 @@ public class BindingRegistryChangedHandlerTests : IDisposable
             .Returns(_ => { purgedBeforeReparse = purged; return Task.CompletedTask; });
 
         await CreateSut().Handle(
-            new ProjectMembershipDeltaAppliedNotification(_project, new[] { deletedPath }),
+            new ProjectMembershipDeltaAppliedNotification(_project) { RemovedBindingPaths = new[] { deletedPath } },
             CancellationToken.None);
         await _parseCoordinator.WaitForReadyAsync(openUri, CancellationToken.None);
 
@@ -818,11 +824,101 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         _scopeManager.GetIndexedFeatureFiles(_project).Returns(Array.Empty<string>());
 
         await CreateSut().Handle(
-            new ProjectMembershipDeltaAppliedNotification(_project, Array.Empty<string>()),
+            new ProjectMembershipDeltaAppliedNotification(_project),
             CancellationToken.None);
         await _parseCoordinator.WaitForReadyAsync(openUri, CancellationToken.None);
 
         await _reparser.Received(1).ReparseIfOpenAsync(openUri, Arg.Any<CancellationToken>());
+    }
+
+    // ── Added-binding-file discovery ──────────────────────────────
+
+    [Fact]
+    public async Task Delta_adding_binding_files_discovers_them_in_one_call_before_reparsing_once()
+    {
+        var added   = new[] { "Steps.cs", "Hooks.cs" }.Select(f => Path.Combine(_projectFolder, f)).ToArray();
+        var openUri = OpenFeatureFileOwnedBy(_project, Path.Combine(_projectFolder, "Open.feature"));
+
+        var discovered = false;
+        var discoveredBeforeReparse = false;
+        _csharpDiscovery
+            .AddFilesToProjectAsync(_project, Arg.Any<IReadOnlyCollection<string>>(),
+                Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => { discovered = true; return Task.FromResult<IReadOnlyList<LspReqnrollProject>>([]); });
+        _reparser
+            .ReparseIfOpenAsync(openUri, Arg.Any<CancellationToken>())
+            .Returns(_ => { discoveredBeforeReparse = discovered; return Task.CompletedTask; });
+
+        await CreateSut().Handle(
+            new ProjectMembershipDeltaAppliedNotification(_project) { AddedBindingPaths = added },
+            CancellationToken.None);
+        await _parseCoordinator.WaitForReadyAsync(openUri, CancellationToken.None);
+
+        await _csharpDiscovery.Received(1).AddFilesToProjectAsync(
+            _project,
+            Arg.Is<IReadOnlyCollection<string>>(paths => paths.SequenceEqual(added)),
+            Arg.Is<IReadOnlyCollection<string>>(paths => paths.Count == 0),
+            Arg.Any<CancellationToken>());
+        await _reparser.Received(1).ReparseIfOpenAsync(openUri, Arg.Any<CancellationToken>());
+        discoveredBeforeReparse.Should().BeTrue();
+        _rescanDebouncer.Received(1).ScheduleRescan(_project, Arg.Any<Func<CancellationToken, Task>>());
+    }
+
+    [Fact]
+    public async Task Delta_adding_and_removing_binding_files_discovers_first_and_reconciles_each_consumer_once()
+    {
+        // A rename: the removed file's bindings still show who consumes the project while the new
+        // file is discovered, and a consumer affected by both is reconciled once.
+        var added    = new[] { Path.Combine(_projectFolder, "NewSteps.cs") };
+        var removed  = new[] { Path.Combine(_projectFolder, "OldSteps.cs") };
+        var consumer = DiscoveryTestSupport.MakeProject(_ideScope, _externalFolder);
+        var calls    = new List<string>();
+        _csharpDiscovery
+            .AddFilesToProjectAsync(_project, Arg.Any<IReadOnlyCollection<string>>(),
+                Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => { calls.Add("add"); return Task.FromResult<IReadOnlyList<LspReqnrollProject>>([consumer]); });
+        _csharpDiscovery
+            .RemoveFilesFromProjectAsync(_project, Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => { calls.Add("remove"); return Task.FromResult<IReadOnlyList<LspReqnrollProject>>([consumer]); });
+
+        await CreateSut().Handle(
+            new ProjectMembershipDeltaAppliedNotification(_project)
+            {
+                AddedBindingPaths = added,
+                RemovedBindingPaths = removed
+            },
+            CancellationToken.None);
+
+        calls.Should().Equal("add", "remove");
+        await _csharpDiscovery.Received(1).AddFilesToProjectAsync(
+            _project, Arg.Any<IReadOnlyCollection<string>>(),
+            Arg.Is<IReadOnlyCollection<string>>(paths => paths.SequenceEqual(removed)),
+            Arg.Any<CancellationToken>());
+        _rescanDebouncer.Received(1).ScheduleRescan(_project, Arg.Any<Func<CancellationToken, Task>>());
+        _rescanDebouncer.Received(1).ScheduleRescan(consumer, Arg.Any<Func<CancellationToken, Task>>());
+        consumer.Dispose();
+    }
+
+    [Fact]
+    public async Task Delta_adding_an_open_binding_file_publishes_its_diagnostics_after_discovery()
+    {
+        var addedPath = Path.Combine(_projectFolder, "Steps.cs");
+        var addedUri  = DocumentUri.FromFileSystemPath(addedPath);
+        var otherUri  = DocumentUri.FromFileSystemPath(Path.Combine(_projectFolder, "Other.cs"));
+        _csharpFileTextCache.Update(addedUri, "// open");
+        _csharpFileTextCache.Update(otherUri, "// open, not part of the delta");
+
+        await CreateSut().Handle(
+            new ProjectMembershipDeltaAppliedNotification(_project) { AddedBindingPaths = new[] { addedPath } },
+            CancellationToken.None);
+
+        Received.InOrder(() =>
+        {
+            _ = _csharpDiscovery.AddFilesToProjectAsync(_project, Arg.Any<IReadOnlyCollection<string>>(),
+                Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>());
+            _diagnosticsPublisher.Publish(addedUri, null);
+        });
+        _diagnosticsPublisher.DidNotReceive().Publish(otherUri, Arg.Any<int?>());
     }
 
     // ── Code-lens refresh signal after full replacement ──────────────────────
@@ -905,6 +1001,17 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         File.WriteAllText(assemblyPath, "fake-dll");
         File.SetLastWriteTimeUtc(assemblyPath, assemblyWriteUtc);
         return DiscoveryTestSupport.MakeProject(_ideScope, _projectFolder, outputAssemblyPath: assemblyPath);
+    }
+
+    /// <summary>Opens a feature buffer that the index attributes to <paramref name="project"/>.</summary>
+    private DocumentUri OpenFeatureFileOwnedBy(LspReqnrollProject project, string path)
+    {
+        var uri = DocumentUri.FromFileSystemPath(path);
+        _bufferService.All.Returns(new[] { new DocumentBuffer(uri, 1, "Feature: Open\n") });
+        _scopeManager.HasBaselineForProject(project).Returns(true);
+        _scopeManager.GetProjectsForUri(uri).Returns(new[] { project });
+        _scopeManager.GetIndexedFeatureFiles(project).Returns(Array.Empty<string>());
+        return uri;
     }
 
     /// <summary>Writes a .cs file under the project folder with a controlled last-write time.</summary>

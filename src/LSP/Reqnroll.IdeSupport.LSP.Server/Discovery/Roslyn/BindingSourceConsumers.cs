@@ -1,3 +1,5 @@
+using OmniSharp.Extensions.LanguageServer.Protocol;
+using Reqnroll.IdeSupport.Common.ProjectSystem;
 using Reqnroll.IdeSupport.LSP.Core.Bindings;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
 using Reqnroll.IdeSupport.LSP.Server.Workspace;
@@ -19,9 +21,54 @@ namespace Reqnroll.IdeSupport.LSP.Server.Discovery.Roslyn;
 /// <see cref="Registry.IProjectBindingRegistryLookup.ResolveUsageSearchScope"/> applies — so a
 /// project with its own identical-looking copy of the source (e.g. a multi-targeted sibling) is
 /// never patched with another project's file.
+/// <para>
+/// A file that has only just joined a library has no bindings in any registry yet, so
+/// <see cref="FindForLibrary"/> recognises the library's consumers by the library's other files
+/// instead.
+/// </para>
 /// </remarks>
 internal static class BindingSourceConsumers
 {
+    /// <summary>
+    /// Returns every project that consumes the bindings of <paramref name="library"/>: its current
+    /// registry reports a binding declared in a file that only <paramref name="library"/> owns, or
+    /// in one of <paramref name="removedFilePaths"/> that no project owns any more. Target-framework
+    /// siblings of <paramref name="library"/> are not consumers.
+    /// </summary>
+    /// <param name="scopeManager">Supplies the live projects and the membership index.</param>
+    /// <param name="library">The project whose consumers are wanted.</param>
+    /// <param name="removedFilePaths">
+    /// Files that have just left <paramref name="library"/>. Their bindings still show who consumed
+    /// it, as long as they have not been purged from the registries yet.
+    /// </param>
+    public static IReadOnlyList<LspReqnrollProject> FindForLibrary(
+        ILspWorkspaceScopeManager scopeManager,
+        LspReqnrollProject library,
+        IReadOnlyCollection<string> removedFilePaths)
+    {
+        var libraryFiles = scopeManager.GetBindingFilePathsForProject(library).Select(FileKey.FromPath).ToHashSet();
+        var removedFiles = removedFilePaths.Select(FileKey.FromPath).ToHashSet();
+
+        bool IsLibraryProject(LspReqnrollProject project)
+            => FileKey.FromPath(project.ProjectFullName) == FileKey.FromPath(library.ProjectFullName);
+
+        // A file another project owns too says nothing about which of them a consumer references.
+        bool IsFromLibraryOnly(string sourceFile)
+        {
+            var key = FileKey.FromPath(sourceFile);
+            var isCurrent = libraryFiles.Contains(key);
+            if (!isCurrent && !removedFiles.Contains(key))
+                return false;
+
+            var owners = scopeManager.GetProjectsForUri(DocumentUri.FromFileSystemPath(sourceFile));
+            return isCurrent ? owners.All(IsLibraryProject) : owners.Count == 0;
+        }
+
+        return scopeManager.GetAllProjects()
+            .Where(project => !IsLibraryProject(project) && GetRegistrySourceFiles(project).Any(IsFromLibraryOnly))
+            .ToList();
+    }
+
     /// <summary>
     /// Returns every project other than <paramref name="owners"/> whose current registry reports
     /// at least one binding declared in <paramref name="filePath"/>.

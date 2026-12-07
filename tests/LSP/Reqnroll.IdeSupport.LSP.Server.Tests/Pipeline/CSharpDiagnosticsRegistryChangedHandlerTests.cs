@@ -62,7 +62,7 @@ public class CSharpDiagnosticsRegistryChangedHandlerTests : IDisposable
             "Replaced" => sut.Handle(new BindingRegistryReplacedNotification(project), ct),
             "Baseline" => sut.Handle(new ProjectMembershipBaselineReceivedNotification(project), ct),
             "Patched" => sut.Handle(new BindingRegistryPatchedNotification(project), ct),
-            "DeltaApplied" => sut.Handle(new ProjectMembershipDeltaAppliedNotification(project, Array.Empty<string>()), ct),
+            "DeltaApplied" => sut.Handle(new ProjectMembershipDeltaAppliedNotification(project), ct),
             _ => throw new ArgumentOutOfRangeException(nameof(eventName), eventName, null)
         };
 

@@ -617,6 +617,61 @@ public class MembershipIndexTests
             Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task Delta_adding_files_reports_only_the_binding_files_in_AddedBindingPaths()
+    {
+        var sut = CreateSut();
+        var project = MakeProject(@"C:\Proj\My.csproj");
+        Register(project);
+        await sut.HandleProjectFilesAsync(
+            BaselineParams(project.ProjectFullName, project.TargetFrameworkMoniker),
+            CancellationToken.None);
+        await WaitForPublishAsync();
+        _mediator.ClearReceivedCalls();
+
+        await sut.HandleProjectFilesAsync(
+            DeltaParams(project.ProjectFullName, project.TargetFrameworkMoniker,
+                (@"C:\Proj\Steps.cs", ProjectFileRole.Binding, true),
+                (@"C:\Proj\A.feature", ProjectFileRole.Feature, true),
+                (@"C:\Proj\Hooks.cs", ProjectFileRole.Binding, true)),
+            CancellationToken.None);
+        await WaitForPublishAsync();
+
+        _ = _mediator.Received(1).Publish(
+            Arg.Is<ProjectMembershipDeltaAppliedNotification>(n =>
+                n.AddedBindingPaths.SequenceEqual(new[] { @"C:\Proj\Steps.cs", @"C:\Proj\Hooks.cs" })
+                && n.RemovedBindingPaths.Count == 0),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Delta_naming_a_binding_file_twice_reports_it_according_to_its_last_entry(bool first, bool last)
+    {
+        var sut = CreateSut();
+        var project = MakeProject(@"C:\Proj\My.csproj");
+        Register(project);
+        var stepsFile = @"C:\Proj\Steps.cs";
+        await sut.HandleProjectFilesAsync(
+            BaselineParams(project.ProjectFullName, project.TargetFrameworkMoniker),
+            CancellationToken.None);
+        await WaitForPublishAsync();
+        _mediator.ClearReceivedCalls();
+
+        await sut.HandleProjectFilesAsync(
+            DeltaParams(project.ProjectFullName, project.TargetFrameworkMoniker,
+                (stepsFile, ProjectFileRole.Binding, first),
+                (stepsFile, ProjectFileRole.Binding, last)),
+            CancellationToken.None);
+        await WaitForPublishAsync();
+
+        _ = _mediator.Received(1).Publish(
+            Arg.Is<ProjectMembershipDeltaAppliedNotification>(n =>
+                n.AddedBindingPaths.Count == (last ? 1 : 0) && n.RemovedBindingPaths.Count == (last ? 0 : 1)),
+            Arg.Any<CancellationToken>());
+    }
+
     // ── Concurrency ───────────────────────────────────────────────────────────
 
     [Fact]
