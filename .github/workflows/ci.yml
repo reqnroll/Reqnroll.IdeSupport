@@ -1336,8 +1336,8 @@ jobs:
   # The commit is made on top of the commit this run built. If main has moved
   # since, the push is refused rather than overwriting a newer CHANGELOG.md;
   # make the roll and the bump by hand then. Pushing to main needs a token of
-  # the "Reqnroll Release" GitHub App, which main's protection lets through. The
-  # App's private key (RELEASE_APP_PRIVATE_KEY) and client id
+  # the "Reqnroll IdeSupport Release" GitHub App, which main's protection lets
+  # through. The App's private key (RELEASE_APP_PRIVATE_KEY) and client id
   # (RELEASE_APP_CLIENT_ID) are held in production_environment, so this job asks
   # for approval as well.
   # ---------------------------------------------------------------------------

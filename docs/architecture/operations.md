@@ -174,8 +174,8 @@ Studio Marketplace has no pre-release channel. A release run:
    the version's changelog section, and pushes one commit to `main` with the rolled `CHANGELOG.md` and the version
    after the released one (`2026.3` → `2026.4`, `2027.1` → `2027.2`) in `build/Version.props` and
    `src/VSCode/package.json`/`package-lock.json`.
-   The push uses a token of the "Reqnroll Release" GitHub App, which `main`'s protection lets through. It is not
-   forced: when `main` moved during the run, it is refused, and the roll and bump are made by hand. Don't merge pull
+   The push uses a token of the "Reqnroll IdeSupport Release" GitHub App, which `main`'s protection lets through.
+   It is not forced: when `main` moved during the run, it is refused, and the roll and bump are made by hand. Don't merge pull
    requests during a release run.
 
 The step-by-step procedures are two run-books. The [setup run-book](../runbooks/marketplace-setup.md) covers the one-time
