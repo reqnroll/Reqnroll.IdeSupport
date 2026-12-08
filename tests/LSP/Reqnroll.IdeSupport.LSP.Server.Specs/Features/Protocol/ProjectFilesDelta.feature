@@ -125,6 +125,167 @@ Scenario: Removing a feature file via a project files delta does not disturb oth
 		| Extra.feature | Feature |
 	Then the feature step "I press add" is reported as bound
 
+# ── Feature files that leave the project ────────────────────────────────────────
+#
+# A deleted feature file must stop counting as a user of the step definitions it matched, however
+# the client reports the deletion, and count again when it comes back. Neither feature file is
+# opened: the usages come from the scan of the project's closed files.
+
+Scenario: A feature file removed via a project files delta stops counting as a step usage
+	Given the file "Steps.cs" exists on disk with
+		"""
+		using Reqnroll;
+		namespace Sample
+		{
+			[Binding]
+			public class Steps
+			{
+				[When("I press add")]
+				public void WhenIPressAdd() { }
+			}
+		}
+		"""
+	And the file "Loyalty.feature" exists on disk with
+		"""
+		Feature: Loyalty
+
+		Scenario: Add
+			When I press add
+		"""
+	When the project is announced with output assembly "Sample.dll" for "Loyalty.feature"
+	And the project files baseline is announced for "Sample.csproj" with
+		| path            | role    |
+		| Steps.cs        | Binding |
+		| Loyalty.feature | Feature |
+	Then the step binding at line 6 column 0 in "Steps.cs" comes to have 1 usage
+	When the file "Loyalty.feature" is deleted from disk
+	And the project files delta removes files for "Sample.csproj" with
+		| path            | role    |
+		| Loyalty.feature | Feature |
+	Then the step binding at line 6 column 0 in "Steps.cs" comes to have 0 usages
+	When the file "Loyalty.feature" exists on disk with
+		"""
+		Feature: Loyalty
+
+		Scenario: Add
+			When I press add
+		"""
+	And the project files delta adds files for "Sample.csproj" with
+		| path            | role    |
+		| Loyalty.feature | Feature |
+	Then the step binding at line 6 column 0 in "Steps.cs" comes to have 1 usage
+
+Scenario: A feature file missing from a new project files baseline stops counting as a step usage
+	Given the file "Steps.cs" exists on disk with
+		"""
+		using Reqnroll;
+		namespace Sample
+		{
+			[Binding]
+			public class Steps
+			{
+				[When("I press add")]
+				public void WhenIPressAdd() { }
+			}
+		}
+		"""
+	And the file "Loyalty.feature" exists on disk with
+		"""
+		Feature: Loyalty
+
+		Scenario: Add
+			When I press add
+		"""
+	When the project is announced with output assembly "Sample.dll" for "Loyalty.feature"
+	And the project files baseline is announced for "Sample.csproj" with
+		| path            | role    |
+		| Steps.cs        | Binding |
+		| Loyalty.feature | Feature |
+	Then the step binding at line 6 column 0 in "Steps.cs" comes to have 1 usage
+	When the file "Loyalty.feature" is deleted from disk
+	And the project files baseline is announced for "Sample.csproj" with
+		| path     | role    |
+		| Steps.cs | Binding |
+	Then the step binding at line 6 column 0 in "Steps.cs" comes to have 0 usages
+
+Scenario: A feature file reported as deleted by the client's file watcher stops counting as a step usage
+	Given the file "Steps.cs" exists on disk with
+		"""
+		using Reqnroll;
+		namespace Sample
+		{
+			[Binding]
+			public class Steps
+			{
+				[When("I press add")]
+				public void WhenIPressAdd() { }
+			}
+		}
+		"""
+	And the file "Loyalty.feature" exists on disk with
+		"""
+		Feature: Loyalty
+
+		Scenario: Add
+			When I press add
+		"""
+	When the project is announced with output assembly "Sample.dll" for "Loyalty.feature"
+	And the project files baseline is announced for "Sample.csproj" with
+		| path            | role    |
+		| Steps.cs        | Binding |
+		| Loyalty.feature | Feature |
+	Then the step binding at line 6 column 0 in "Steps.cs" comes to have 1 usage
+	When the file "Loyalty.feature" is deleted from disk
+	And the client reports the file "Loyalty.feature" as deleted
+	Then the step binding at line 6 column 0 in "Steps.cs" comes to have 0 usages
+	When the file "Loyalty.feature" exists on disk with
+		"""
+		Feature: Loyalty
+
+		Scenario: Add
+			When I press add
+		"""
+	And the client reports the file "Loyalty.feature" as created
+	Then the step binding at line 6 column 0 in "Steps.cs" comes to have 1 usage
+
+# A closed feature file changed on disk (a branch switch, another editor) must be matched again.
+Scenario: A closed feature file reported as changed by the client's file watcher is matched again
+	Given the file "Steps.cs" exists on disk with
+		"""
+		using Reqnroll;
+		namespace Sample
+		{
+			[Binding]
+			public class Steps
+			{
+				[When("I press add")]
+				public void WhenIPressAdd() { }
+			}
+		}
+		"""
+	And the file "Loyalty.feature" exists on disk with
+		"""
+		Feature: Loyalty
+
+		Scenario: Add
+			When I press add
+		"""
+	When the project is announced with output assembly "Sample.dll" for "Loyalty.feature"
+	And the project files baseline is announced for "Sample.csproj" with
+		| path            | role    |
+		| Steps.cs        | Binding |
+		| Loyalty.feature | Feature |
+	Then the step binding at line 6 column 0 in "Steps.cs" comes to have 1 usage
+	When the file "Loyalty.feature" exists on disk with
+		"""
+		Feature: Loyalty
+
+		Scenario: Add
+			When I press subtract
+		"""
+	And the client reports the file "Loyalty.feature" as changed
+	Then the step binding at line 6 column 0 in "Steps.cs" comes to have 0 usages
+
 Scenario: A binding file removed and later restored with other content is discovered again
 	Given the file "Steps.cs" exists on disk with
 		"""

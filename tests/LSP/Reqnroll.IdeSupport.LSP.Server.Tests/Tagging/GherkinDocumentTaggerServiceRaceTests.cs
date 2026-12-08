@@ -215,6 +215,36 @@ public sealed class GherkinDocumentTaggerServiceRaceTests : IDisposable
         Cached().Scenarios.Should().HaveCount(1, "only the scan with the new (French) language understands the file");
     }
 
+    // A membership change can take the file out of the project while a derivation of it is running.
+    // The eviction that follows the change has nothing to drop yet, so the writer must not leave its
+    // result behind.
+    [Fact]
+    public async Task Closed_scan_storing_after_the_file_left_the_project_leaves_no_match_set()
+    {
+        var sut = CreateSut();
+        _scopeManager.HasBaselineForProject(_project).Returns(true);
+        _scopeManager.GetProjectsForUri(_uri).Returns(new[] { _project });
+        _tagParser.OnNextParse = _ => _scopeManager.GetProjectsForUri(_uri).Returns(Array.Empty<LspReqnrollProject>());
+
+        await ScanClosed(sut, OneScenario);
+
+        _matchService.TryGet(new MatchSetKey(_uri.ToString(), _owner), out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Parse_storing_after_the_file_left_the_project_leaves_no_match_set()
+    {
+        var sut = CreateSut();
+        ChangeBuffer(1, OneScenario);
+        _scopeManager.HasBaselineForProject(_project).Returns(true);
+        _scopeManager.GetProjectsForUri(_uri).Returns(new[] { _project });
+        _tagParser.OnNextParse = _ => _scopeManager.GetProjectsForUri(_uri).Returns(Array.Empty<LspReqnrollProject>());
+
+        await sut.ParseAsync(_uri, 1);
+
+        _matchService.TryGet(new MatchSetKey(_uri.ToString(), _owner), out _).Should().BeFalse();
+    }
+
     // The tags a parse attaches to the buffer carry the stamp of the inputs they were derived from, so
     // anything cached from them (semantic tokens) can tell a fresh tag set from a stale one by comparing
     // stamps instead of being told to evict.

@@ -453,13 +453,23 @@ public class ProjectMemberFileWatcherTests : IDisposable
     }
 
     [Fact]
-    public void Content_changes_of_feature_files_generated_code_and_folders_do_not_start_a_check()
+    public void A_feature_file_changed_on_disk_is_reported_as_changed()
+    {
+        Load(ProjectFile, Steps, FeatureFile);
+
+        _disk.Modify(FeatureFile);
+        _quietPeriod.Elapse();
+
+        ShouldHaveReportedOnly(Watched(FeatureFile, WatchedFileChangeType.Changed));
+    }
+
+    [Fact]
+    public void Content_changes_of_generated_code_and_folders_do_not_start_a_check()
     {
         var codeBehind = @"C:\repo\Specs\Features\Cart.feature.cs";
         _disk.Files.Add(ReqnrollJson);
         Load(ProjectFile, Steps, FeatureFile, codeBehind);
 
-        _disk.Modify(FeatureFile);
         _disk.Modify(codeBehind);
         _disk.RaiseContentChanged(@"C:\repo\Specs\StepDefinitions");
 

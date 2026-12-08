@@ -49,7 +49,7 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspNotifications;
 /// Visual Studio report is harmless: the server ignores a file it no longer knows.
 ///
 /// Visual Studio never sends <c>workspace/didChangeWatchedFiles</c> either, so this class sends that
-/// notification for what the same watcher finds changed: the content of C# member files, and each
+/// notification for what the same watcher finds changed: the content of feature and C# member files, and each
 /// project's configuration files (<c>reqnroll.json</c> and its siblings).
 /// </remarks>
 internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocumentsEvents2

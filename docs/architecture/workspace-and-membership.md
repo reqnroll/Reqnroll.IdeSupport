@@ -94,7 +94,7 @@ flowchart TD
 |---|---|---|
 | `LspWorkspaceScopeManager`, `ILspWorkspaceScopeManager` | `src/LSP/…LSP.Server/Workspace` | Owns scopes; handles the three notifications; `GetProjectForUri` (set), `ResolvePrimaryOwner`, `FindProjectByKey`. |
 | `MembershipIndex` | same | The `path → {projects}` index; pending/excluded state; `HasBaselineForProject`. |
-| `WatchedFilesHandler` | same | `workspace/didChangeWatchedFiles`: config reloads, build detection and C# files changed or deleted on disk. |
+| `WatchedFilesHandler` | same | `workspace/didChangeWatchedFiles`: config reloads, build detection, C# files changed or deleted on disk, and feature files created, changed or deleted. |
 | `LspProjectScope`, `LspReqnrollProject`, `ProjectKey`, `MembershipState` | `src/LSP/…LSP.Core/Workspace` | The project model. |
 | `ReqnrollProjectLoadedParams`, `ReqnrollProjectFilesParams`, `ReqnrollProjectUnloadedParams` | same | Payloads, in Core because Core code consumes them. |
 | `ReqnrollProjectDetector` | `…LSP.Core/Discovery` | Decides whether a project is a Reqnroll test project (see [binding-discovery.md](binding-discovery.md)). |

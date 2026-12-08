@@ -11,6 +11,12 @@ using Reqnroll.IdeSupport.Common.ProjectSystem;
 using Reqnroll.IdeSupport.Common.ProjectSystem.Configuration;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Roslyn;
+using Reqnroll.IdeSupport.LSP.Server.Concurrency;
+using Reqnroll.IdeSupport.LSP.Server.Documents;
+using Reqnroll.IdeSupport.LSP.Server.Features;
+using Reqnroll.IdeSupport.LSP.Server.Parsing;
+using Reqnroll.IdeSupport.LSP.Core.Documents;
+using Reqnroll.IdeSupport.LSP.Core.Matching;
 using Reqnroll.IdeSupport.LSP.Server.Performance;
 using Reqnroll.IdeSupport.LSP.Server.Registry;
 using Reqnroll.IdeSupport.LSP.Server.Pipeline;
@@ -42,6 +48,12 @@ namespace Reqnroll.IdeSupport.LSP.Server.Workspace;
 ///     that a branch switch updates step definitions and hooks without a build. See
 ///     <see cref="ICSharpBindingDiscoveryService.RefreshClosedFilesAsync"/>.</description>
 ///   </item>
+///   <item><term>Feature files created, changed or deleted (<c>*.feature</c>)</term>
+///     <description>Drop the file's match sets for every project and rebuild them from disk, so a
+///     deleted file stops counting as a step usage, a re-created one counts again and a changed one
+///     is matched with its new text. An open file is left alone: its editor buffer is its text until
+///     the client closes it.</description>
+///   </item>
 /// </list>
 /// </summary>
 public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
@@ -51,6 +63,11 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
     private readonly IIdeSupportLogger              _logger;
     private readonly IEditorConfigOptionsProvider _editorConfigProvider;
     private readonly ICSharpBindingDiscoveryService _csharpDiscoveryService;
+    private readonly IDocumentBufferService _documentBufferService;
+    private readonly IBindingMatchService _bindingMatchService;
+    private readonly IDocumentGenerations _documentGenerations;
+    private readonly IFeatureDocumentReparser _reparser;
+    private readonly IParseCoordinator _parseCoordinator;
     private readonly IOperationDurationRecorder _recorder;
     private readonly IFileSystemForIDE _fileSystem;
 
@@ -61,6 +78,11 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
         IIdeSupportLogger logger,
         IEditorConfigOptionsProvider editorConfigProvider,
         ICSharpBindingDiscoveryService csharpDiscoveryService,
+        IDocumentBufferService documentBufferService,
+        IBindingMatchService bindingMatchService,
+        IDocumentGenerations documentGenerations,
+        IFeatureDocumentReparser reparser,
+        IParseCoordinator parseCoordinator,
         IOperationDurationRecorder? recorder = null,
         IFileSystemForIDE? fileSystem = null)
     {
@@ -69,11 +91,16 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
         _logger                 = logger;
         _editorConfigProvider   = editorConfigProvider;
         _csharpDiscoveryService = csharpDiscoveryService;
+        _documentBufferService  = documentBufferService;
+        _bindingMatchService    = bindingMatchService;
+        _documentGenerations    = documentGenerations;
+        _reparser               = reparser;
+        _parseCoordinator       = parseCoordinator;
         _recorder               = recorder ?? NullOperationDurationRecorder.Instance;
         _fileSystem             = fileSystem ?? new FileSystemForIDE();
     }
 
-    /// <summary>Builds the LSP registration options requesting file-watch notifications for every configuration file the provider loads, <c>.editorconfig</c>, rebuilt output assemblies, and C# source files.</summary>
+    /// <summary>Builds the LSP registration options requesting file-watch notifications for every configuration file the provider loads, <c>.editorconfig</c>, rebuilt output assemblies, and C# source and feature files.</summary>
     public DidChangeWatchedFilesRegistrationOptions GetRegistrationOptions(
         DidChangeWatchedFilesCapability capability,
         ClientCapabilities clientCapabilities)
@@ -90,6 +117,7 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
                 // its own watcher). A second report that overtook that one would purge the bindings
                 // by which the consumers of a renamed library file are found.
                 .Append(Watcher("**/*.cs", WatchKind.Create | WatchKind.Change))
+                .Append(Watcher(DocumentGlobPatterns.FeatureFilePattern, WatchKind.Create | WatchKind.Change | WatchKind.Delete))
                 .ToArray()
         };
 
@@ -103,7 +131,7 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
             Kind = kind
         };
 
-    /// <summary>Handles <c>workspace/didChangeWatchedFiles</c> for watched <c>reqnroll.json</c>, <c>.editorconfig</c>, rebuilt-assembly and C# source events, invalidating caches and re-running discovery/config reconciliation as appropriate.</summary>
+    /// <summary>Handles <c>workspace/didChangeWatchedFiles</c> for watched <c>reqnroll.json</c>, <c>.editorconfig</c>, rebuilt-assembly, C# source and feature file events, invalidating caches and re-running discovery/config reconciliation as appropriate.</summary>
     public async Task<MediatR.Unit> Handle(
         DidChangeWatchedFilesParams request,
         CancellationToken cancellationToken)
@@ -144,6 +172,10 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
                 {
                     changedSources.Add(filePath);
                 }
+            }
+            else if (IsFeatureFile(filePath))
+            {
+                HandleFeatureFileEvent(filePath, changeType);
             }
         }
 
@@ -251,6 +283,32 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
             _logger, nameof(RefreshChangedSources));
     }
 
+    // ── Feature files ─────────────────────────────────────────────────────────
+
+    private void HandleFeatureFileEvent(string filePath, FileChangeType changeType)
+    {
+        // The spelling the closed-file scans use, so that the generation bumped here is the one they read.
+        var uri = DocumentUri.FromFileSystemPath(filePath);
+        if (_documentBufferService.TryGet(uri, out _))
+        {
+            _logger.LogVerbose($"Feature file {changeType}: {filePath} is open; its editor buffer stays in charge.");
+            return;
+        }
+
+        // A change cannot make a project lose a file, so a file no project owns (a copy a build
+        // wrote below bin, say) has nothing to rebuild.
+        if (changeType == FileChangeType.Changed && _scopeManager.ResolveOwners(uri).Count == 0)
+            return;
+
+        _logger.LogVerbose($"Feature file {changeType}: {filePath} — rebuilding its match sets from disk.");
+        // The file's text changed: a scan that read the old text is rejected when it tries to store.
+        _documentGenerations.Bump(uri.ToString());
+        _bindingMatchService.InvalidateAllForDocument(uri.ToString());
+        // Off the notification's dispatch lane, because a branch switch reports many files at once.
+        // The rescan stores nothing for a file that is gone, and refreshes the usage code lenses either way.
+        _parseCoordinator.Schedule(uri, ct => _reparser.RescanClosedDocumentAsync(uri, ct));
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static bool IsReqnrollConfig(string filePath)
@@ -262,6 +320,9 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
 
     private static bool IsCsSource(string filePath)
         => filePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsFeatureFile(string filePath)
+        => filePath.EndsWith(".feature", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsOutputAssembly(string filePath)
         => filePath.IndexOf(

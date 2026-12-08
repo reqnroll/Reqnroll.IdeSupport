@@ -4,6 +4,7 @@ using Reqnroll.IdeSupport.Common;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.Lsp;
 using Reqnroll.IdeSupport.LSP.Core.Documents;
+using Reqnroll.IdeSupport.LSP.Core.Matching;
 using Reqnroll.IdeSupport.LSP.Core.Workspace;
 using Reqnroll.IdeSupport.LSP.Server.Concurrency;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
@@ -18,9 +19,9 @@ using System.Diagnostics;
 namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 
 /// <summary>
-/// Re-derives the feature-file state of one project: reparses its open feature files and rescans its
-/// closed ones, so that tags, match sets and usage counts reflect the project's current registry,
-/// configuration and membership.
+/// Re-derives the feature-file state of one project: drops the match sets of files that are no longer
+/// part of it, reparses its open feature files and rescans its closed ones, so that tags, match sets
+/// and usage counts reflect the project's current registry, configuration and membership.
 /// </summary>
 /// <remarks>
 /// This is the shared step that every reason for a project's feature files becoming stale calls, so none
@@ -30,15 +31,16 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 public interface IProjectFeatureFileReconciler
 {
     /// <summary>
-    /// Reparses every open feature file owned by <paramref name="project"/> now, and schedules a
-    /// debounced rescan of its closed ones followed by a code-lens refresh, so a burst of calls
-    /// collapses into one rescan.
+    /// Drops the match sets of files that left <paramref name="project"/>, reparses every open feature
+    /// file it owns now, and schedules a debounced rescan of its closed ones followed by a code-lens
+    /// refresh, so a burst of calls collapses into one rescan.
     /// </summary>
     Task ReconcileIncrementallyAsync(LspReqnrollProject project, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Rescans every closed feature file of <paramref name="project"/> inline, then schedules a reparse
-    /// of every open one. Returns the number of closed files attempted and open files scheduled.
+    /// Drops the match sets of files that left <paramref name="project"/>, rescans every closed feature
+    /// file of it inline, then schedules a reparse of every open one. Returns the number of closed files
+    /// attempted and open files scheduled.
     /// </summary>
     Task<(int ScannedClosedFiles, int ScheduledOpenFiles)> ReconcileFullyAsync(
         LspReqnrollProject project, CancellationToken cancellationToken);
@@ -58,6 +60,7 @@ public sealed class ProjectFeatureFileReconciler : IProjectFeatureFileReconciler
     private readonly IIdeSupportLogger             _logger;
     private readonly IFileSystemForIDE             _fileSystem;
     private readonly IDocumentGenerations          _documentGenerations;
+    private readonly IBindingMatchService          _bindingMatchService;
     private readonly IOperationDurationRecorder    _recorder;
 
     /// <summary>Initializes a new instance of the <see cref="ProjectFeatureFileReconciler"/> class.</summary>
@@ -73,6 +76,7 @@ public sealed class ProjectFeatureFileReconciler : IProjectFeatureFileReconciler
         IIdeSupportLogger logger,
         IFileSystemForIDE fileSystem,
         IDocumentGenerations documentGenerations,
+        IBindingMatchService bindingMatchService,
         IOperationDurationRecorder? recorder = null)
     {
         _documentBufferService = documentBufferService;
@@ -86,6 +90,7 @@ public sealed class ProjectFeatureFileReconciler : IProjectFeatureFileReconciler
         _logger                = logger;
         _fileSystem            = fileSystem;
         _documentGenerations   = documentGenerations;
+        _bindingMatchService   = bindingMatchService;
         _recorder              = recorder ?? NullOperationDurationRecorder.Instance;
     }
 
@@ -98,6 +103,8 @@ public sealed class ProjectFeatureFileReconciler : IProjectFeatureFileReconciler
         var reparsedFileCount = 0;
         try
         {
+            EvictDepartedFeatureFiles(project);
+
             // An incremental Roslyn patch that changed a binding's matched expression (added,
             // removed, or edited), a configuration change, or a membership delta. Closed feature
             // files' cached usage counts are now potentially stale, but re-running the whole-project rescan on every
@@ -128,9 +135,44 @@ public sealed class ProjectFeatureFileReconciler : IProjectFeatureFileReconciler
     public async Task<(int ScannedClosedFiles, int ScheduledOpenFiles)> ReconcileFullyAsync(
         LspReqnrollProject project, CancellationToken cancellationToken)
     {
+        EvictDepartedFeatureFiles(project);
         var scanned = await ScanClosedFilesAsync(project, cancellationToken).ConfigureAwait(false);
         var scheduled = await ScheduleOpenFileReparsesAsync(project, cancellationToken).ConfigureAwait(false);
         return (scanned, scheduled);
+    }
+
+    /// <summary>
+    /// Drops the match sets kept for <paramref name="project"/> whose document its membership no longer
+    /// lists (a deleted, excluded or renamed feature file), so they stop counting as step usages. Other
+    /// owners of a linked file keep theirs.
+    /// </summary>
+    /// <remarks>
+    /// Compares what is cached with what the membership index holds now, rather than acting on what one
+    /// notification said was removed: membership changes are handled in the background, so the handling
+    /// of a removal can run after a later change has already added the file back.
+    /// An open document keeps its buffer until the client closes it. It is reparsed only when another
+    /// project still owns it; without an owner, a reparse would cache it again.
+    /// </remarks>
+    private void EvictDepartedFeatureFiles(LspReqnrollProject project)
+    {
+        if (!_scopeManager.HasBaselineForProject(project))
+            return;
+
+        var owner = new ProjectOwner(project.ProjectFullName, project.TargetFrameworkMoniker);
+        // The filter lets entries of unknown owners through as well, hence the second check.
+        foreach (var matchSet in _bindingMatchService.GetAll([owner]).Where(s => s.Owner == owner))
+        {
+            var uri = DocumentUri.Parse(matchSet.DocumentId);
+            if (!_scopeManager.HasLeftProject(uri, project))
+                continue;
+
+            _bindingMatchService.Invalidate(matchSet.Key);
+            _logger.LogVerbose(
+                $"FeatureFileReconcile — '{uri}' is no longer part of '{project.ProjectName}'; dropped its match set.");
+
+            if (_documentBufferService.TryGet(uri, out _) && _scopeManager.ResolveOwners(uri).Count > 0)
+                _parseCoordinator.Schedule(uri, ct => _reparser.ReparseIfOpenAsync(uri, ct));
+        }
     }
 
     /// <summary>Asks the client to re-pull C# step code lenses. See <see cref="CodeLensRefreshRequester"/> for the VS/non-VS branching and <see cref="Features.CodeLens.RefreshCodeLensParams.IsFullReplacement"/> for why <paramref name="isFullReplacement"/> matters.</summary>
