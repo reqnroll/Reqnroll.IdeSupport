@@ -165,18 +165,8 @@ internal sealed class RenamePostApplyCoordinator
     /// same mechanism already proven for the Comment/Uncomment toggle (<c>CommentToggleHandler</c>).
     /// </para>
     /// <para>
-    /// <b>Why this must not be awaited inside the rename handler.</b> Applying a
-    /// multi-file edit makes VS <i>open</i> any touched file that was closed, which fires a
-    /// <c>textDocument/didOpen</c>. OmniSharp's <c>ProcessScheduler</c> treats didOpen/didChange/
-    /// didSave as <c>Serial</c> items and, on any Parallel→Serial transition, cancels <b>every</b>
-    /// outstanding Parallel request with <c>ContentModified</c> — globally, with no per-document
-    /// scoping. So pushing the edit from inside the request would deterministically cancel the very
-    /// request that produced it: the rename applied correctly but came back to the client as
-    /// <c>-32801 Content Modified</c>. Returning the response first leaves no
-    /// in-flight request for that self-inflicted didOpen to cancel.
-    /// </para>
-    /// <para>
-    /// This also keeps the handler off the shared <c>Serial</c> dispatch lane for the duration of a
+    /// <b>Why this must not be awaited inside the rename handler.</b> It keeps the handler off the
+    /// shared <c>Serial</c> dispatch lane for the duration of a
     /// client round-trip. <c>textDocument/rename</c> is registered <c>Serial</c> (for
     /// multi-document snapshot consistency) and an in-flight Serial item blocks every other
     /// didOpen/didChange <i>and</i> the start of newly-arriving Parallel requests (see

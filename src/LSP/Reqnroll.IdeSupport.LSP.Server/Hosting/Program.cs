@@ -298,6 +298,13 @@ public class Program
             Version = GetServerVersion()
         });
 
+        // Off, so a request is never abandoned because a later didChange or other serial message
+        // arrived. With it on, OmniSharp drops a request that is still waiting for its turn when
+        // such a message arrives: it is neither run nor answered, not even after $/cancelRequest.
+        // The cost is that a serial message waits for the requests already running. Clients that
+        // no longer want an answer cancel it themselves.
+        options.WithContentModifiedSupport(false);
+
         // Configure Dependency Injection
         options.Services
             // AddMediatR scans the assembly containing typeof(Program) and registers 

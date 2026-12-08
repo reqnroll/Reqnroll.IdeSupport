@@ -161,6 +161,13 @@ semantic tokens (tolerable under about 200 ms), then diagnostics (may be deferre
 served). Handlers that produce responses accept a `CancellationToken` and must leave the document buffer and binding
 registry consistent if cancelled: the previous value stays valid until the new one is committed atomically.
 
+OmniSharp runs messages in alternating serial and parallel batches: `didOpen`, `didChange`, `didSave`,
+`executeCommand` and the routes registered as serial wait for the parallel requests before them. Its
+`ContentModified` support is switched off (`WithContentModifiedSupport(false)`), so a request is only cancelled when
+the client sends `$/cancelRequest`. With it on, a request that was still waiting for its turn when a serial message
+arrived was neither run nor answered. The cost is that an edit waits for the requests already running, so a request
+handler must not wait on anything that needs a later serial message.
+
 Edits to a `.feature` file are parsed and matched synchronously on every change, with no debounce. Debouncing applies
 downstream: `FeatureRescanDebouncer` (500 ms, keyed per project) gates re-parsing open feature files after a registry
 change, and `RefreshDebouncer` (500 ms) gates the `codeLens`, `inlayHint` and `semanticTokens` refresh pushes, so a
