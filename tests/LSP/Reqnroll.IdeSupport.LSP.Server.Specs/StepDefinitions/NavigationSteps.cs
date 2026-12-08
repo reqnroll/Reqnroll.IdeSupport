@@ -80,6 +80,31 @@ public sealed class NavigationSteps
         _ctx.LastFindStepUsages!.Locations.Should().HaveCount(expected);
     }
 
+    /// <summary>
+    /// Requests step usages until the count is the expected one. Notifications that change what is
+    /// counted are applied in the background, so a single request cannot tell "not yet" from "never".
+    /// </summary>
+    [Then(@"the step binding at line (\d+) column (\d+) in ""([^""]*)"" comes to have (\d+) usages?")]
+    public async Task ThenTheStepBindingComesToHaveUsages(int line, int column, string fileName, int expected)
+    {
+        var uri = _ctx.UriFor(fileName);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        int? actual;
+        do
+        {
+            _ctx.LastFindStepUsages = await _ctx.Harness.Client
+                .RequestFindStepUsagesAsync(uri, line, column)
+                .ConfigureAwait(false);
+            actual = _ctx.LastFindStepUsages is { IsBinding: true } response ? response.Locations.Count() : null;
+            if (actual == expected)
+                return;
+            await Task.Delay(100).ConfigureAwait(false);
+        }
+        while (DateTime.UtcNow < deadline);
+
+        actual.Should().Be(expected, $"that is how often the binding in '{fileName}' is used");
+    }
+
     [Then(@"the step usages include a location in ""(.*)""")]
     public void ThenStepUsagesIncludeALocationIn(string fileName)
     {

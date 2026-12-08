@@ -99,7 +99,8 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         => new(_csharpFileTextCache, _scopeManager, _languageServer, clientIde, _csharpDiscovery,
             new ProjectFeatureFileReconciler(
                 _bufferService, _taggerService, _scopeManager, _languageServer, clientIde, _reparser,
-                _rescanDebouncer, _parseCoordinator, _logger, _fileSystem, _documentGenerations),
+                _rescanDebouncer, _parseCoordinator, _logger, _fileSystem, _documentGenerations,
+                Substitute.For<Reqnroll.IdeSupport.LSP.Core.Matching.IBindingMatchService>()),
             _logger, _fileSystem, _diagnosticsPublisher);
 
     // ── Closed-file scanning — index-driven (baseline received) ───────────────

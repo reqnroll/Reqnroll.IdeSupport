@@ -175,11 +175,11 @@ Internal notifications (all in `Pipeline/`). **Kind** follows the convention in 
 | Notification | Kind | Produced by | Consumed by |
 |---|---|---|---|
 | `MatchCacheChangedNotification` | effect | `FeatureDocumentReparser`, after an open document was re-parsed. It is reached from `TextDocumentSyncHandler`, `DocumentActivatedHandler`, `BindingRegistryChangedHandler` (through `ProjectFeatureFileReconciler`) and `ProjectConfigurationChangedHandler` (likewise) | `DiagnosticsPublishHandler`; `SemanticTokensPushHandler` (Visual Studio only); `SemanticTokensRefreshHandler`; `InlayHintRefreshHandler`; `CodeLensRefreshHandler` |
-| `ClosedFileMatchCacheChangedNotification` | effect | `FeatureDocumentReparser.RescanClosedDocumentAsync`, after `didClose` rewrites a closed file's match sets from disk | `CodeLensRefreshHandler` (debounced together with `MatchCacheChangedNotification`) |
+| `ClosedFileMatchCacheChangedNotification` | effect | `FeatureDocumentReparser.RescanClosedDocumentAsync`, after a closed file's match sets are rewritten from disk (`didClose`, or a watched-file creation or deletion of a feature file) | `CodeLensRefreshHandler` (debounced together with `MatchCacheChangedNotification`) |
 | `BindingRegistryReplacedNotification` | effect | `BindingRegistryProviderRouter` after a Connector run | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler`; `ReqnrollProjectPresenceHandler` |
 | `ProjectMembershipBaselineReceivedNotification` | cause | `MembershipIndex` when a baseline arrives for a registered project; `LspWorkspaceScopeManager` when the project registers after its baseline | `BindingRegistryChangedHandler` (same full reconcile as a replacement); `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
 | `BindingRegistryPatchedNotification` | effect | `BindingRegistryProviderRouter` after a Roslyn per-file patch | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
-| `ProjectMembershipDeltaAppliedNotification` | cause | `MembershipIndex`, once per applied `reqnroll/projectFiles` delta, carrying the binding-role files it added and removed | `BindingRegistryChangedHandler` (discovers the added files' bindings and purges the removed files' ones, then reconciles the feature files of the project and of the projects that consume those files); `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
+| `ProjectMembershipDeltaAppliedNotification` | cause | `MembershipIndex`, once per applied `reqnroll/projectFiles` delta, carrying the binding-role files it added and removed | `BindingRegistryChangedHandler` (discovers the added files' bindings and purges the removed files' ones, then reconciles the feature files of the project and of the projects that consume those files, which first drops the match sets of feature files that left the project); `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
 | `ProjectConfigurationChangedNotification` | cause | `WatchedFilesHandler` when `reqnroll.json` or a sibling configuration file changes the configuration; `LspWorkspaceScopeManager` when a `reqnroll/projectLoaded` re-send shows changed configuration | `ProjectConfigurationChangedHandler` (bumps the config generation, then reconciles the project's feature files) |
 
 `reqnroll/projectLoaded` and `reqnroll/projectFiles` are not MediatR notifications. Both are routed directly to
@@ -207,6 +207,8 @@ has `IProjectFeatureFileReconciler` re-parse every open feature file against the
 replacing the tag tree and match set, and republish `MatchCacheChangedNotification` for each. The same reconciler
 serves every other reason a project's feature files go stale: a project configuration change
 (`ProjectConfigurationChangedHandler`) and an applied membership delta. None of them publishes a registry event to get it.
+Every reconcile first drops the match sets of files the project's membership no longer lists
+([derived-state-versioning.md](derived-state-versioning.md) §6.7).
 
 `CSharpDiagnosticsRegistryChangedHandler` subscribes independently: on any change it re-pushes
 `textDocument/publishDiagnostics` for every open `.cs` file owned by the affected project, reading each binding's

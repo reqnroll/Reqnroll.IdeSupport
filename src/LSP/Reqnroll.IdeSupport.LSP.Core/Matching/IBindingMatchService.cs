@@ -30,6 +30,12 @@ public interface IBindingMatchService
     /// <summary>Returns the cached match set for the given key, or <see cref="FeatureBindingMatchSet.Empty"/>.</summary>
     bool TryGet(MatchSetKey key, out FeatureBindingMatchSet matchSet);
 
+    /// <summary>
+    /// Drops the one entry cached under <paramref name="key"/>, leaving the document's entries for other
+    /// owners in place (used when a document leaves one project's membership).
+    /// </summary>
+    void Invalidate(MatchSetKey key);
+
     /// <summary>Drops all cached entries for the given document URI regardless of owner (used on DidClose).</summary>
     void InvalidateAllForDocument(string documentId);
 

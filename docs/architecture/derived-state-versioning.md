@@ -124,12 +124,14 @@ No cache is told to evict. The tag set carries a newer stamp, so everything keye
 
 ### 6.1 Where the generations go up
 
-- **Content generation:** `didOpen`, `didChange` and `didClose` in `TextDocumentSyncHandler`, and
-  `RenamePostApplyCoordinator` for each closed feature file the rename edits. A close counts because it switches the
+- **Content generation:** `didOpen`, `didChange` and `didClose` in `TextDocumentSyncHandler`,
+  `RenamePostApplyCoordinator` for each closed feature file the rename edits, and `WatchedFilesHandler` for a closed
+  feature file the client reports as created or deleted. A close counts because it switches the
   source of truth from the editor buffer to the file on disk, even when the buffer matched the file.
 - **Config generation:** `ProjectConfigurationChangedHandler`, before it starts the reconcile for that project.
   `.editorconfig` changes do not bump and start no reconcile: nothing that parses a feature file reads them.
-- A feature file leaving one project is **not** a content bump. See §7.
+- A feature file leaving one project is **not** a content bump. See §7. Its entry for that project is dropped
+  instead (§6.7).
 
 ### 6.2 The stamp is built from values read before the inputs
 
@@ -164,7 +166,8 @@ Dropping a write is only safe if something newer is already on its way.
 
 - **Every content bump is followed by a re-derivation of the new content.** `didOpen`/`didChange` schedule a parse.
   `didClose` runs `RescanClosedFileAsync`. A rename of a closed feature file re-derives it from the post-rename text,
-  staged before the client applied the edit, because at commit the disk may hold either version.
+  staged before the client applied the edit, because at commit the disk may hold either version. A watched-file
+  creation or deletion rebuilds the file's entries from disk, which for a deleted file leaves none.
 - **Every registry change re-derives that project's entries.** A replacement re-derives every file; a patch reparses
   open files at once and rescans closed files after the debounce.
 - **Project-input reads are monotonic.** A derivation that starts later never reads an older registry or config
@@ -187,13 +190,31 @@ A closed file's match sets feed the step usage count shown over C# step definiti
 parse of an open document behind them, so each requests a lens refresh itself:
 
 - `FeatureDocumentReparser.RescanClosedDocumentAsync` (from `didClose`) rescans from disk and publishes
-  `ClosedFileMatchCacheChangedNotification`. `CodeLensRefreshHandler` handles it through the same debounce as
+  `ClosedFileMatchCacheChangedNotification` (also used for a watched-file creation or deletion).
+  `CodeLensRefreshHandler` handles it through the same debounce as
   `MatchCacheChangedNotification`, so closing many documents sends one refresh.
 - `RenamePostApplyCoordinator` asks for one refresh after it has re-derived the closed feature files. The registry
   refresh that precedes the re-derivation asks too, but before those usages are in the cache.
 
 The notification is separate from `MatchCacheChangedNotification` because that one drives diagnostics, semantic tokens
 and inlay hints for an open document, none of which applies to a closed file.
+
+### 6.7 A feature file that leaves a project
+
+A deleted, excluded or renamed-away file must stop counting as a step usage. The client reports it through the
+project's membership, through its file watcher, or both:
+
+| Report | What the server does |
+|---|---|
+| `reqnroll/projectFiles` delta, or a new baseline without the file | The reconcile that follows (`ProjectFeatureFileReconciler`) drops every entry of that project whose document the membership no longer lists. Other owners of a linked file keep theirs. |
+| `workspace/didChangeWatchedFiles` `Deleted` | The file is gone for every owner: `WatchedFilesHandler` bumps the content generation, drops all the file's entries and rescans from disk. `Created` does the same, so a re-created file counts again. |
+
+- The reconcile compares the cache with the membership as it is when it runs, not with what the notification said was
+  removed. Membership changes are handled in the background, so a removal can be handled after the file was added back.
+- A derivation that is running while the file leaves would store after the drop. `GherkinDocumentTaggerService` checks
+  the membership again after each store and removes its own entry.
+- An open document keeps its buffer until `didClose`. A watched-file event leaves it alone. A membership removal drops
+  the project's entry, and reparses the buffer only if another project still owns the file.
 
 ## 7. Pitfalls and design decisions
 
@@ -223,14 +244,13 @@ and inlay hints for an open document, none of which applies to a closed file.
 
 ## 8. Known limitations
 
-- **Closed feature files edited outside the editor are not observed.** `WatchedFilesHandler` has no `.feature`
-  branch, so such an edit does not bump the generation and is picked up only at the next registry replacement. A
-  watcher added later must bump the generation and schedule a rescan together.
+- **Closed feature files edited outside the editor are not observed.** `WatchedFilesHandler` acts on a `.feature`
+  creation or deletion but ignores a content change, so such an edit does not bump the generation and is picked up
+  only at the next registry replacement. Handling changes must bump the generation and schedule a rescan together.
 - **Readers that add up over many documents see a mixed set.** Step usage counts, Find Usages and Find Unused Step
   Definitions read many entries with one lock per call. A sweep that overlaps a rescan can mix entries from before and
   after it. Every bulk writer ends in a debounced lens refresh, so the counts correct; no sweep-level generation exists.
-- **A feature file removed from one project keeps that project's match set** until the next full scan, because the
-  membership delta publishes nothing that drops a single `(uri, project)` entry.
+- **A deletion the client does not report is not seen.** The server does not watch files itself.
 - **`MatchCacheChangedNotification` is still published after a dropped parse.** It costs a refresh that reads the
   current cache; it does not publish stale data.
 - **Only the feature language is a configuration input.** The stamp carries a counter, not the values read.
@@ -245,6 +265,7 @@ and inlay hints for an open document, none of which applies to a closed file.
 | Stamps recorded on buffers and match sets, read order | `LSP.Server.Tests/Tagging/GherkinDocumentTaggerServiceStampTests`, `Documents/DocumentBufferServiceGenerationTests` |
 | Token cache keyed on stamps, including a registry change recolouring an unchanged document | `LSP.Server.Tests/Features/SemanticTokens/SemanticTokensServiceTests`, `Tagging/SemanticTokensStampEndToEndTests` |
 | Tag index freshness by generation | `LSP.Server.Tests/Features/Completions/FeatureTagIndexTests` |
+| Feature files leaving a project or deleted | `LSP.Server.Tests/Pipeline/DepartedFeatureFileTests`, `Features/TextSync/WatchedFilesHandlerTests`, `Tagging/GherkinDocumentTaggerServiceRaceTests`, `LSP.Server.Specs/Features/Protocol/ProjectFilesDelta.feature` |
 | Lens refresh after a closed-file rewrite | `Parsing/FeatureDocumentReparserTests`, `Pipeline/CodeLensRefreshHandlerTests`, `Features/Rename/RenamePostApplyCoordinatorTests` |
 
 These tests were not exercised live in an IDE: the live checks (usage lens counts across cold starts on a solution with

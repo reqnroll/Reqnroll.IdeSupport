@@ -8,6 +8,11 @@ using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
 using Reqnroll.IdeSupport.LSP.Server.Pipeline;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Roslyn;
 using Reqnroll.IdeSupport.LSP.Server.Workspace;
+using Reqnroll.IdeSupport.LSP.Server.Concurrency;
+using Reqnroll.IdeSupport.LSP.Server.Documents;
+using Reqnroll.IdeSupport.LSP.Server.Parsing;
+using Reqnroll.IdeSupport.LSP.Core.Documents;
+using Reqnroll.IdeSupport.LSP.Core.Matching;
 using Reqnroll.IdeSupport.LSP.Core.Workspace;
 
 namespace Reqnroll.IdeSupport.LSP.Server.Tests.Features.TextSync;
@@ -19,12 +24,18 @@ public class WatchedFilesHandlerTests : IDisposable
     private readonly IIdeSupportLogger                _logger                 = Substitute.For<IIdeSupportLogger>();
     private readonly IEditorConfigOptionsProvider   _editorConfigProvider   = Substitute.For<IEditorConfigOptionsProvider>();
     private readonly ICSharpBindingDiscoveryService _csharpDiscoveryService = Substitute.For<ICSharpBindingDiscoveryService>();
+    private readonly DocumentBufferService          _buffers                = new();
+    private readonly IBindingMatchService           _matchService           = Substitute.For<IBindingMatchService>();
+    private readonly IDocumentGenerations           _generations            = new DocumentGenerations();
+    private readonly IFeatureDocumentReparser       _reparser               = Substitute.For<IFeatureDocumentReparser>();
+    private readonly ParseCoordinator               _parseCoordinator;
     private readonly LspIdeScope _ideScope;
     private readonly string _projectFolder;
 
     public WatchedFilesHandlerTests()
     {
         _ideScope = new LspIdeScope(_logger);
+        _parseCoordinator = new ParseCoordinator(_logger);
         _projectFolder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
         Directory.CreateDirectory(_projectFolder);
     }
@@ -36,7 +47,8 @@ public class WatchedFilesHandlerTests : IDisposable
     }
 
     private WatchedFilesHandler CreateSut()
-        => new(_scopeManager, _mediator, _logger, _editorConfigProvider, _csharpDiscoveryService);
+        => new(_scopeManager, _mediator, _logger, _editorConfigProvider, _csharpDiscoveryService,
+            _buffers, _matchService, _generations, _reparser, _parseCoordinator);
 
     private LspReqnrollProject MakeProject()
     {
@@ -357,5 +369,50 @@ public class WatchedFilesHandlerTests : IDisposable
 
         options.Watchers.Should().ContainSingle(w => w.GlobPattern.ToString()!.EndsWith("/*.cs"))
             .Which.Kind.Should().Be(WatchKind.Create | WatchKind.Change);
+    }
+
+    // ── Feature file deletion / re-creation ───────────────────────────────────
+
+    [Theory]
+    [InlineData(FileChangeType.Deleted)]
+    [InlineData(FileChangeType.Created)]
+    public async Task Handle_drops_a_closed_feature_files_match_sets_and_rescans_it_from_disk(FileChangeType changeType)
+    {
+        var featurePath = Path.Combine(_projectFolder, "Loyalty.feature");
+        var uri = DocumentUri.FromFileSystemPath(featurePath);
+
+        await CreateSut().Handle(MakeParams(featurePath, changeType), CancellationToken.None);
+        await _parseCoordinator.WaitForReadyAsync(uri, CancellationToken.None);
+
+        _matchService.Received(1).InvalidateAllForDocument(uri.ToString());
+        _generations.Current(uri.ToString()).Should().Be(1, "a scan that read the old text must be rejected");
+        await _reparser.Received(1).RescanClosedDocumentAsync(uri, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(FileChangeType.Deleted)]
+    [InlineData(FileChangeType.Created)]
+    public async Task Handle_leaves_an_open_feature_file_to_its_editor_buffer(FileChangeType changeType)
+    {
+        var featurePath = Path.Combine(_projectFolder, "Loyalty.feature");
+        var uri = DocumentUri.FromFileSystemPath(featurePath);
+        _buffers.Update(uri, 1, "Feature: Loyalty\n");
+
+        await CreateSut().Handle(MakeParams(featurePath, changeType), CancellationToken.None);
+        await _parseCoordinator.WaitForReadyAsync(uri, CancellationToken.None);
+
+        _matchService.DidNotReceiveWithAnyArgs().InvalidateAllForDocument(default!);
+        _generations.Current(uri.ToString()).Should().Be(0);
+        await _reparser.DidNotReceiveWithAnyArgs().RescanClosedDocumentAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task Handle_ignores_a_feature_file_content_change()
+    {
+        var featurePath = Path.Combine(_projectFolder, "Loyalty.feature");
+
+        await CreateSut().Handle(MakeParams(featurePath, FileChangeType.Changed), CancellationToken.None);
+
+        _matchService.DidNotReceiveWithAnyArgs().InvalidateAllForDocument(default!);
     }
 }
