@@ -69,7 +69,7 @@ start or stopping unexpectedly.
 The data is stored in an Azure Application Insights resource owned by the Reqnroll project. Only the Reqnroll core
 maintainers can read the raw data. We do not sell it, pass it on, or use it for advertising.
 
-We keep the data only as long as we need it to improve the extensions, and then delete it.
+We keep the data only as long as we need it to improve the extensions, but not longer than 90 days, and then delete it.
 
 We publish summaries of our usage statistics, usually monthly: see the
 [statistics posts on reqnroll.net](https://reqnroll.net/tag/statistics/).
