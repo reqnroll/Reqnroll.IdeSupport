@@ -23,6 +23,7 @@ an entry.
 - **VS Code, Rider:** The Marketplace pages show what changed in each release (the Changelog tab in VS Code, "What's New" for Rider). (#1255 by @clrudolphi)
 - **All IDEs:** A privacy policy explains what usage data the extensions send, what they don't, and how to turn it off. The Marketplace pages, the Visual Studio Welcome and Upgrade dialogs and the VS Code welcome page link to it. (#1599 by @clrudolphi)
 - **All IDEs:** Each extension now includes a `THIRD-PARTY-NOTICES.txt` file with the licence and copyright notice of every third-party component it bundles. (#1505 by @clrudolphi)
+- **Visual Studio:** The new Reqnroll project wizard offers .NET 11.0 as a target framework. (#1626 by @clrudolphi)
 
 ### Changed
 
@@ -34,12 +35,13 @@ an entry.
 - **VS Code:** The extension states that it does not run in Restricted Mode, so for a folder you have not trusted the Extensions view shows it as disabled, with the reason. (#1232 by @clrudolphi)
 - **All IDEs:** Usage statistics are no longer sent for a solution or workspace that has no Reqnroll project, or for its projects that do not use Reqnroll. (#1247, #1331 by @clrudolphi)
 - **Visual Studio, Rider:** The anonymous id sent with usage statistics is now kept per machine, in `%LOCALAPPDATA%\Reqnroll` on Windows, instead of following you to other machines. (#1246 by @clrudolphi)
-- **Visual Studio:** New Reqnroll projects use Reqnroll 3.3.4, Microsoft.NET.Test.Sdk 18.12.0, MSTest 4.5.3, NUnit3TestAdapter 6.4.0 and TUnit 1.90.3. (#1515 by @clrudolphi)
+- **Visual Studio:** New Reqnroll projects use Reqnroll 3.3.4, Microsoft.NET.Test.Sdk 18.12.0, MSTest 4.5.3, NUnit 5.0.0, NUnit3TestAdapter 6.4.0, xunit.runner.visualstudio 4.0.2 and TUnit 1.90.6. xUnit.v3 projects stay on 3.2.2, because 4.x no longer runs with plain `dotnet test`. (#1502, #1515 by @clrudolphi)
 - **All IDEs:** The comment at the top of the test-outcome reporter files the extensions write into a test project's `obj` folder (`<Project>.csproj.reqnroll-ide.targets` and the generated reporter sources) no longer mentions an issue number. Existing files are updated the next time the project is loaded or built. (#1510 by @clrudolphi)
 - **Visual Studio:** The extension no longer includes its own copies of `Microsoft.VisualStudio.Extensibility.Editor.Contracts`, `Microsoft.VisualStudio.ProjectSystem.Query`, `Microsoft.VisualStudio.Linux.ConnectionManager.Store`, `NuGet.VisualStudio` and `NuGet.VisualStudio.Contracts`. Visual Studio always loaded its own copies of these instead. (#1555 by @clrudolphi)
 
 ### Fixed
 
+- **Visual Studio:** A new Reqnroll project that targets .NET Framework 4.7.2 or 4.8.1 now builds. Its step definitions file used C# syntax those targets do not support, and an xUnit.v3 project was also missing a required setting. (#1502 by @clrudolphi)
 - **Visual Studio:** Rename Step no longer deletes `$0` from steps: `the price should be $0.0` used to become `the price must be .0`, and `$0` disappeared entirely, leaving the step unbound. The same applies to Comment/Uncomment, the "Define step(s)" quick fix and table formatting while typing. (#1587 by @clrudolphi)
 - **Visual Studio:** In Visual Studio 2022, the CodeLens line above scenarios in `.feature` files shows its Run and hook lenses instead of staying blank, and test runs started from Test Explorer report their results to the editor. (#648 by @clrudolphi)
 - **Visual Studio:** Rename Step no longer fails every time in Visual Studio 2022 with a "Method not found" error. (#1586 by @clrudolphi)
