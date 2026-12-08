@@ -46,6 +46,47 @@ public interface ICSharpBindingDiscoveryService
     Task RemoveFileAsync(DocumentUri uri, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Discovers the bindings declared in each of <paramref name="filePaths"/> into
+    /// <paramref name="owner"/>'s registry and into every project that consumes them (see
+    /// <see cref="BindingSourceConsumers"/>), without raising any registry-change event. The text
+    /// of an open buffer is used in preference to the file on disk; a file that is not open and
+    /// not on disk is skipped. Used for binding files a <c>reqnroll/projectFiles</c> delta added.
+    /// </summary>
+    /// <param name="owner">The project the files joined.</param>
+    /// <param name="filePaths">The added files.</param>
+    /// <param name="removedFilePaths">
+    /// The files the same delta removed. Their bindings help to find the consumers of
+    /// <paramref name="owner"/>, so call this before they are purged.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the remaining files.</param>
+    /// <returns>
+    /// The consuming projects (other than <paramref name="owner"/>) that were updated, each once.
+    /// The caller reconciles <paramref name="owner"/> and these projects once all files are done.
+    /// </returns>
+    /// <remarks>
+    /// A failure on one file or project is logged and the remaining work continues.
+    /// </remarks>
+    Task<IReadOnlyList<LspReqnrollProject>> AddFilesToProjectAsync(
+        LspReqnrollProject owner, IReadOnlyCollection<string> filePaths,
+        IReadOnlyCollection<string> removedFilePaths, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Re-reads the <c>.cs</c> files in <paramref name="filePaths"/> that changed or appeared on
+    /// disk, and replaces their entries in the registry of every owning project and of every project
+    /// that consumes them (see <see cref="BindingSourceConsumers"/>). Each project whose bindings may
+    /// have changed raises one registry-change event, as a source-level patch, however many files it
+    /// was given. Used for <c>workspace/didChangeWatchedFiles</c>.
+    /// </summary>
+    /// <remarks>
+    /// Left alone are files that are open (their editor buffer is authoritative), files no project
+    /// owns, files below an owning project's <c>bin</c> or <c>obj</c> folder, generated
+    /// <c>*.feature.cs</c> files, and files that are not on disk. Calls run one at a time, so text
+    /// read earlier is never applied over text read later. A failure on one file or project is logged
+    /// and the remaining work continues.
+    /// </remarks>
+    Task RefreshClosedFilesAsync(IReadOnlyCollection<string> filePaths, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Removes the bindings declared in each of <paramref name="filePaths"/> from
     /// <paramref name="owner"/>'s registry and from every project that consumes them (see
     /// <see cref="BindingSourceConsumers"/>), without raising any registry-change event. Used

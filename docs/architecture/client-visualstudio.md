@@ -111,7 +111,7 @@ sequenceDiagram
 | `LspInterceptingPipe`, `InterceptorPipeline`, `ILspMessageInterceptor`, `VsFacingSessionManager`, `VsSessionRouter`, `LspRequestCorrelator` | same | The pipe and its session handling. |
 | Interceptors: `TelemetryEventInterceptor`, `CodeLensRefreshInterceptor`, `TestOutcomesChangedInterceptor`, `RenameNotAppliedInterceptor`, `SourceControlEditCheckInterceptor`, `SemanticTokensClassificationInterceptor`, `DocumentActivationTrackingInterceptor`, `ScaffoldTrackingInterceptor`, `ShadowDocumentFilterInterceptor`, `ShutdownHandshakeInterceptor` | `…Extension/LspInterception`, `…/Classification` | Per-message behaviours. |
 | `VsProjectEventMonitor`, `VsProjectPayloadBuilder`, `LspProjectPreloadPusher` | `…Extension/LspNotifications` | Builds and sends project notifications from EnvDTE and project items; preload. |
-| `ProjectMemberFileWatcher`, `PhysicalMemberFileSystem` | same | Notices member files deleted (or restored) on disk. |
+| `ProjectMemberFileWatcher`, `PhysicalMemberFileSystem` | same | Notices member files deleted, restored or changed on disk, and configuration file changes. |
 | Feature services | `…Extension/<Feature>` (`FindStepUsages`, `GoToHooks`, `RenameStep`, `CommentToggle`, `FormatDocument`, `GoToStepDefinition`, `DocumentLinks`, `NavigationBar`, `RunTestCodeLens`, `HookFeatureCodeLens`, `StepCodeLens`, …) | Per-feature client logic. |
 | `Classification/*` | `…Extension/Classification` | `SemanticTokenClassificationStore`, `GherkinSemanticClassifier`. |
 | VSSDK integration | `…VSSDKIntegration` | Command filters and their Redirect bridges (`CommentToggle`, `FormatDocument`, `GoToDefinition`, `DocumentLinks`), `NavigationBar`, `HookCodeLens`, `RunTestCodeLens`, `LineCodeLens`, `Editor`, `IdeServices`, `ProjectSystem`, `WellKnownIds`, `TestLogger`, `TestReporter`, `Telemetry`. |
@@ -148,7 +148,7 @@ delta the monitor sends, and reports changes as ordinary `reqnroll/projectFiles`
 files itself.
 
 - An event only marks a path. One second after the last relevant event, the marked member files are looked up on disk,
-  so a delete-and-rewrite reports nothing and a branch switch reports one delta per project. A file that was reported
+  so a delete-and-rewrite is never a removal and a branch switch reports one delta per project. A file that was reported
   as removed and reappears is reported as added.
 - A re-baseline can arrive first and already leave the deleted file out (a build, a NuGet restore, a folder
   operation). The server does not drop bindings for a baseline, so the watcher checks such a file once more and still
@@ -160,6 +160,17 @@ files itself.
 - It uses `System.IO.FileSystemWatcher`, not the VS file change service: both rest on the same Windows directory
   notifications, and `FileSystemWatcher` lets the whole detection path run in unit tests against real folders.
 - A removal Visual Studio also reports may reach the server twice, which is harmless.
+
+**C# files changed on disk.** A branch switch or a pull also rewrites files that are not open, and Visual Studio sends
+nothing for those. The watcher therefore tracks the content (last-write time and length) of the C# member files, and
+the monitor reports the changed ones through `workspace/didChangeWatchedFiles`, all of one quiet period in one
+notification.
+
+- The content is first taken when the file is tracked. A later baseline or delta keeps what is known, so a change not
+  yet reported still is.
+- The watcher does not know which files are open. A save in the editor is reported too, and the server ignores it.
+- A file reported as removed that comes back is only reported as added: the server reads an added file.
+- Generated `*.feature.cs` files are not tracked.
 
 **Configuration files changed on disk.** Visual Studio never sends `workspace/didChangeWatchedFiles`, although the
 server registers watchers for its configuration files. The same watcher therefore also tracks each project's

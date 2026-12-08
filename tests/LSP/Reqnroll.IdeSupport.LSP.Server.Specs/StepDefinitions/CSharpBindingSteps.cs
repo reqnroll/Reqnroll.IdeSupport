@@ -67,6 +67,10 @@ public sealed class CSharpBindingSteps
         _ctx.Harness.Client.NotifyCsFileDeleted(uri);
     }
 
+    [When(@"the client reports that these files changed")]
+    public void WhenTheClientReportsThatTheseFilesChanged(Table table)
+        => _ctx.Harness.Client.NotifyFilesChanged(table.Rows.Select(r => _ctx.UriFor(r["path"])).ToArray());
+
     // ── Then ───────────────────────────────────────────────────────────────────
 
     [Then(@"the feature step ""(.*)"" is reported as unbound")]

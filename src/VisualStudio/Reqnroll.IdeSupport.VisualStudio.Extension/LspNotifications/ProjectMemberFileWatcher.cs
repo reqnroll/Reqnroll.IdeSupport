@@ -12,33 +12,36 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspNotifications;
 /// Watches files of the loaded projects on disk, for what Visual Studio does not tell the server.
 /// Of the feature and C# member files it reports the ones that disappear (and the reported ones that
 /// come back): Visual Studio raises no project-document event for a file deleted outside the IDE (a
-/// branch switch, <c>git rm</c>), so the server would keep the file's bindings otherwise. Of each
-/// project's configuration files (<see cref="ConfigurationFiles.WatchedFileNames"/>) it reports the
-/// ones created, changed or deleted: Visual Studio never sends
-/// <c>workspace/didChangeWatchedFiles</c> for them.
+/// branch switch, <c>git rm</c>), so the server would keep the file's bindings otherwise. Of the C#
+/// member files it also reports the ones whose content changed, and of each project's configuration
+/// files (<see cref="ConfigurationFiles.WatchedFileNames"/>) the ones created, changed or deleted:
+/// Visual Studio never sends <c>workspace/didChangeWatchedFiles</c> for them.
 /// </summary>
 /// <remarks>
 /// <para>
 /// A file-system event only marks a path for a check. After a quiet period without further relevant
 /// events, each marked file is looked up on disk and reported when it differs from what the server
-/// was last told: a member file by its existence, a configuration file by its existence and its
-/// <see cref="FileStamp"/>. A member file deleted and written again therefore reports nothing, a
-/// branch switch reports one batch, and a lost or failed watch is recovered by checking every file
-/// below it.
+/// was last told: every file by its existence, a C# or configuration file also by its
+/// <see cref="FileStamp"/>. A file deleted and written again is therefore never reported as removed
+/// (a C# file is reported as changed), a branch switch reports one batch, and a lost or failed watch
+/// is recovered by checking every file below it. Which files are open is not known here: a save in
+/// the editor is reported too, and the server ignores it.
 /// </para>
 /// <para>
 /// A project folder holding member files is watched with its subfolders, any other one on its own,
 /// and a member file outside every project folder (linked or shared) has its own folder watched.
 /// Member files below a project's <c>bin</c> or <c>obj</c> folder are build output and are not
 /// watched. Events for anything that is neither a watched file nor a folder holding one are ignored,
-/// and so are writes to files whose content is not tracked, so build output does not postpone the
-/// quiet period.
+/// and so are writes to files whose content is not tracked (feature files and the generated
+/// <c>*.feature.cs</c> files among them), so build output does not postpone the quiet period.
 /// </para>
 /// <para>Thread-safe. The report callback is called on the quiet-period timer's thread.</para>
 /// </remarks>
 internal sealed class ProjectMemberFileWatcher : IDisposable
 {
     private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
+
+    private const int BindingRole = 1; // ProjectFileRole.Binding
 
     private readonly IMemberFileSystem _fileSystem;
     private readonly Action<IReadOnlyList<ProjectMemberFileChanges>> _report;
@@ -85,29 +88,36 @@ internal sealed class ProjectMemberFileWatcher : IDisposable
     /// because it was deleted, and a baseline alone does not make the server drop its bindings.
     /// </para>
     /// <para>
-    /// The first baseline of a project takes its configuration files as they are now, which is how
-    /// the server reads them when the project is loaded. A later baseline keeps what is already known
-    /// about them, so a change not yet reported still is.
+    /// The first baseline of a project takes the content of its C# and configuration files as it is
+    /// now, which is how the server reads them when the project is loaded. A later baseline keeps what
+    /// is already known about them, so a change not yet reported still is.
     /// </para>
     /// </remarks>
     public void SetProjectFiles(string projectFile, string targetFrameworkMoniker, IEnumerable<ProjectMemberFile> files)
     {
         var configurationFiles = LookUpConfigurationFiles(projectFile);
+        var project = new TrackedProject(projectFile, targetFrameworkMoniker);
+        foreach (var file in files)
+        {
+            if (LookUpMemberFile(project.Folder, file.Path, file.Role) is { } member)
+                project.Files[member.Key] = member;
+        }
 
         lock (_gate)
         {
             if (_disposed)
                 return;
 
-            var project = new TrackedProject(projectFile, targetFrameworkMoniker);
-            foreach (var file in files)
-                Track(project, file.Path, file.Role);
-
             var projectKey = PathUtils.NormalizeForComparison(projectFile);
             if (_projects.TryGetValue(projectKey, out var previous))
             {
-                foreach (var file in previous.Files.Values.Where(f => f.Present && !project.Files.ContainsKey(f.Key)))
-                    project.Files.Add(file.Key, new TrackedFile(file.Key, file.Path, file.Role, isDropped: true));
+                foreach (var file in previous.Files.Values)
+                {
+                    if (project.Files.TryGetValue(file.Key, out var listed))
+                        listed.KeepKnownContent(file);
+                    else if (file.Present)
+                        project.Files.Add(file.Key, new TrackedFile(file.Key, file.Path, file.Role, isDropped: true));
+                }
             }
 
             foreach (var file in configurationFiles)
@@ -129,17 +139,28 @@ internal sealed class ProjectMemberFileWatcher : IDisposable
     /// </summary>
     public void ApplyDelta(string projectFile, IEnumerable<ProjectFileDelta> entries)
     {
+        var folder = FolderOf(projectFile);
+        var changes = entries
+            .Select(entry => (Entry: entry, Added: entry.Added ? LookUpMemberFile(folder, entry.Path, entry.Role) : null))
+            .ToList();
+
         lock (_gate)
         {
             if (_disposed || !_projects.TryGetValue(PathUtils.NormalizeForComparison(projectFile), out var project))
                 return;
 
-            foreach (var entry in entries)
+            foreach (var (entry, added) in changes)
             {
-                if (entry.Added)
-                    Track(project, entry.Path, entry.Role);
-                else
+                if (!entry.Added)
+                {
                     project.Files.Remove(PathUtils.NormalizeForComparison(entry.Path));
+                }
+                else if (added is not null)
+                {
+                    if (project.Files.TryGetValue(added.Key, out var known))
+                        added.KeepKnownContent(known);
+                    project.Files[added.Key] = added;
+                }
             }
 
             OnMembershipChanged(project);
@@ -185,13 +206,18 @@ internal sealed class ProjectMemberFileWatcher : IDisposable
         _quietPeriod.Dispose();
     }
 
-    private static void Track(TrackedProject project, string path, int role)
+    // The entry for a member file, with its content as it is on disk now; null for a file that is not
+    // watched. Called without _gate, because it looks the file up.
+    private TrackedFile? LookUpMemberFile(string projectFolder, string path, int role)
     {
         var key = PathUtils.NormalizeForComparison(path);
-        if (key.Length == 0 || IsBuildOutput(project, key))
-            return;
+        if (key.Length == 0 || IsBuildOutput(projectFolder, key))
+            return null;
 
-        project.Files[key] = new TrackedFile(key, path, role);
+        // Generated feature code-behind holds no bindings.
+        return role == BindingRole && !key.EndsWith(".feature.cs", StringComparison.OrdinalIgnoreCase)
+            ? TrackedFile.Source(key, path, role, _fileSystem.GetFileStamp(path))
+            : new TrackedFile(key, path, role);
     }
 
     // The project's configuration files as they are on disk now, absent ones included so that
@@ -212,9 +238,9 @@ internal sealed class ProjectMemberFileWatcher : IDisposable
     private static string FolderOf(string projectFile)
         => Path.GetDirectoryName(PathUtils.NormalizeForComparison(projectFile)) ?? string.Empty;
 
-    private static bool IsBuildOutput(TrackedProject project, string path)
-        => PathUtils.IsUnderFolder(path, Path.Combine(project.Folder, "bin")) ||
-           PathUtils.IsUnderFolder(path, Path.Combine(project.Folder, "obj"));
+    private static bool IsBuildOutput(string projectFolder, string path)
+        => PathUtils.IsUnderFolder(path, Path.Combine(projectFolder, "bin")) ||
+           PathUtils.IsUnderFolder(path, Path.Combine(projectFolder, "obj"));
 
     // Called under _gate.
     private void OnMembershipChanged(TrackedProject project)
@@ -264,8 +290,8 @@ internal sealed class ProjectMemberFileWatcher : IDisposable
                 // Retried at every change of membership, so only the first failure is a warning.
                 _logger.Log(
                     _unwatchable.Add(target.Folder) ? LogLevel.Warning : LogLevel.Debug, ex,
-                    "ProjectMemberFileWatcher: cannot watch {Folder}; files deleted there outside Visual Studio, " +
-                    "and changes to configuration files there, are not noticed until the next build.", target.Folder);
+                    "ProjectMemberFileWatcher: cannot watch {Folder}; files deleted or changed there outside " +
+                    "Visual Studio are not noticed until the next build.", target.Folder);
             }
         }
     }
@@ -458,11 +484,15 @@ internal sealed class ProjectMemberFileWatcher : IDisposable
                 if (file.Role is { } role)
                 {
                     // A membership change is only about whether the file is there: new content must
-                    // not reach the server as an added file.
+                    // not reach the server as an added file. The server reads a restored file anyway.
                     if (existenceChanged)
                     {
                         projectChanges.Members.Add(new MemberFileChange(
                             file.Path, role, exists ? MemberFileChangeKind.Restored : MemberFileChangeKind.Removed));
+                    }
+                    else
+                    {
+                        projectChanges.Watched.Add(new WatchedFileChange(file.Path, WatchedFileChangeType.Changed));
                     }
                 }
                 else
@@ -553,6 +583,23 @@ internal sealed class ProjectMemberFileWatcher : IDisposable
         /// <summary>A configuration file as found on disk; <paramref name="stamp"/> is null when it is not there.</summary>
         public static TrackedFile Configuration(string key, string path, FileStamp? stamp)
             => new(key, path, role: null) { TracksContent = true, Present = stamp is not null, Stamp = stamp };
+
+        /// <summary>
+        /// A member file whose content is tracked. The server counts it as there even when
+        /// <paramref name="stamp"/> is null, so that a missing file is reported.
+        /// </summary>
+        public static TrackedFile Source(string key, string path, int role, FileStamp? stamp)
+            => new(key, path, role) { TracksContent = true, Stamp = stamp };
+
+        /// <summary>
+        /// Takes over what the server was last told about the content from the entry this one replaces,
+        /// so a change not yet reported still is. An entry of a file reported as removed knows nothing.
+        /// </summary>
+        public void KeepKnownContent(TrackedFile known)
+        {
+            if (TracksContent && known.TracksContent && known.Present)
+                Stamp = known.Stamp;
+        }
 
         public string Key { get; }
         public string Path { get; }

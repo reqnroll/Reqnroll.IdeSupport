@@ -63,14 +63,15 @@ internal sealed class MembershipIndex
                 $"[Membership] Applied delta for '{parameters.ProjectFile}' " +
                 $"[{parameters.TargetFrameworkMoniker}]: {parameters.Files.Length} change(s).");
 
-            // A binding-role file removed from the project (e.g. the user deletes a .cs
-            // step-definition file) must also have its stale entries purged from the project's
-            // binding registry -- otherwise the step keeps showing as bound until the next full
-            // build. The membership index alone doesn't drive matching; the registry does, so the
-            // removed paths travel with the notification for its handler to purge.
-            var removedBindingPaths = parameters.Files
-                .Where(entry => !entry.Added && entry.Role == ProjectFileRole.Binding)
-                .Select(entry => entry.Path)
+            // The membership index alone doesn't drive matching; the binding registry does. So the
+            // binding files the delta added or removed travel with the notification, for its
+            // handler to discover or purge -- otherwise a new step stays undefined, and a deleted
+            // one stays bound, until the next full build. The last entry for a path decides, as it
+            // does in the index.
+            var bindingEntries = parameters.Files
+                .GroupBy(entry => FileKey.FromPath(entry.Path))
+                .Select(group => group.Last())
+                .Where(entry => entry.Role == ProjectFileRole.Binding)
                 .ToList();
 
             // The delta may re-attribute a file that's already open (e.g. Solution Explorer
@@ -90,7 +91,11 @@ internal sealed class MembershipIndex
                 // backgrounded work even runs -- defeating the notification entirely.
                 FireAndForgetExtensions.FireAndForget(
                     () => _mediator.Publish(
-                        new ProjectMembershipDeltaAppliedNotification(deltaProject, removedBindingPaths),
+                        new ProjectMembershipDeltaAppliedNotification(deltaProject)
+                        {
+                            AddedBindingPaths = bindingEntries.Where(e => e.Added).Select(e => e.Path).ToList(),
+                            RemovedBindingPaths = bindingEntries.Where(e => !e.Added).Select(e => e.Path).ToList()
+                        },
                         CancellationToken.None),
                     _logger, nameof(HandleProjectFilesAsync));
             }

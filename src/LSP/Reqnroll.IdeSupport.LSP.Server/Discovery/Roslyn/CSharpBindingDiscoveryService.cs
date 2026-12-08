@@ -1,6 +1,7 @@
 ﻿using OmniSharp.Extensions.LanguageServer.Protocol;
 using Reqnroll.IdeSupport.Common;
 using Reqnroll.IdeSupport.Common.Logging;
+using Reqnroll.IdeSupport.Common.ProjectSystem;
 using Reqnroll.IdeSupport.LSP.Core.Bindings;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
 using Reqnroll.IdeSupport.LSP.Server.Documents;
@@ -36,6 +37,8 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
     private readonly ICSharpFileTextCache _csharpFileTextCache;
     private readonly ILspTelemetryService? _telemetryService;
     private readonly IProjectTelemetryRelevance? _telemetryRelevance;
+    private readonly IFileSystemForIDE _fileSystem;
+    private readonly SemaphoreSlim _refreshGate = new(1, 1);
 
     /// <summary>Initializes a new instance of the <see cref="CSharpBindingDiscoveryService"/> class.</summary>
     /// <param name="scopeManager">Resolves the projects that own a file.</param>
@@ -45,13 +48,16 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
     /// <param name="telemetryRelevance">
     /// Decides which owners the event may report on. When omitted, every owner counts.
     /// </param>
+    /// <param name="fileSystem">Reads the <c>.cs</c> files that are not open.</param>
     public CSharpBindingDiscoveryService(
         ILspWorkspaceScopeManager scopeManager,
         IIdeSupportLogger logger,
         ICSharpFileTextCache csharpFileTextCache,
         ILspTelemetryService? telemetryService = null,
-        IProjectTelemetryRelevance? telemetryRelevance = null)
+        IProjectTelemetryRelevance? telemetryRelevance = null,
+        IFileSystemForIDE? fileSystem = null)
     {
+        _fileSystem = fileSystem ?? new FileSystemForIDE();
         _scopeManager = scopeManager;
         _logger = logger;
         _csharpFileTextCache = csharpFileTextCache;
@@ -208,6 +214,147 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
     }
 
     /// <inheritdoc/>
+    public async Task<IReadOnlyList<LspReqnrollProject>> AddFilesToProjectAsync(
+        LspReqnrollProject owner, IReadOnlyCollection<string> filePaths,
+        IReadOnlyCollection<string> removedFilePaths, CancellationToken cancellationToken)
+    {
+        if (filePaths.Count == 0)
+            return [];
+
+        var libraryConsumers = BindingSourceConsumers.FindForLibrary(_scopeManager, owner, removedFilePaths);
+        var updatedConsumers = new List<LspReqnrollProject>();
+
+        foreach (var filePath in filePaths)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!TryGetSourceText(filePath, out var text))
+                continue;
+
+            foreach (var project in WithConsumers([owner], filePath).Union(libraryConsumers))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    // notify: false -- the caller reconciles every updated project once, after all
+                    // files are discovered, instead of once per file and project.
+                    await ApplyToProjectAsync(project, filePath, text, notify: false).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(
+                        $"[Roslyn] Failed to discover bindings in '{filePath}' for project " +
+                        $"'{project.ProjectName}': {ex.Message}");
+                    continue;
+                }
+
+                if (!ReferenceEquals(project, owner) && !updatedConsumers.Contains(project))
+                    updatedConsumers.Add(project);
+            }
+        }
+
+        return updatedConsumers;
+    }
+
+    /// <inheritdoc/>
+    public async Task RefreshClosedFilesAsync(
+        IReadOnlyCollection<string> filePaths, CancellationToken cancellationToken)
+    {
+        await _refreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var changed = new List<ConnectorBindingRegistryProvider>();
+            foreach (var (filePath, projects) in ResolveRefreshTargets(filePaths))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!TryGetSourceText(filePath, out var text))
+                    continue;
+
+                foreach (var project in projects)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!project.Properties.TryGetValue(typeof(ConnectorBindingRegistryProvider), out var obj)
+                        || obj is not ConnectorBindingRegistryProvider provider)
+                        continue;
+
+                    var hadBindings = provider.Current.HasAnyBindingFor(filePath);
+                    try
+                    {
+                        // notify: false -- each changed project is announced once, below.
+                        await ApplyToProjectAsync(project, filePath, text, notify: false).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _logger.LogWarning(
+                            $"[Roslyn] Failed to re-read '{filePath}' for project " +
+                            $"'{project.ProjectName}': {ex.Message}");
+                        continue;
+                    }
+
+                    // A binding that only moved matters too: the match results carry its location.
+                    // So no comparison of expressions here, unlike for an edit.
+                    if ((hadBindings || provider.Current.HasAnyBindingFor(filePath)) && !changed.Contains(provider))
+                        changed.Add(provider);
+                }
+            }
+
+            foreach (var provider in changed)
+                provider.NotifyPatched();
+        }
+        finally
+        {
+            _refreshGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// The files of <paramref name="filePaths"/> to re-read, each with the projects to patch. Resolved
+    /// for all files before any registry is patched, because consumers are recognised by the bindings
+    /// their registries hold.
+    /// </summary>
+    private List<(string FilePath, IReadOnlyList<LspReqnrollProject> Projects)> ResolveRefreshTargets(
+        IReadOnlyCollection<string> filePaths)
+    {
+        var openFiles = _csharpFileTextCache.All
+            .Select(entry => FileKey.FromPath(entry.Uri.GetFileSystemPath()))
+            .ToHashSet();
+        var libraryConsumers = new Dictionary<LspReqnrollProject, IReadOnlyList<LspReqnrollProject>>();
+        var targets = new List<(string, IReadOnlyList<LspReqnrollProject>)>();
+
+        foreach (var filePath in filePaths.DistinctBy(FileKey.FromPath))
+        {
+            if (string.IsNullOrEmpty(filePath)
+                || filePath.EndsWith(".feature.cs", StringComparison.OrdinalIgnoreCase)
+                || openFiles.Contains(FileKey.FromPath(filePath)))
+                continue;
+
+            // A build writes many files below bin and obj, so this has to stay cheap.
+            var owners = _scopeManager.ResolveOwners(DocumentUri.FromFileSystemPath(filePath))
+                .Where(project => !IsBuildOutput(filePath, project))
+                .ToList();
+            if (owners.Count == 0)
+                continue;
+
+            // A file that had no bindings so far shows no consumer by itself, so the consumers of
+            // the owning library are added.
+            var consumersOfOwners = owners.SelectMany(owner =>
+            {
+                if (!libraryConsumers.TryGetValue(owner, out var consumers))
+                    libraryConsumers[owner] = consumers = BindingSourceConsumers.FindForLibrary(_scopeManager, owner, []);
+                return consumers;
+            });
+
+            targets.Add((filePath, WithConsumers(owners, filePath).Union(consumersOfOwners).ToList()));
+        }
+
+        return targets;
+    }
+
+    private static bool IsBuildOutput(string filePath, LspReqnrollProject project)
+        => !string.IsNullOrEmpty(project.ProjectFolder)
+           && (PathUtils.IsUnderFolder(filePath, Path.Combine(project.ProjectFolder, "bin"))
+               || PathUtils.IsUnderFolder(filePath, Path.Combine(project.ProjectFolder, "obj")));
+
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<LspReqnrollProject>> RemoveFilesFromProjectAsync(
         LspReqnrollProject owner, IReadOnlyCollection<string> filePaths, CancellationToken cancellationToken)
     {
@@ -246,6 +393,45 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
         }
 
         return purgedConsumers ?? (IReadOnlyList<LspReqnrollProject>)[];
+    }
+
+    /// <summary>
+    /// The current text of <paramref name="filePath"/>: its open buffer when it has one, otherwise
+    /// the file on disk. False when there is neither, or the file cannot be read.
+    /// </summary>
+    private bool TryGetSourceText(string filePath, out string text)
+    {
+        text = string.Empty;
+        if (string.IsNullOrEmpty(filePath))
+            return false;
+
+        // Looked up per file, just before it is applied, so that typing during a large delta is not
+        // overwritten with older text. Matched by file rather than by URI spelling.
+        var file = FileKey.FromPath(filePath);
+        var openBuffer = _csharpFileTextCache.All
+            .FirstOrDefault(entry => FileKey.FromPath(entry.Uri.GetFileSystemPath()) == file);
+        if (openBuffer is not null)
+        {
+            text = openBuffer.Text;
+            return true;
+        }
+
+        try
+        {
+            if (!_fileSystem.File.Exists(filePath))
+            {
+                _logger.LogVerbose($"[Roslyn] '{filePath}' is not on disk; nothing to discover.");
+                return false;
+            }
+
+            text = _fileSystem.File.ReadAllText(filePath);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning($"[Roslyn] Could not read '{filePath}': {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>

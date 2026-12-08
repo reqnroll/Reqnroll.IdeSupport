@@ -48,9 +48,9 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspNotifications;
 /// here, and its findings go out as <c>reqnroll/projectFiles</c> deltas. A removal that both it and
 /// Visual Studio report is harmless: the server ignores a file it no longer knows.
 ///
-/// Visual Studio never sends <c>workspace/didChangeWatchedFiles</c> either, so the same watcher also
-/// watches each project's configuration files (<c>reqnroll.json</c> and its siblings), and this class
-/// sends that notification for them.
+/// Visual Studio never sends <c>workspace/didChangeWatchedFiles</c> either, so this class sends that
+/// notification for what the same watcher finds changed: the content of C# member files, and each
+/// project's configuration files (<c>reqnroll.json</c> and its siblings).
 /// </remarks>
 internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocumentsEvents2
 {
@@ -76,7 +76,7 @@ internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocume
     // How long the watched files must be left alone before what changed on disk is reported.
     private static readonly TimeSpan FileQuietPeriod = TimeSpan.FromSeconds(1);
 
-    // Notices member files deleted outside Visual Studio, and configuration file changes.
+    // Notices member files deleted or changed outside Visual Studio, and configuration file changes.
     private readonly ProjectMemberFileWatcher _memberFiles;
 
     // Resolved lazily (not in the constructor) since MEF composition may not be ready yet at

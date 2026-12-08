@@ -103,7 +103,7 @@ Visual Studio extension [watches the files itself](client-visualstudio.md).
 | `ReqnrollProjectDetector` | `…LSP.Core/Discovery` | The "is this a Reqnroll test project" gate. |
 | `ScopeNormalizer` | `…LSP.Core/Bindings` | Single place that reduces a binding's scopes. |
 | `BindingImporter` | `…LSP.Core/Bindings` | Imports wire entries; `GroupByAttribute`, `GetBindingError`. |
-| `WatchedFilesHandler` | `…LSP.Server/Workspace` | Watches `**/reqnroll.json`, `**/.editorconfig`, `**/bin/**/*.dll`. |
+| `WatchedFilesHandler` | `…LSP.Server/Workspace` | Watches the configuration files, `**/.editorconfig`, `**/bin/**/*.dll` and `**/*.cs` (creation and change). |
 
 ## 6. Behaviour and contracts
 
@@ -122,6 +122,26 @@ registry, step matching is skipped and steps stay unclassified.
 membership index, falling back to longest folder-prefix only for a project with no baseline yet. The patch fans out to
 every owner (a linked `.cs` belongs to several). The same lookup gates it: a `.cs` that no project's index claims, for
 example one excluded from its `.csproj` but open in the editor, contributes to no registry.
+
+A `reqnroll/projectFiles` delta is a second source-level trigger. The binding files it adds are discovered, from the
+open buffer when there is one and from disk otherwise, and the files it removes are purged. Both reach the projects that
+consume a binding library's files without owning them (`BindingSourceConsumers`). A new file has no bindings in any
+registry yet, so the library's consumers are recognised by the other files their registries report: files only that
+library owns, or files the same delta removed.
+
+A `workspace/didChangeWatchedFiles` event for a `.cs` file that was created or changed is the third. It is what a
+branch switch or a pull produces for the files that are not open. `WatchedFilesHandler` hands all the files of one
+notification to `CSharpBindingDiscoveryService.RefreshClosedFilesAsync` in the background, which:
+
+- skips open files (the editor buffer is authoritative), files no project owns, files below an owning project's `bin`
+  or `obj` folder and the generated `*.feature.cs` files, so a build costs little although it writes many `.cs` files;
+- reads the rest from disk into the owning registries and those of the consuming projects, found the same way as for an
+  added file;
+- announces each project once, as a source-level patch, if any of the files had or now has bindings in it. A binding
+  that only moved counts, because navigation uses the location.
+
+A file reported as deleted that is on disk again is handled as a changed one: removing its bindings first would forget
+who consumes them. A file that is gone is purged as before.
 
 ### 6.3 Which projects the Connector runs for
 
@@ -301,6 +321,13 @@ detecting it would mean resolving constants from source, which Roslyn discovery 
   files are obtained. A skipped test in `StepDefinitionFileParserTests` records it.
 - The runtime compares feature and scenario titles case-insensitively (`BindingScope.Match`), while
   `ProjectBinding.MatchScope` compares case-sensitively. This predates scope normalization and is independent of it.
+- **A consumer of a binding library is only known by bindings it already has.** When a delta adds a file to a library,
+  or a file of it changes, and the consumer's registry reports nothing else from it (for example its first
+  step-definition file), the consumer learns of the new bindings at its next build.
+- **A re-read from source replaces what the Connector found in that file**, so the custom-derived attributes above are
+  lost for a file that changed on disk until the next build.
+- **A file opened between its change on disk and the client's report of it** is left to its buffer, and opening a file
+  the Connector already covered does not parse it. Its bindings are updated at the first edit or the next build.
 
 ## 9. Testing
 

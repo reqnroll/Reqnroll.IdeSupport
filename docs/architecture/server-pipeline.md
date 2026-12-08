@@ -179,7 +179,7 @@ Internal notifications (all in `Pipeline/`). **Kind** follows the convention in 
 | `BindingRegistryReplacedNotification` | effect | `BindingRegistryProviderRouter` after a Connector run | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler`; `ReqnrollProjectPresenceHandler` |
 | `ProjectMembershipBaselineReceivedNotification` | cause | `MembershipIndex` when a baseline arrives for a registered project; `LspWorkspaceScopeManager` when the project registers after its baseline | `BindingRegistryChangedHandler` (same full reconcile as a replacement); `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
 | `BindingRegistryPatchedNotification` | effect | `BindingRegistryProviderRouter` after a Roslyn per-file patch | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
-| `ProjectMembershipDeltaAppliedNotification` | cause | `MembershipIndex`, once per applied `reqnroll/projectFiles` delta, carrying the binding-role files it removed | `BindingRegistryChangedHandler` (purges the removed files' bindings, then reconciles the project's feature files); `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
+| `ProjectMembershipDeltaAppliedNotification` | cause | `MembershipIndex`, once per applied `reqnroll/projectFiles` delta, carrying the binding-role files it added and removed | `BindingRegistryChangedHandler` (discovers the added files' bindings and purges the removed files' ones, then reconciles the feature files of the project and of the projects that consume those files); `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
 | `ProjectConfigurationChangedNotification` | cause | `WatchedFilesHandler` when `reqnroll.json` or a sibling configuration file changes the configuration; `LspWorkspaceScopeManager` when a `reqnroll/projectLoaded` re-send shows changed configuration | `ProjectConfigurationChangedHandler` (bumps the config generation, then reconciles the project's feature files) |
 
 `reqnroll/projectLoaded` and `reqnroll/projectFiles` are not MediatR notifications. Both are routed directly to
@@ -199,7 +199,9 @@ Because parse and match are not separate stages, there is no "parsed" event: `Fe
 
 Both discovery sources converge on one path. On a `.cs` `didOpen`/`didChange`, `TextDocumentSyncHandler` calls
 `ICSharpBindingDiscoveryService` directly (no extra notification hop). That patches the owning project's
-`ConnectorBindingRegistryProvider`, which raises `BindingRegistryChanged`. A build detected through
+`ConnectorBindingRegistryProvider`, which raises `BindingRegistryChanged`. `.cs` files that changed on disk, reported
+through `workspace/didChangeWatchedFiles`, go through the same service in the background, which raises the event once
+per project and notification (see [binding-discovery.md](binding-discovery.md)). A build detected through
 `WatchedFilesHandler` raises the same event after the Connector refresh. `BindingRegistryChangedHandler` then
 has `IProjectFeatureFileReconciler` re-parse every open feature file against the updated registry, atomically
 replacing the tag tree and match set, and republish `MatchCacheChangedNotification` for each. The same reconciler
@@ -208,7 +210,8 @@ serves every other reason a project's feature files go stale: a project configur
 
 `CSharpDiagnosticsRegistryChangedHandler` subscribes independently: on any change it re-pushes
 `textDocument/publishDiagnostics` for every open `.cs` file owned by the affected project, reading each binding's
-`Error` from the registry through `ICSharpDiagnosticsAggregator`. The registry's change-detection gate compares
+`Error` from the registry through `ICSharpDiagnosticsAggregator`. A membership delta discovers its added files without a
+registry event, so `BindingRegistryChangedHandler` publishes the diagnostics of an added file that is open itself. The registry's change-detection gate compares
 `Error` too, so a validity-only edit (for example removing `static` from a hook) raises a change on its own. Because
 an invalid binding never matches a step, that edit also correctly refreshes "undefined step" diagnostics in `.feature`
 files.
