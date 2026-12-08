@@ -473,8 +473,8 @@ public sealed class RenameHandler
         _postApplyCoordinator.StagePendingCommit(uri, builder, csFileUri, newCsText);
 
         // Returns immediately for every client; for VS it queues the workspace/applyEdit push to
-        // run *after* this response is sent, which is what stops the edit's own didOpen from
-        // cancelling this very request with ContentModified. See its remarks.
+        // run *after* this response is sent, so the client round-trip does not hold the Serial
+        // lane. See its remarks.
         _postApplyCoordinator.SchedulePostResponseApply(uri, builder);
 
         SendRenameTelemetry(

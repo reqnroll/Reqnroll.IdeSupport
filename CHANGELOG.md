@@ -41,6 +41,7 @@ an entry.
 
 ### Fixed
 
+- **All IDEs:** A request such as completion no longer goes unanswered when you type while the language server is still busy with a file you closed or a command you ran. Requests are also no longer rejected just because the document changed. (#1620 by @clrudolphi)
 - **Visual Studio:** A new Reqnroll project that targets .NET Framework 4.7.2 or 4.8.1 now builds. Its step definitions file used C# syntax those targets do not support, and an xUnit.v3 project was also missing a required setting. (#1502 by @clrudolphi)
 - **Visual Studio:** Rename Step no longer deletes `$0` from steps: `the price should be $0.0` used to become `the price must be .0`, and `$0` disappeared entirely, leaving the step unbound. The same applies to Comment/Uncomment, the "Define step(s)" quick fix and table formatting while typing. (#1587 by @clrudolphi)
 - **Visual Studio:** In Visual Studio 2022, the CodeLens line above scenarios in `.feature` files shows its Run and hook lenses instead of staying blank, and test runs started from Test Explorer report their results to the editor. (#648 by @clrudolphi)

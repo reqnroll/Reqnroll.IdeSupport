@@ -554,8 +554,8 @@ public class StepRenameHandlerTests
         result.Should().NotBeNull();
 
         // Pushed *after* the response, not during it — so this is eventual, not
-        // synchronous. Pushing from inside the request is what let the edit's own didOpen cancel
-        // that request with ContentModified.
+        // synchronous. Pushing from inside the request would hold the Serial lane for the whole
+        // client round-trip.
         await EventuallyAsync(() => _languageServer.Received(1).SendRequest(
             "workspace/applyEdit", Arg.Any<ApplyWorkspaceEditParams>()));
     }

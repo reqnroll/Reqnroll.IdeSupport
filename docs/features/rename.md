@@ -151,9 +151,9 @@ sequenceDiagram
     end
 ```
 
-The push cannot happen inside the request: applying it makes Visual Studio open closed files, and the resulting
-`didOpen` would cancel the still-running rename request with `ContentModified`. So a failed push has no request left to
-fail, which is why it is reported with its own notification.
+The push does not happen inside the request: `textDocument/rename` runs on OmniSharp's serial lane, and a client
+round-trip there, including Visual Studio opening closed files, would hold up every edit and request behind it. So a
+failed push has no request left to fail, which is why it is reported with its own notification.
 
 Source control is asked before Visual Studio sees the push because Visual Studio's own answer cannot be trusted for this
 case. Left to itself, its editor asks while applying the edit, one file at a time; if the user cancels, that file's change

@@ -192,6 +192,15 @@ public sealed class LspServerHarness : IAsyncDisposable
     private ApplyWorkspaceEditParams? _lastApplyEdit;
     private TaskCompletionSource<int> _applyEditSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    private SemaphoreSlim? _applyEditHold;
+
+    /// <summary>Withholds the replies to <c>workspace/applyEdit</c> until <see cref="ReleaseApplyEditReplies"/>.</summary>
+    public void HoldApplyEditReplies() =>
+        _applyEditHold = new SemaphoreSlim(0);
+
+    /// <summary>Sends the replies withheld by <see cref="HoldApplyEditReplies"/>.</summary>
+    public void ReleaseApplyEditReplies() => _applyEditHold?.Release();
+
     public ApplyWorkspaceEditParams? LastApplyEdit
     {
         get { lock (_applyEditLock) return _lastApplyEdit; }
@@ -364,10 +373,12 @@ public sealed class LspServerHarness : IAsyncDisposable
             // LSP defines this as a server-initiated request (not notification) — client must respond.
             options.OnRequest<ApplyWorkspaceEditParams, ApplyWorkspaceEditResponse>(
                 "workspace/applyEdit",
-                (p, _) =>
+                async (p, _) =>
                 {
                     RecordApplyEdit(p);
-                    return Task.FromResult(new ApplyWorkspaceEditResponse { Applied = true });
+                    if (_applyEditHold is { } hold)
+                        await hold.WaitAsync().ConfigureAwait(false);
+                    return new ApplyWorkspaceEditResponse { Applied = true };
                 });
         }).ConfigureAwait(false);
 

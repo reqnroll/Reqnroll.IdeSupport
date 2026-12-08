@@ -11,8 +11,7 @@ namespace Reqnroll.IdeSupport.LSP.Server.Hosting;
 /// in its request table for the life of the process. This periodically removes the completed entries.
 /// </summary>
 /// <remarks>
-/// It deliberately leaves request dispatch alone. Making requests complete asynchronously also stops
-/// the leak, but then a following <c>didChange</c> cancels them with <c>ContentModified</c>.
+/// It deliberately leaves request dispatch alone and only removes entries OmniSharp has finished with.
 /// It reads private members of OmniSharp 0.19.9; <c>RequestRelease.feature</c> fails if they move.
 /// Remove once the library releases the fix.
 /// </remarks>

@@ -303,12 +303,10 @@ public static class LanguageServerOptionsExtensions
         // the same reason as the project-lifecycle notifications above: renames are user-driven and
         // rare, unlike the per-keystroke handlers this codebase deliberately keeps off that lane.
         //
-        // This also makes the request immune to OmniSharp's global Parallel→Serial ContentModified
-        // cancellation — but that is a secondary benefit, not the reason: the rename
-        // handler already removes the self-inflicted didOpen that triggered it, by moving the
-        // workspace/applyEdit push out of the request. Note that move is a *prerequisite* for this
-        // line, not merely a companion: holding this shared lane across a client round-trip would block every other
-        // didOpen/didChange and the start of all newly-arriving Parallel requests for its duration.
+        // The rename handler moves its workspace/applyEdit push out of the request, which is a
+        // prerequisite for this line: holding this shared lane across a client round-trip would
+        // block every other didOpen/didChange and the start of all newly-arriving Parallel
+        // requests for its duration.
         options.OnRequest<RenameParams, WorkspaceEdit>(
             LspStandardMethodNames.TextDocumentRename,
             async (request, ct) =>
