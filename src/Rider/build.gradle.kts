@@ -5,10 +5,11 @@ import org.jetbrains.changelog.markdownToHTML
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask
 import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask
+import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
 plugins {
-    kotlin("jvm") version "2.4.21"
+    kotlin("jvm") version "2.5.0"
     id("org.jetbrains.intellij.platform") version "2.20.1"
     // Only for markdownToHTML, which turns the release notes into the HTML plugin.xml's change notes need.
     id("org.jetbrains.changelog") version "2.5.0"
@@ -136,15 +137,15 @@ kotlin {
     // (compiler-version) API/language level with kotlin("jvm") 2.4.x once emitted a reference to
     // kotlin.coroutines.jvm.internal.SpillingKt (a suspend-fn codegen helper added after 2.0) that an
     // older Rider didn't have, which verifyPlugin caught as a COMPATIBILITY_PROBLEMS NoSuchClassError
-    // risk. Pinned to 2.0, which every Rider since 2024.3 bundles; raising it is safe only up to the
-    // Kotlin version riderSdkVersion's Rider bundles, which verifyPlugin checks.
+    // risk. Pinned to 2.3, the oldest level the Kotlin 2.5 compiler does not deprecate; raising it is safe
+    // only up to the Kotlin version riderSdkVersion's Rider bundles, which verifyPlugin checks.
     compilerOptions {
-        apiVersion.set(KotlinVersion.KOTLIN_2_0)
-        languageVersion.set(KotlinVersion.KOTLIN_2_0)
+        apiVersion.set(KotlinVersion.KOTLIN_2_3)
+        languageVersion.set(KotlinVersion.KOTLIN_2_3)
         // The platform's interfaces declare real default methods; without this Kotlin generates
         // bridge overrides for every one of them in each implementing class, which makes plugin
         // classes "override" internal and deprecated platform methods they never mention.
-        freeCompilerArgs.add("-Xjvm-default=all")
+        jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)
     }
 }
 
