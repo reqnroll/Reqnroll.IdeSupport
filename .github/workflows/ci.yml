@@ -729,8 +729,29 @@ jobs:
         run: npm run changelog
         working-directory: ${{ env.VSCODE_DIR }}
 
+      # An installed extension loads the VSTest logger from testlogger/ and the MTP reporter's source
+      # bundle from mtpreporter/. vscode:prepublish builds neither, so both are staged here.
+      - name: Download TestLogger
+        uses: actions/download-artifact@v8
+        with:
+          name: testlogger
+          path: ${{ env.VSCODE_DIR }}/testlogger
+
+      - name: Setup .NET ${{ env.DOTNET_VERSION }}
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Write the MTP reporter source bundle
+        run: bash scripts/publish-mtpreporter.sh
+        working-directory: ${{ env.VSCODE_DIR }}
+
       - name: Package VSIX
         run: npx @vscode/vsce package --out "Reqnroll.IdeSupport.VSCode.${{ needs.changes.outputs.build_version }}.vsix"
+        working-directory: ${{ env.VSCODE_DIR }}
+
+      - name: Check VSIX contents
+        run: bash scripts/verify-vsix.sh "Reqnroll.IdeSupport.VSCode.${{ needs.changes.outputs.build_version }}.vsix"
         working-directory: ${{ env.VSCODE_DIR }}
 
       - name: Verify VSIX version
