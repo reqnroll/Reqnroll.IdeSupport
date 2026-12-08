@@ -259,6 +259,8 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
         LspReqnrollProject owner, IReadOnlyCollection<string> filePaths, CancellationToken cancellationToken)
     {
         List<LspReqnrollProject>? purgedConsumers = null;
+        // Recognised by the bindings the registries hold, so resolved before the purge removes any.
+        var libraryConsumers = BindingSourceConsumers.FindForLibrary(_scopeManager, owner, filePaths);
         foreach (var filePath in filePaths)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -267,7 +269,7 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
 
             // Consumers are found by the bindings their registries hold for this file, so they
             // are resolved before the purge removes those bindings.
-            foreach (var project in WithConsumers([owner], filePath))
+            foreach (var project in ProjectsToPurge(owner, filePath, libraryConsumers))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 try
@@ -335,6 +337,29 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
     }
 
     /// <summary>
+    /// The projects to purge <paramref name="filePath"/> from now that it has left
+    /// <paramref name="owner"/>: <paramref name="owner"/> and every consumer of the file. When
+    /// another project still includes the file (a shared or linked file), that project keeps its
+    /// bindings, and so does every consumer not known to use <paramref name="owner"/>, because it
+    /// may get them from that other project.
+    /// </summary>
+    private IReadOnlyList<LspReqnrollProject> ProjectsToPurge(
+        LspReqnrollProject owner, string filePath, IReadOnlyList<LspReqnrollProject> libraryConsumers)
+    {
+        var projects = WithConsumers([owner], filePath);
+        var stillIncluding = _scopeManager.GetProjectsForUri(DocumentUri.FromFileSystemPath(filePath))
+            .Where(project => !ReferenceEquals(project, owner))
+            .ToList();
+        if (stillIncluding.Count == 0)
+            return projects;
+
+        return projects
+            .Where(project => ReferenceEquals(project, owner)
+                              || (!stillIncluding.Contains(project) && libraryConsumers.Contains(project)))
+            .ToList();
+    }
+
+    /// <summary>
     /// Returns <paramref name="owners"/> followed by every project that consumes
     /// <paramref name="filePath"/>'s bindings without owning the file. Consumers are resolved
     /// before any patch is applied, so the set reflects the registries as they were before
@@ -348,8 +373,8 @@ public sealed class CSharpBindingDiscoveryService : ICSharpBindingDiscoveryServi
             return owners.ToList();
 
         _logger.LogVerbose(
-            $"[Roslyn] '{Path.GetFileName(filePath)}' is also consumed by " +
-            $"{string.Join(", ", consumers.Select(p => $"'{p.ProjectName}'"))}; patching those registries too.");
+            $"[Roslyn] '{Path.GetFileName(filePath)}' also has bindings in " +
+            $"{string.Join(", ", consumers.Select(p => $"'{p.ProjectName}'"))}.");
         return [.. owners, .. consumers];
     }
 

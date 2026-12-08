@@ -30,6 +30,7 @@ public class CSharpBindingDiscoveryServiceTests : IDisposable
 
     private readonly string _root1 = Path.Combine(Path.GetTempPath(), "CsBDSTests_" + Guid.NewGuid().ToString("N"));
     private readonly string _root2 = Path.Combine(Path.GetTempPath(), "CsBDSTests_" + Guid.NewGuid().ToString("N"));
+    private readonly string _root3 = Path.Combine(Path.GetTempPath(), "CsBDSTests_" + Guid.NewGuid().ToString("N"));
 
     private static readonly DocumentUri CsUri =
         DocumentUri.FromFileSystemPath("/workspace/src/StepDefinitions.cs");
@@ -39,6 +40,7 @@ public class CSharpBindingDiscoveryServiceTests : IDisposable
         _ideScope = new LspIdeScope(_ideLogger);
         Directory.CreateDirectory(_root1);
         Directory.CreateDirectory(_root2);
+        Directory.CreateDirectory(_root3);
     }
 
     public void Dispose()
@@ -46,6 +48,7 @@ public class CSharpBindingDiscoveryServiceTests : IDisposable
         // LspIdeScope is not IDisposable; no cleanup needed for it.
         try { if (Directory.Exists(_root1)) Directory.Delete(_root1, recursive: true); } catch { }
         try { if (Directory.Exists(_root2)) Directory.Delete(_root2, recursive: true); } catch { }
+        try { if (Directory.Exists(_root3)) Directory.Delete(_root3, recursive: true); } catch { }
     }
 
     private readonly ICSharpFileTextCache _csharpFileTextCache = new CSharpFileTextCache();
@@ -821,6 +824,97 @@ namespace Lib
         libraryProvider.Dispose();
         specsProvider.Dispose();
         library.Dispose();
+        specs.Dispose();
+    }
+
+    // ── Removing a file that other projects still include ─────────────────────
+
+    // The membership index has already dropped the file from the project it left.
+    private void StillIncludedBy(string file, params LspReqnrollProject[] projects)
+        => _scopeManager.GetProjectsForUri(DocumentUri.FromFileSystemPath(file)).Returns(projects);
+
+    [Fact]
+    public async Task RemoveFilesFromProjectAsync_keeps_the_bindings_of_a_project_that_still_includes_the_file()
+    {
+        var (unlinked, unlinkedProvider) = MakeProjectWithProvider(_root1);
+        var (stillLinked, stillLinkedProvider) = MakeProjectWithProvider(_root2);
+        var sharedFile = Path.Combine(Path.GetTempPath(), "Shared", "SharedSteps.cs");
+        var sut = CreateSut();
+        await sut.UpdateFromSourceForProjectAsync(unlinked, sharedFile, StepSource("a step"), CancellationToken.None);
+        await sut.UpdateFromSourceForProjectAsync(stillLinked, sharedFile, StepSource("a step"), CancellationToken.None);
+        _scopeManager.GetAllProjects().Returns(new[] { unlinked, stillLinked });
+        StillIncludedBy(sharedFile, stillLinked);
+
+        var consumers = await sut.RemoveFilesFromProjectAsync(unlinked, new[] { sharedFile }, CancellationToken.None);
+
+        consumers.Should().BeEmpty();
+        unlinkedProvider.Current.StepDefinitions.Should().BeEmpty();
+        stillLinkedProvider.Current.StepDefinitions.Should().ContainSingle();
+
+        unlinkedProvider.Dispose();
+        stillLinkedProvider.Dispose();
+        unlinked.Dispose();
+        stillLinked.Dispose();
+    }
+
+    [Fact]
+    public async Task RemoveFilesFromProjectAsync_keeps_the_bindings_a_consumer_gets_from_another_project()
+    {
+        var (unlinked, unlinkedProvider) = MakeProjectWithProvider(_root1);
+        var (library, libraryProvider) = MakeProjectWithProvider(_root2);
+        var (specs, specsProvider) = MakeProjectWithProvider(_root3);
+        var sharedFile = Path.Combine(Path.GetTempPath(), "Shared", "SharedSteps.cs");
+        var sut = CreateSut();
+        foreach (var project in new[] { unlinked, library, specs })
+            await sut.UpdateFromSourceForProjectAsync(project, sharedFile, StepSource("a step"), CancellationToken.None);
+        _scopeManager.GetAllProjects().Returns(new[] { unlinked, library, specs });
+        StillIncludedBy(sharedFile, library);
+
+        var consumers = await sut.RemoveFilesFromProjectAsync(unlinked, new[] { sharedFile }, CancellationToken.None);
+
+        consumers.Should().BeEmpty();
+        libraryProvider.Current.StepDefinitions.Should().ContainSingle();
+        specsProvider.Current.StepDefinitions.Should().ContainSingle("it may use the library that still has the file");
+
+        unlinkedProvider.Dispose();
+        libraryProvider.Dispose();
+        specsProvider.Dispose();
+        unlinked.Dispose();
+        library.Dispose();
+        specs.Dispose();
+    }
+
+    [Fact]
+    public async Task RemoveFilesFromProjectAsync_purges_a_consumer_of_the_library_the_file_left()
+    {
+        // The consumer is recognised by another binding that only the library declares.
+        var (library, libraryProvider) = MakeProjectWithProvider(_root1);
+        var (other, otherProvider) = MakeProjectWithProvider(_root2);
+        var (specs, specsProvider) = MakeProjectWithProvider(_root3);
+        var sharedFile = Path.Combine(Path.GetTempPath(), "Shared", "SharedSteps.cs");
+        var libraryFile = Path.Combine(_root1, "LibrarySteps.cs");
+        var sut = CreateSut();
+        foreach (var project in new[] { library, other, specs })
+            await sut.UpdateFromSourceForProjectAsync(project, sharedFile, StepSource("a shared step"), CancellationToken.None);
+        foreach (var project in new[] { library, specs })
+            await sut.UpdateFromSourceForProjectAsync(project, libraryFile, StepSource("a library step", "LibrarySteps"), CancellationToken.None);
+        _scopeManager.GetAllProjects().Returns(new[] { library, other, specs });
+        _scopeManager.GetBindingFilePathsForProject(library).Returns(new[] { libraryFile });
+        StillIncludedBy(libraryFile, library);
+        StillIncludedBy(sharedFile, other);
+
+        var consumers = await sut.RemoveFilesFromProjectAsync(library, new[] { sharedFile }, CancellationToken.None);
+
+        consumers.Should().ContainSingle().Which.Should().BeSameAs(specs);
+        specsProvider.Current.StepDefinitions.Should().ContainSingle();
+        libraryProvider.Current.StepDefinitions.Should().ContainSingle();
+        otherProvider.Current.StepDefinitions.Should().ContainSingle();
+
+        libraryProvider.Dispose();
+        otherProvider.Dispose();
+        specsProvider.Dispose();
+        library.Dispose();
+        other.Dispose();
         specs.Dispose();
     }
 

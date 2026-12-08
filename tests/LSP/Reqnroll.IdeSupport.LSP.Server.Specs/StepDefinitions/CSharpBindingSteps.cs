@@ -126,6 +126,14 @@ public sealed class CSharpBindingSteps
             $"with a matching expression exists");
     }
 
+    // A change that must not happen has no event to wait for, so the server gets time to make it.
+    [Then(@"the feature step ""(.*)"" stays bound")]
+    public async Task ThenTheFeatureStepStaysBound(string stepText)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        await ThenTheFeatureStepIsReportedAsBound(stepText);
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────────────
 
     private static bool IsUndefinedStepFor(DecodedToken token, string stepText) =>
