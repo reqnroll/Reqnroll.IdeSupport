@@ -138,8 +138,9 @@ discovery work and the second is a cheap refresh. The listener stops after `Init
 
 **Project information.** `VsProjectEventMonitor` sources `projectLoaded` from EnvDTE (project file, output path, TFM,
 package references) and membership from the project's physical file items. It re-sends on build completion
-(`BuildEvents.OnBuildDone`, which is why Visual Studio needs no file-watch signal for builds), on item add/remove and on `.csproj`
-change. Shared projects are not sent; their files are listed in each importing project's baseline.
+(`BuildEvents.OnBuildDone`, so builds run in Visual Studio need no file-watch signal; a build run outside it is not
+noticed), on item add/remove and on `.csproj` change. Shared projects are not sent; their files are listed in each
+importing project's baseline.
 
 **Files deleted outside Visual Studio.** A branch switch or `git rm` raises no project-document event, even though
 Solution Explorer drops the file. `ProjectMemberFileWatcher` therefore watches the member files of every baseline and
