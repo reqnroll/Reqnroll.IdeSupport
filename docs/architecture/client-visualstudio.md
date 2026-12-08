@@ -160,10 +160,10 @@ files itself.
   notifications, and `FileSystemWatcher` lets the whole detection path run in unit tests against real folders.
 - A removal Visual Studio also reports may reach the server twice, which is harmless.
 
-**C# files changed on disk.** A branch switch or a pull also rewrites files that are not open, and Visual Studio sends
-nothing for those. The watcher therefore tracks the content (last-write time and length) of the C# member files, and
-the monitor reports the changed ones through `workspace/didChangeWatchedFiles`, all of one quiet period in one
-notification.
+**Member files changed on disk.** A branch switch or a pull also rewrites files that are not open, and Visual Studio
+sends nothing for those. The watcher therefore tracks the content (last-write time and length) of the feature and C#
+member files, and the monitor reports the changed ones through `workspace/didChangeWatchedFiles`, all of one quiet
+period in one notification.
 
 - The content is first taken when the file is tracked. A later baseline or delta keeps what is known, so a change not
   yet reported still is.

@@ -39,6 +39,7 @@ an entry.
 
 ### Fixed
 
+- **All IDEs:** A `.feature` file that changes on disk while it is closed, for example when you switch branches, is matched again, so step usage counts and undefined steps follow its new content. (#1622 by @clrudolphi)
 - **All IDEs:** Step definitions and hooks in `.cs` files that change while they are not open in the editor, for example when you switch branches or pull, are now updated straight away, instead of keeping the old version until a build. (#1610 by @clrudolphi)
 - **All IDEs:** A change to `reqnroll.json`, for example to its `bindingAssemblies`, now updates the step definitions and hooks without a build. In Visual Studio the change is now noticed while the solution is open; before, it waited for the next build. (#1613 by @clrudolphi)
 - **Visual Studio:** Step definitions and hooks from a `.cs` file deleted outside Visual Studio (a branch switch, `git rm`) are now dropped while the solution is open, instead of staying until the next build or reload. (#1609 by @clrudolphi)

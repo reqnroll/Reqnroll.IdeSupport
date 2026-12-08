@@ -269,11 +269,16 @@ public sealed class ProtocolSteps
     /// Sends the <c>workspace/didChangeWatchedFiles</c> event a client with a file watcher (VS Code)
     /// raises for a file that appeared or disappeared on disk.
     /// </summary>
-    [When(@"the client reports the file ""([^""]*)"" as (created|deleted)")]
+    [When(@"the client reports the file ""([^""]*)"" as (created|changed|deleted)")]
     public void WhenTheClientReportsTheFileAs(string fileName, string change)
         => _ctx.Harness.Client.NotifyWatchedFileChanged(
             _ctx.UriFor(fileName),
-            change == "created" ? FileChangeType.Created : FileChangeType.Deleted);
+            change switch
+            {
+                "created" => FileChangeType.Created,
+                "changed" => FileChangeType.Changed,
+                _ => FileChangeType.Deleted
+            });
 
     // ── Then: handshake / capabilities ──────────────────────────────────────────
 

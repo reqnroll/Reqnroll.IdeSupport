@@ -371,15 +371,27 @@ public class WatchedFilesHandlerTests : IDisposable
             .Which.Kind.Should().Be(WatchKind.Create | WatchKind.Change);
     }
 
-    // ── Feature file deletion / re-creation ───────────────────────────────────
+    // ── Feature files created, changed or deleted ─────────────────────────────
+
+    [Fact]
+    public void GetRegistrationOptions_watches_feature_files_for_creation_change_and_deletion()
+    {
+        var options = CreateSut().GetRegistrationOptions(null!, null!);
+
+        options.Watchers.Should().ContainSingle(w => w.GlobPattern.ToString()!.EndsWith("/*.feature"))
+            .Which.Kind.Should().Be(WatchKind.Create | WatchKind.Change | WatchKind.Delete);
+    }
 
     [Theory]
     [InlineData(FileChangeType.Deleted)]
     [InlineData(FileChangeType.Created)]
+    [InlineData(FileChangeType.Changed)]
     public async Task Handle_drops_a_closed_feature_files_match_sets_and_rescans_it_from_disk(FileChangeType changeType)
     {
         var featurePath = Path.Combine(_projectFolder, "Loyalty.feature");
         var uri = DocumentUri.FromFileSystemPath(featurePath);
+        var project = MakeProject();
+        _scopeManager.ResolveOwners(uri).Returns(new[] { project });
 
         await CreateSut().Handle(MakeParams(featurePath, changeType), CancellationToken.None);
         await _parseCoordinator.WaitForReadyAsync(uri, CancellationToken.None);
@@ -392,6 +404,7 @@ public class WatchedFilesHandlerTests : IDisposable
     [Theory]
     [InlineData(FileChangeType.Deleted)]
     [InlineData(FileChangeType.Created)]
+    [InlineData(FileChangeType.Changed)]
     public async Task Handle_leaves_an_open_feature_file_to_its_editor_buffer(FileChangeType changeType)
     {
         var featurePath = Path.Combine(_projectFolder, "Loyalty.feature");
@@ -407,12 +420,16 @@ public class WatchedFilesHandlerTests : IDisposable
     }
 
     [Fact]
-    public async Task Handle_ignores_a_feature_file_content_change()
+    public async Task Handle_ignores_a_content_change_of_a_feature_file_no_project_owns()
     {
-        var featurePath = Path.Combine(_projectFolder, "Loyalty.feature");
+        var featurePath = Path.Combine(_projectFolder, "bin", "Loyalty.feature");
+        var uri = DocumentUri.FromFileSystemPath(featurePath);
+        _scopeManager.ResolveOwners(uri).Returns(Array.Empty<LspReqnrollProject>());
 
         await CreateSut().Handle(MakeParams(featurePath, FileChangeType.Changed), CancellationToken.None);
+        await _parseCoordinator.WaitForReadyAsync(uri, CancellationToken.None);
 
         _matchService.DidNotReceiveWithAnyArgs().InvalidateAllForDocument(default!);
+        await _reparser.DidNotReceiveWithAnyArgs().RescanClosedDocumentAsync(default!, default);
     }
 }

@@ -12,8 +12,8 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspNotifications;
 /// Watches files of the loaded projects on disk, for what Visual Studio does not tell the server.
 /// Of the feature and C# member files it reports the ones that disappear (and the reported ones that
 /// come back): Visual Studio raises no project-document event for a file deleted outside the IDE (a
-/// branch switch, <c>git rm</c>), so the server would keep the file's bindings otherwise. Of the C#
-/// member files it also reports the ones whose content changed, and of each project's configuration
+/// branch switch, <c>git rm</c>), so the server would keep the file's bindings otherwise. Of the
+/// same files it also reports the ones whose content changed, and of each project's configuration
 /// files (<see cref="ConfigurationFiles.WatchedFileNames"/>) the ones created, changed or deleted:
 /// Visual Studio never sends <c>workspace/didChangeWatchedFiles</c> for them.
 /// </summary>
@@ -21,9 +21,9 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspNotifications;
 /// <para>
 /// A file-system event only marks a path for a check. After a quiet period without further relevant
 /// events, each marked file is looked up on disk and reported when it differs from what the server
-/// was last told: every file by its existence, a C# or configuration file also by its
-/// <see cref="FileStamp"/>. A file deleted and written again is therefore never reported as removed
-/// (a C# file is reported as changed), a branch switch reports one batch, and a lost or failed watch
+/// was last told: every file by its existence and, except the generated <c>*.feature.cs</c> files,
+/// also by its <see cref="FileStamp"/>. A file deleted and written again is therefore never reported as
+/// removed (it is reported as changed), a branch switch reports one batch, and a lost or failed watch
 /// is recovered by checking every file below it. Which files are open is not known here: a save in
 /// the editor is reported too, and the server ignores it.
 /// </para>
@@ -32,7 +32,7 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspNotifications;
 /// and a member file outside every project folder (linked or shared) has its own folder watched.
 /// Member files below a project's <c>bin</c> or <c>obj</c> folder are build output and are not
 /// watched. Events for anything that is neither a watched file nor a folder holding one are ignored,
-/// and so are writes to files whose content is not tracked (feature files and the generated
+/// and so are writes to files whose content is not tracked (the generated
 /// <c>*.feature.cs</c> files among them), so build output does not postpone the quiet period.
 /// </para>
 /// <para>Thread-safe. The report callback is called on the quiet-period timer's thread.</para>
@@ -40,8 +40,6 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspNotifications;
 internal sealed class ProjectMemberFileWatcher : IDisposable
 {
     private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
-
-    private const int BindingRole = 1; // ProjectFileRole.Binding
 
     private readonly IMemberFileSystem _fileSystem;
     private readonly Action<IReadOnlyList<ProjectMemberFileChanges>> _report;
@@ -88,7 +86,7 @@ internal sealed class ProjectMemberFileWatcher : IDisposable
     /// because it was deleted, and a baseline alone does not make the server drop its bindings.
     /// </para>
     /// <para>
-    /// The first baseline of a project takes the content of its C# and configuration files as it is
+    /// The first baseline of a project takes the content of its member and configuration files as it is
     /// now, which is how the server reads them when the project is loaded. A later baseline keeps what
     /// is already known about them, so a change not yet reported still is.
     /// </para>
@@ -214,10 +212,10 @@ internal sealed class ProjectMemberFileWatcher : IDisposable
         if (key.Length == 0 || IsBuildOutput(projectFolder, key))
             return null;
 
-        // Generated feature code-behind holds no bindings.
-        return role == BindingRole && !key.EndsWith(".feature.cs", StringComparison.OrdinalIgnoreCase)
-            ? TrackedFile.Source(key, path, role, _fileSystem.GetFileStamp(path))
-            : new TrackedFile(key, path, role);
+        // Generated feature code-behind holds no bindings, so only its presence matters.
+        return key.EndsWith(".feature.cs", StringComparison.OrdinalIgnoreCase)
+            ? new TrackedFile(key, path, role)
+            : TrackedFile.Source(key, path, role, _fileSystem.GetFileStamp(path));
     }
 
     // The project's configuration files as they are on disk now, absent ones included so that

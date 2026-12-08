@@ -126,7 +126,7 @@ No cache is told to evict. The tag set carries a newer stamp, so everything keye
 
 - **Content generation:** `didOpen`, `didChange` and `didClose` in `TextDocumentSyncHandler`,
   `RenamePostApplyCoordinator` for each closed feature file the rename edits, and `WatchedFilesHandler` for a closed
-  feature file the client reports as created or deleted. A close counts because it switches the
+  feature file the client reports as created, changed or deleted. A close counts because it switches the
   source of truth from the editor buffer to the file on disk, even when the buffer matched the file.
 - **Config generation:** `ProjectConfigurationChangedHandler`, before it starts the reconcile for that project.
   `.editorconfig` changes do not bump and start no reconcile: nothing that parses a feature file reads them.
@@ -207,7 +207,7 @@ project's membership, through its file watcher, or both:
 | Report | What the server does |
 |---|---|
 | `reqnroll/projectFiles` delta, or a new baseline without the file | The reconcile that follows (`ProjectFeatureFileReconciler`) drops every entry of that project whose document the membership no longer lists. Other owners of a linked file keep theirs. |
-| `workspace/didChangeWatchedFiles` `Deleted` | The file is gone for every owner: `WatchedFilesHandler` bumps the content generation, drops all the file's entries and rescans from disk. `Created` does the same, so a re-created file counts again. |
+| `workspace/didChangeWatchedFiles` `Deleted` | The file is gone for every owner: `WatchedFilesHandler` bumps the content generation, drops all the file's entries and rescans from disk. `Created` does the same, so a re-created file counts again, and so does `Changed` for a file a project owns, so it is matched with its new text. |
 
 - The reconcile compares the cache with the membership as it is when it runs, not with what the notification said was
   removed. Membership changes are handled in the background, so a removal can be handled after the file was added back.
