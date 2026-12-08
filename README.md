@@ -177,6 +177,11 @@ repositories you don't trust with these extensions active** (or open them with t
 disabled). See [#251](https://github.com/reqnroll/Reqnroll.IdeSupport/issues/251) for the
 discussion and the mitigations considered.
 
+## Telemetry and privacy
+
+The extensions send anonymous usage data to help us improve them. [PRIVACY.md](PRIVACY.md) explains what is collected,
+what is not, and how to turn it off.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
