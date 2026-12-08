@@ -21,7 +21,8 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 
 /// <summary>
 /// Handles the binding-registry-change events and membership deltas: keeps the registry consistent
-/// (Roslyn rediscovery after a replacement, purging removed binding files after a delta), then has
+/// (Roslyn rediscovery after a replacement; discovering added and purging removed binding files after
+/// a delta), then has
 /// <see cref="IProjectFeatureFileReconciler"/> re-derive the affected project's feature files.
 /// </summary>
 /// <remarks>
@@ -40,9 +41,10 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// project are re-parsed immediately; closed files are rescanned after a debounce.
 /// </para>
 /// <para>
-/// <see cref="Handle(ProjectMembershipDeltaAppliedNotification, CancellationToken)"/>: purges the
-/// bindings of binding files the delta removed, then reconciles the project's feature files the same way
-/// as a patch. Both steps run in this one handler, so the purge always finishes before the reparse.
+/// <see cref="Handle(ProjectMembershipDeltaAppliedNotification, CancellationToken)"/>: discovers the
+/// bindings of binding files the delta added and purges those of the files it removed, then reconciles
+/// the project's feature files the same way as a patch. All steps run in this one handler, so the
+/// registry is always up to date before the reparse.
 /// </para>
 /// </remarks>
 public class BindingRegistryChangedHandler :
@@ -58,6 +60,8 @@ public class BindingRegistryChangedHandler :
     private readonly IIdeSupportLogger              _logger;
     private readonly IOperationDurationRecorder     _recorder;
     private readonly CsFileReconciliationSelector   _csFileSelector;
+    private readonly ICSharpFileTextCache           _csharpFileTextCache;
+    private readonly ICSharpDiagnosticsPublisher    _diagnosticsPublisher;
 
     /// <summary>Initializes a new instance of the <see cref="BindingRegistryChangedHandler"/> class.</summary>
     public BindingRegistryChangedHandler(
@@ -69,8 +73,11 @@ public class BindingRegistryChangedHandler :
         IProjectFeatureFileReconciler featureFileReconciler,
         IIdeSupportLogger logger,
         IFileSystemForIDE fileSystem,
+        ICSharpDiagnosticsPublisher diagnosticsPublisher,
         IOperationDurationRecorder? recorder = null)
     {
+        _csharpFileTextCache    = csharpFileTextCache;
+        _diagnosticsPublisher   = diagnosticsPublisher;
         _languageServer         = languageServer;
         _clientIde              = clientIde;
         _csharpDiscoveryService = csharpDiscoveryService;
@@ -155,39 +162,23 @@ public class BindingRegistryChangedHandler :
         => _featureFileReconciler.ReconcileIncrementallyAsync(notification.Project, cancellationToken);
 
     /// <summary>
-    /// Handles an applied membership delta: purges the bindings of the binding files it removed, then
-    /// reconciles the project's feature files as for a patch, because the delta may have re-attributed an
-    /// already-open buffer to this project. Projects that consumed the removed files' bindings are
-    /// purged too and reconciled the same way.
+    /// Handles an applied membership delta: discovers the bindings of the binding files it added and
+    /// purges those of the files it removed, then reconciles the project's feature files as for a
+    /// patch, which it does even without binding changes because the delta may have re-attributed an
+    /// already-open buffer to this project. Projects that consume the added or removed files' bindings
+    /// are updated and reconciled the same way.
     /// </summary>
     /// <remarks>
-    /// Each affected project is reconciled exactly once per delta, however many files it removed:
-    /// the purge raises no registry-change event of its own. Visual Studio never sends
-    /// <c>workspace/didChangeWatchedFiles</c> for a deleted binding file, so this is the removal
+    /// Each affected project is reconciled exactly once per delta, however many files it names:
+    /// neither discovery nor the purge raises a registry-change event of its own. Visual Studio never
+    /// sends <c>workspace/didChangeWatchedFiles</c> for a deleted binding file, so this is the removal
     /// path VS relies on; <see cref="WatchedFilesHandler"/>'s deletion path covers the other clients.
     /// </remarks>
     public async Task Handle(
         ProjectMembershipDeltaAppliedNotification notification,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<LspReqnrollProject> consumers = [];
-        if (notification.RemovedBindingPaths.Count > 0)
-        {
-            var startTimestamp = Stopwatch.GetTimestamp();
-            try
-            {
-                consumers = await _csharpDiscoveryService
-                    .RemoveFilesFromProjectAsync(notification.Project, notification.RemovedBindingPaths, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            finally
-            {
-                _recorder.Record(
-                    InternalLspMethodNames.InternalBindingRegistryReconcile,
-                    Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds,
-                    detail: $"removedFiles={notification.RemovedBindingPaths.Count} consumers={consumers.Count}");
-            }
-        }
+        var consumers = await ApplyBindingFileChangesAsync(notification, cancellationToken).ConfigureAwait(false);
 
         await _featureFileReconciler.ReconcileIncrementallyAsync(notification.Project, cancellationToken)
             .ConfigureAwait(false);
@@ -197,6 +188,65 @@ public class BindingRegistryChangedHandler :
             cancellationToken.ThrowIfCancellationRequested();
             await _featureFileReconciler.ReconcileIncrementallyAsync(consumer, cancellationToken)
                 .ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Brings the registries up to date with the binding files a membership delta added and removed,
+    /// and returns the consuming projects that were updated, each once. Added files go first: the
+    /// removed files' bindings are among the evidence of who consumes the project, so they must
+    /// still be there then.
+    /// </summary>
+    private async Task<IReadOnlyList<LspReqnrollProject>> ApplyBindingFileChangesAsync(
+        ProjectMembershipDeltaAppliedNotification notification,
+        CancellationToken cancellationToken)
+    {
+        var added   = notification.AddedBindingPaths;
+        var removed = notification.RemovedBindingPaths;
+        if (added.Count == 0 && removed.Count == 0)
+            return [];
+
+        var consumers = new HashSet<LspReqnrollProject>();
+        var startTimestamp = Stopwatch.GetTimestamp();
+        try
+        {
+            if (added.Count > 0)
+            {
+                consumers.UnionWith(await _csharpDiscoveryService
+                    .AddFilesToProjectAsync(notification.Project, added, removed, cancellationToken)
+                    .ConfigureAwait(false));
+
+                PublishDiagnosticsForOpenFiles(added);
+            }
+
+            if (removed.Count > 0)
+            {
+                consumers.UnionWith(await _csharpDiscoveryService
+                    .RemoveFilesFromProjectAsync(notification.Project, removed, cancellationToken)
+                    .ConfigureAwait(false));
+            }
+        }
+        finally
+        {
+            _recorder.Record(
+                InternalLspMethodNames.InternalBindingRegistryReconcile,
+                Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds,
+                detail: $"addedFiles={added.Count} removedFiles={removed.Count} consumers={consumers.Count}");
+        }
+
+        return consumers.ToList();
+    }
+
+    // An added file can already be open (a rename opens the new name before the delta arrives). Its
+    // diagnostics come from its own bindings, which are only now discovered, and no registry-change
+    // event is raised that would publish them.
+    private void PublishDiagnosticsForOpenFiles(IReadOnlyCollection<string> filePaths)
+    {
+        var files = filePaths.Select(FileKey.FromPath).ToHashSet();
+        foreach (var entry in _csharpFileTextCache.All)
+        {
+            if (files.Contains(FileKey.FromPath(entry.Uri.GetFileSystemPath())))
+                _diagnosticsPublisher.Publish(entry.Uri, version: null);
         }
     }
 

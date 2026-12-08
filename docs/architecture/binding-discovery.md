@@ -116,6 +116,12 @@ membership index, falling back to longest folder-prefix only for a project with 
 every owner (a linked `.cs` belongs to several). The same lookup gates it: a `.cs` that no project's index claims, for
 example one excluded from its `.csproj` but open in the editor, contributes to no registry.
 
+A `reqnroll/projectFiles` delta is a second source-level trigger. The binding files it adds are discovered, from the
+open buffer when there is one and from disk otherwise, and the files it removes are purged. Both reach the projects that
+consume a binding library's files without owning them (`BindingSourceConsumers`). A new file has no bindings in any
+registry yet, so the library's consumers are recognised by the other files their registries report: files only that
+library owns, or files the same delta removed.
+
 ### 6.3 Which projects the Connector runs for
 
 No client filters what it sends: Visual Studio and VS Code report every project, Rider every runnable project. The
@@ -294,6 +300,9 @@ detecting it would mean resolving constants from source, which Roslyn discovery 
   files are obtained. A skipped test in `StepDefinitionFileParserTests` records it.
 - The runtime compares feature and scenario titles case-insensitively (`BindingScope.Match`), while
   `ProjectBinding.MatchScope` compares case-sensitively. This predates scope normalization and is independent of it.
+- **A consumer of a binding library is only known by bindings it already has.** When a delta adds a file to a library
+  whose consumer's registry reports nothing else from it (for example its first step-definition file), the consumer
+  learns of the new bindings at its next build.
 
 ## 9. Testing
 

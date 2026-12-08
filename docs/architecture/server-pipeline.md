@@ -179,7 +179,7 @@ Internal notifications (all in `Pipeline/`). **Kind** follows the convention in 
 | `BindingRegistryReplacedNotification` | effect | `BindingRegistryProviderRouter` after a Connector run | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler`; `ReqnrollProjectPresenceHandler` |
 | `ProjectMembershipBaselineReceivedNotification` | cause | `MembershipIndex` when a baseline arrives for a registered project; `LspWorkspaceScopeManager` when the project registers after its baseline | `BindingRegistryChangedHandler` (same full reconcile as a replacement); `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
 | `BindingRegistryPatchedNotification` | effect | `BindingRegistryProviderRouter` after a Roslyn per-file patch | `BindingRegistryChangedHandler`; `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
-| `ProjectMembershipDeltaAppliedNotification` | cause | `MembershipIndex`, once per applied `reqnroll/projectFiles` delta, carrying the binding-role files it removed | `BindingRegistryChangedHandler` (purges the removed files' bindings, then reconciles the project's feature files); `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
+| `ProjectMembershipDeltaAppliedNotification` | cause | `MembershipIndex`, once per applied `reqnroll/projectFiles` delta, carrying the binding-role files it added and removed | `BindingRegistryChangedHandler` (discovers the added files' bindings and purges the removed files' ones, then reconciles the feature files of the project and of the projects that consume those files); `CSharpDiagnosticsRegistryChangedHandler`; `ProjectTelemetryRelevanceHandler` |
 | `ProjectConfigurationChangedNotification` | cause | `WatchedFilesHandler` for `reqnroll.json` and its sibling configuration files; `LspWorkspaceScopeManager` when a `reqnroll/projectLoaded` re-send shows changed configuration | `ProjectConfigurationChangedHandler` (bumps the config generation, then reconciles the project's feature files) |
 
 `reqnroll/projectLoaded` and `reqnroll/projectFiles` are not MediatR notifications. Both are routed directly to
@@ -208,7 +208,8 @@ serves every other reason a project's feature files go stale: a project configur
 
 `CSharpDiagnosticsRegistryChangedHandler` subscribes independently: on any change it re-pushes
 `textDocument/publishDiagnostics` for every open `.cs` file owned by the affected project, reading each binding's
-`Error` from the registry through `ICSharpDiagnosticsAggregator`. The registry's change-detection gate compares
+`Error` from the registry through `ICSharpDiagnosticsAggregator`. A membership delta discovers its added files without a
+registry event, so `BindingRegistryChangedHandler` publishes the diagnostics of an added file that is open itself. The registry's change-detection gate compares
 `Error` too, so a validity-only edit (for example removing `static` from a hook) raises a change on its own. Because
 an invalid binding never matches a step, that edit also correctly refreshes "undefined step" diagnostics in `.feature`
 files.

@@ -5,7 +5,7 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// <summary>
 /// Publishes <c>textDocument/publishDiagnostics</c> for a single <c>.cs</c> file's binding
 /// validation errors, reading the current binding registry via
-/// <see cref="Registry.IProjectBindingRegistryLookup"/>. The sole caller is
+/// <see cref="Registry.IProjectBindingRegistryLookup"/>. The main caller is
 /// <see cref="CSharpDiagnosticsRegistryChangedHandler"/>, on every registry-change event
 /// (<see cref="BindingRegistryReplacedNotification"/> or
 /// <see cref="BindingRegistryPatchedNotification"/>) and on every applied membership delta
@@ -16,9 +16,10 @@ namespace Reqnroll.IdeSupport.LSP.Server.Pipeline;
 /// though it changes neither a step's matched expression nor a hook's scope/order) and a registry
 /// change that didn't originate from this file's own doc-sync events at all (e.g. the connector's
 /// startup reconciliation racing this file's own <c>didOpen</c> — confirmed live: the registry can be updated up to ~30s before any diagnostic would otherwise
-/// appear). One trigger point, not two, is enough as a result: <c>TextDocumentSyncHandler</c>'s
-/// doc-sync handlers do not call this service directly, because the notify-gate itself
-/// considers <c>Error</c>.
+/// appear). <c>TextDocumentSyncHandler</c>'s doc-sync handlers do not call this service directly,
+/// because the notify-gate itself considers <c>Error</c>. The only other caller is
+/// <see cref="BindingRegistryChangedHandler"/>, for an open file a membership delta added: it
+/// discovers that file's bindings without raising a registry-change event.
 /// </summary>
 public interface ICSharpDiagnosticsPublisher
 {
