@@ -1,4 +1,5 @@
-﻿using Nerdbank.Streams;
+﻿using Microsoft.Extensions.DependencyInjection;                        // GetRequiredService
+using Nerdbank.Streams;
 using Newtonsoft.Json.Linq;                                            // JToken (custom notification capture)
 using OmniSharp.Extensions.LanguageServer.Client;                      // LanguageClient factory + option extensions
 using OmniSharp.Extensions.LanguageServer.Protocol;                    // WorkspaceNames, DocumentUri
@@ -6,6 +7,7 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Client;             // ILangu
 using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;// SemanticTokensWorkspaceCapability
 using OmniSharp.Extensions.LanguageServer.Protocol.Document;           // OnPublishDiagnostics
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;             // InitializeResult
+using OmniSharp.Extensions.LanguageServer.Protocol.Server;             // ILanguageServer
 using OmniSharp.Extensions.LanguageServer.Protocol.Server.Capabilities; // TextDocumentSyncOptions
 using OmniSharp.Extensions.LanguageServer.Server;                      // LanguageServer factory
 using Reqnroll.IdeSupport.LSP.Server.Hosting;
@@ -40,6 +42,29 @@ public sealed class LspServerHarness : IAsyncDisposable
 
     /// <summary>The InitializeResult returned by the server (capabilities, server info).</summary>
     public InitializeResult ServerInitializeResult => Client.ServerSettings;
+
+    /// <summary>Runs the server's sweep of answered requests now, rather than waiting for its timer.</summary>
+    public void SweepAnsweredRequests() =>
+        ((ILanguageServer)_server!).Services.GetRequiredService<AnsweredRequestSweeper>().Sweep();
+
+    /// <summary>
+    /// How many incoming requests the server's JSON-RPC layer is still holding. OmniSharp exposes
+    /// no way to ask, so this reads its private request table.
+    /// </summary>
+    public int HeldRequestCount
+    {
+        get
+        {
+            var connection = PrivateField(_server!, typeof(LanguageServer), "_connection");
+            var inputHandler = PrivateField(connection, connection.GetType(), "_inputHandler");
+            return ((System.Collections.ICollection)PrivateField(inputHandler, inputHandler.GetType(), "_requests")).Count;
+        }
+    }
+
+    private static object PrivateField(object owner, Type declaringType, string name) =>
+        declaringType.GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?.GetValue(owner)
+        ?? throw new InvalidOperationException($"OmniSharp no longer has the field {declaringType.Name}.{name}.");
 
     /// <summary>
     /// <c>textDocumentSync</c> exactly as the server's <c>initialize</c> response carried it,

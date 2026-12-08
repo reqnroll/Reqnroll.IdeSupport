@@ -320,6 +320,8 @@ public class Program
             // it, with the casualties decided by assembly-scan order. Must stay
             // AFTER AddMediatR; registered before it, AddMediatR's own registration would win.
             .AddTransient<IMediator, ResilientMediator>()
+            // Workaround for an OmniSharp leak of answered requests; started in OnStarted below.
+            .AddSingleton<AnsweredRequestSweeper>()
             .AddReqnrollLspCoreServices(clientIde, logLevel, initialTrace, clientSessionId, serverSessionId)
             .AddReqnrollProjectSystem()
             .AddReqnrollEditorServices()
@@ -348,6 +350,7 @@ public class Program
         {
             languageServer.Services.GetRequiredService<ServerSessionTelemetry>().ReportStarted();
             languageServer.Services.GetRequiredService<ReqnrollProjectPresenceNotifier>().OnServerStarted();
+            languageServer.Services.GetRequiredService<AnsweredRequestSweeper>().Start(languageServer);
             return Task.CompletedTask;
         });
 
