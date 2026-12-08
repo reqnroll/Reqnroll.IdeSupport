@@ -90,6 +90,7 @@ an entry.
 - **All IDEs:** Completion no longer fails when the editor asks for it at a position past the end of the line. (#1227 by @clrudolphi)
 - **All IDEs:** A step definition that matches a step in more than one context (for example a `Background` step used by scenarios with different tags) is listed once, not once per context. (#1421 by @clrudolphi)
 - **All IDEs:** The "Define step(s)" quick fix now gives the generated method a `DataTable dataTable` parameter when the step has a data table, and a `string multilineText` parameter when it has a doc string, so the binding no longer fails at run time with a parameter-count mismatch. (#1591 by @clrudolphi)
+- **All IDEs:** The Reqnroll language server no longer keeps every request it has answered in memory, so its memory use no longer grows with each request during a long session. (#1619 by @clrudolphi)
 
 ## [2026.2] - 2026-10-25
 
