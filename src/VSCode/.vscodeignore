@@ -6,13 +6,13 @@ scripts/**
 .gitignore
 tsconfig.json
 .eslintrc.json
-.eslint.config.js
+eslint.config.mjs
 .prettierrc
 **/*.ts
 **/*.ts.map
+**/*.js.map
 **/*.d.ts
 **/*.d.ts.map
 src/**
-!out/**
 !server/**
 mtpreporter/.bundle-stamp
