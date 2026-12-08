@@ -39,6 +39,7 @@ an entry.
 
 ### Fixed
 
+- **All IDEs:** Removing a shared or linked step definition file from one project no longer removes its step definitions and hooks from the other projects that still use it. (#1623 by @clrudolphi)
 - **Visual Studio, Rider:** Step-definition and hook files added to a project while the solution is open (for example by switching or checking out a branch) are now picked up straight away, instead of their steps showing as undefined until each file is opened or the project is built. (#1611 by @clrudolphi)
 - **Visual Studio:** Rename Step no longer deletes `$0` from steps: `the price should be $0.0` used to become `the price must be .0`, and `$0` disappeared entirely, leaving the step unbound. The same applies to Comment/Uncomment, the "Define step(s)" quick fix and table formatting while typing. (#1587 by @clrudolphi)
 - **Visual Studio:** In Visual Studio 2022, the CodeLens line above scenarios in `.feature` files shows its Run and hook lenses instead of staying blank, and test runs started from Test Explorer report their results to the editor. (#648 by @clrudolphi)

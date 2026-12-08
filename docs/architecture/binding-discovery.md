@@ -122,6 +122,10 @@ consume a binding library's files without owning them (`BindingSourceConsumers`)
 registry yet, so the library's consumers are recognised by the other files their registries report: files only that
 library owns, or files the same delta removed.
 
+A removed file that another project still includes (a shared or linked file) is purged only from the project that dropped
+it and from that project's recognised consumers. The projects that still include it keep its bindings, as does any other
+project whose registry reports them, since it may get them from one of those.
+
 ### 6.3 Which projects the Connector runs for
 
 No client filters what it sends: Visual Studio and VS Code report every project, Rider every runnable project. The
@@ -302,7 +306,8 @@ detecting it would mean resolving constants from source, which Roslyn discovery 
   `ProjectBinding.MatchScope` compares case-sensitively. This predates scope normalization and is independent of it.
 - **A consumer of a binding library is only known by bindings it already has.** When a delta adds a file to a library
   whose consumer's registry reports nothing else from it (for example its first step-definition file), the consumer
-  learns of the new bindings at its next build.
+  learns of the new bindings at its next build. The same limit applies to removing a shared file from a library: a
+  consumer with nothing else from that library keeps the file's bindings until its next build.
 
 ## 9. Testing
 

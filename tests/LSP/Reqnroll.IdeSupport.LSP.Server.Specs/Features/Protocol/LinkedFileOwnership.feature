@@ -238,3 +238,44 @@ Scenario: A step in a linked feature file is bound when any owning project binds
 		"""
 	Then the feature step "I press linked" is reported as bound
 	And no "reqnroll.binding" diagnostic is published for "Home/Shared.feature"
+
+# ── Unlinking from one of several owners ─────────────────────────────────────────
+
+Scenario: Unlinking a shared binding file from one project keeps it in the others
+	Given the file "Shared/SharedSteps.cs" exists on disk with
+		"""
+		using Reqnroll;
+		namespace Shared
+		{
+			[Binding]
+			public class SharedSteps
+			{
+				[When("I press add")]
+				public void WhenIPressAdd() { }
+			}
+		}
+		"""
+	When the project "Home.csproj" is announced in folder "Home" with output assembly "Home.dll"
+	And the project "Extra.csproj" is announced in folder "Extra" with output assembly "Extra.dll"
+	And the project files baseline is announced for "Home.csproj" with
+		| path                  | role    |
+		| Home/Home.feature     | Feature |
+		| Shared/SharedSteps.cs | Binding |
+	And the project files baseline is announced for "Extra.csproj" with
+		| path                  | role    |
+		| Shared/SharedSteps.cs | Binding |
+	And the feature file "Home/Home.feature" is opened with
+		"""
+		Feature: Home
+
+		Scenario: S
+			When I press add
+			Then nothing matches this
+		"""
+	# The unmatched step shows that discovery has run; before that no step counts as unbound.
+	Then the feature step "nothing matches this" is reported as unbound
+	And the feature step "I press add" is reported as bound
+	When the project files delta removes files for "Extra.csproj" with
+		| path                  | role    |
+		| Shared/SharedSteps.cs | Binding |
+	Then the feature step "I press add" stays bound

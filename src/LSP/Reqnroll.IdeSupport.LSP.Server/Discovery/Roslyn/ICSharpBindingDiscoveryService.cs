@@ -75,7 +75,9 @@ public interface ICSharpBindingDiscoveryService
     /// <paramref name="owner"/>'s registry and from every project that consumes them (see
     /// <see cref="BindingSourceConsumers"/>), without raising any registry-change event. Used
     /// for binding files a <c>reqnroll/projectFiles</c> delta removed: the membership index has
-    /// already dropped them, so the owner is given rather than resolved.
+    /// already dropped them, so the owner is given rather than resolved. A file another project
+    /// still includes (a shared or linked file) stays in that project, and in every consumer not
+    /// known to use <paramref name="owner"/>.
     /// </summary>
     /// <returns>
     /// The consuming projects (other than <paramref name="owner"/>) that were purged, each once.
