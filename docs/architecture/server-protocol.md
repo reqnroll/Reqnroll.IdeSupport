@@ -103,6 +103,7 @@ sequenceDiagram
 | `CodeLensRefreshHandler`, `InlayHintRefreshHandler`, `SemanticTokensRefreshHandler`, `RefreshDebouncer` | `…LSP.Server/Pipeline`, `Concurrency` | Debounced refresh pushes to clients. |
 | `RefreshGate` | `…LSP.Server/Concurrency` | Keeps at most one `workspace/semanticTokens/refresh` and one `workspace/inlayHint/refresh` request outstanding. A request that arrives while one is unanswered is folded into one that follows the answer, so a client that answers slowly is never buried under requests for states that are already out of date; an unanswered request is given up on after 60 s. `SemanticTokensRefreshHandler` also skips clients with `RequiresPushedSemanticTokens` (Visual Studio), and `CodeLensRefreshHandler` waits 2 s instead of 500 ms for clients with `UsesCustomCodeLensRefresh`. |
 | `ParseCoordinator` | `…LSP.Server/Parsing` | Per-document slot for the work `didOpen`/`didChange` and the registry, configuration and activation reparses hand off the Serial lane: at most one piece of work running and one waiting per document, and newer work replaces the work that was waiting, so a burst of edits costs the running parse plus one more rather than one per edit. `WaitForReadyAsync` waits for the latest work. `FeatureDocumentReparser` does not announce a document version the buffer has already moved on from; the newer edit's own reparse does. |
+| `AnsweredRequestSweeper` | `…LSP.Server/Hosting` | Every 30 s, removes completed requests that OmniSharp left in its request table (see pitfall 8). |
 
 ## 6. Behaviour and contracts
 
@@ -189,6 +190,11 @@ burst of `.cs` saves or a rebuild does not refresh clients once per intermediate
    push diagnostics. Budget for custom plumbing before proposing a feature that needs a newer protocol addition.
 7. **Parse the whole file on every change.** `didChange` may be incremental, but every Gherkin node carries absolute
    locations, so an inserted or deleted line shifts every later node. Incremental re-parse is not practical.
+8. **OmniSharp keeps requests that finish synchronously.** It records a request after starting it, so one that has
+   already completed is never removed (OmniSharp/csharp-language-server-protocol#1262), and memory grows with every
+   request. `AnsweredRequestSweeper` removes the completed entries by reading private members of 0.19.9; remove it
+   when the library releases a fix. Do not fix this by making handlers yield: a request that completes later can be
+   cancelled with `ContentModified` by the next `didChange`, or left unanswered (#1620).
 
 ## 8. Known limitations
 
