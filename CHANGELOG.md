@@ -23,6 +23,7 @@ an entry.
 - **VS Code, Rider:** The Marketplace pages show what changed in each release (the Changelog tab in VS Code, "What's New" for Rider). (#1255 by @clrudolphi)
 - **All IDEs:** A privacy policy explains what usage data the extensions send, what they don't, and how to turn it off. The Marketplace pages, the Visual Studio Welcome and Upgrade dialogs and the VS Code welcome page link to it. (#1599 by @clrudolphi)
 - **All IDEs:** Each extension now includes a `THIRD-PARTY-NOTICES.txt` file with the licence and copyright notice of every third-party component it bundles. (#1505 by @clrudolphi)
+- **Visual Studio:** The new Reqnroll project wizard offers .NET 11.0 as a target framework. (#1626 by @clrudolphi)
 
 ### Changed
 
