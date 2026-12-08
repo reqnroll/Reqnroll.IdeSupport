@@ -93,4 +93,41 @@ public class VsProjectPayloadBuilderTests
         info.PackageReferences[0].Version.Should().Be("3.3.4");
         info.PackageReferences[0].InstallPath.Should().Be(@"C:\nuget\reqnroll\3.3.4");
     }
+
+    [Fact]
+    public void Server_reads_a_project_files_delta_as_sent()
+    {
+        var json = VsProjectPayloadBuilder.SerializeProjectFilesDelta(
+            ProjectFile,
+            ".NETCoreApp,Version=v8.0",
+            new[]
+            {
+                new ProjectFileDelta(@"C:\repos\Shop\Steps.cs", Role: 1, Added: false),
+                new ProjectFileDelta(@"C:\repos\Shop\Cart.feature", Role: 0, Added: true),
+            });
+
+        var read = JsonConvert.DeserializeObject<ReqnrollProjectFilesParams>(json)!;
+
+        read.ProjectFile.Should().Be(ProjectFile);
+        read.TargetFrameworkMoniker.Should().Be(".NETCoreApp,Version=v8.0");
+        read.Kind.Should().Be(ProjectFilesKind.Delta);
+        read.Files.Select(f => (f.Path, f.Role, f.Added)).Should().Equal(
+            (@"C:\repos\Shop\Steps.cs", ProjectFileRole.Binding, false),
+            (@"C:\repos\Shop\Cart.feature", ProjectFileRole.Feature, true));
+    }
+
+    [Fact]
+    public void Server_reads_a_project_files_baseline_as_sent()
+    {
+        var json = VsProjectPayloadBuilder.SerializeProjectFilesBaseline(new ProjectFilesSnapshot(
+            ProjectFile, "tfm", new[] { new ProjectMemberFile(@"C:\repos\Shop\Steps.cs", Role: 1) }));
+
+        var read = JsonConvert.DeserializeObject<ReqnrollProjectFilesParams>(json)!;
+
+        read.Kind.Should().Be(ProjectFilesKind.Baseline);
+        read.Files.Should().ContainSingle();
+        read.Files[0].Path.Should().Be(@"C:\repos\Shop\Steps.cs");
+        read.Files[0].Role.Should().Be(ProjectFileRole.Binding);
+        read.Files[0].Added.Should().BeTrue();
+    }
 }

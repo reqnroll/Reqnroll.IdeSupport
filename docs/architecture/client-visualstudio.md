@@ -111,6 +111,7 @@ sequenceDiagram
 | `LspInterceptingPipe`, `InterceptorPipeline`, `ILspMessageInterceptor`, `VsFacingSessionManager`, `VsSessionRouter`, `LspRequestCorrelator` | same | The pipe and its session handling. |
 | Interceptors: `TelemetryEventInterceptor`, `CodeLensRefreshInterceptor`, `TestOutcomesChangedInterceptor`, `RenameNotAppliedInterceptor`, `SourceControlEditCheckInterceptor`, `SemanticTokensClassificationInterceptor`, `DocumentActivationTrackingInterceptor`, `ScaffoldTrackingInterceptor`, `ShadowDocumentFilterInterceptor`, `ShutdownHandshakeInterceptor` | `…Extension/LspInterception`, `…/Classification` | Per-message behaviours. |
 | `VsProjectEventMonitor`, `VsProjectPayloadBuilder`, `LspProjectPreloadPusher` | `…Extension/LspNotifications` | Builds and sends project notifications from EnvDTE and project items; preload. |
+| `ProjectMemberFileWatcher`, `PhysicalMemberFileSystem` | same | Notices member files deleted (or restored) on disk. |
 | Feature services | `…Extension/<Feature>` (`FindStepUsages`, `GoToHooks`, `RenameStep`, `CommentToggle`, `FormatDocument`, `GoToStepDefinition`, `DocumentLinks`, `NavigationBar`, `RunTestCodeLens`, `HookFeatureCodeLens`, `StepCodeLens`, …) | Per-feature client logic. |
 | `Classification/*` | `…Extension/Classification` | `SemanticTokenClassificationStore`, `GherkinSemanticClassifier`. |
 | VSSDK integration | `…VSSDKIntegration` | Command filters and their Redirect bridges (`CommentToggle`, `FormatDocument`, `GoToDefinition`, `DocumentLinks`), `NavigationBar`, `HookCodeLens`, `RunTestCodeLens`, `LineCodeLens`, `Editor`, `IdeServices`, `ProjectSystem`, `WellKnownIds`, `TestLogger`, `TestReporter`, `Telemetry`. |
@@ -137,8 +138,28 @@ discovery work and the second is a cheap refresh. The listener stops after `Init
 
 **Project information.** `VsProjectEventMonitor` sources `projectLoaded` from EnvDTE (project file, output path, TFM,
 package references) and membership from the project's physical file items. It re-sends on build completion
-(`BuildEvents.OnBuildDone`, which is why Visual Studio needs no file-watch signal), on item add/remove and on `.csproj`
-change. Shared projects are not sent; their files are listed in each importing project's baseline.
+(`BuildEvents.OnBuildDone`, so builds run in Visual Studio need no file-watch signal; a build run outside it is not
+noticed), on item add/remove and on `.csproj` change. Shared projects are not sent; their files are listed in each
+importing project's baseline.
+
+**Files deleted outside Visual Studio.** A branch switch or `git rm` raises no project-document event, even though
+Solution Explorer drops the file. `ProjectMemberFileWatcher` therefore watches the member files of every baseline and
+delta the monitor sends, and reports changes as ordinary `reqnroll/projectFiles` deltas. The server does not watch
+files itself.
+
+- An event only marks a path. One second after the last relevant event, the marked member files are looked up on disk,
+  so a delete-and-rewrite reports nothing and a branch switch reports one delta per project. A file that was reported
+  as removed and reappears is reported as added.
+- A re-baseline can arrive first and already leave the deleted file out (a build, a NuGet restore, a folder
+  operation). The server does not drop bindings for a baseline, so the watcher checks such a file once more and still
+  reports it if it is gone.
+- One recursive watch per project folder, plus one per folder that holds a linked or shared file elsewhere. Files below
+  a project's `bin` or `obj` folder are ignored. Watches are released on project removal and solution close.
+- A watch that fails (buffer overflow, or the watched folder was deleted) is replaced, and every file below it is
+  checked.
+- It uses `System.IO.FileSystemWatcher`, not the VS file change service: both rest on the same Windows directory
+  notifications, and `FileSystemWatcher` lets the whole detection path run in unit tests against real folders.
+- A removal Visual Studio also reports may reach the server twice, which is harmless.
 
 **Fresh pipe per call.** Visual Studio can call `CreateServerConnectionAsync` more than once per session (extension
 hot-reload, by design). Each call gets a fresh local pipe pair; the connection to the real server process is untouched
@@ -237,6 +258,10 @@ The log level defaults to Warning for an installed extension and Verbose in deve
 - Whether Visual Studio applies a multi-file rename edit as one undo transaction has not been verified.
 - There is no cap on server restarts: a server that crashes after every successful start is relaunched each time (see
   **Crash recovery and relaunch** in section 6).
+- A `.cs` file restored or moved on disk is a project member again, but its bindings return only when the file is
+  opened or the project is built.
+- Moving a folder that holds only linked or shared files (outside every project folder) raises no event, so its files
+  are not reported until the next build or solution reload.
 
 ## 9. Testing
 
