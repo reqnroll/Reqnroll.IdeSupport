@@ -6,8 +6,9 @@
 # pull request there; merging it is what publishes the docs.
 #
 # Run it by hand (Actions > Publish docs > Run workflow), for example after a release. It does not run on
-# push, so a doc change for an unreleased feature does not open a pull request in reqnroll/Reqnroll; the
-# branch picked in "Use workflow from" is the content that is published.
+# push, so a doc change for an unreleased feature does not open a pull request in reqnroll/Reqnroll. The
+# branch picked in "Use workflow from" supplies the content: publishing works from main only, a dry run from
+# any branch.
 #
 #   docs/site/ide-support/      -> docs/ide-support/       (mirrored: files removed here are removed there)
 #   docs/site/_static/lightbox.js  -> docs/_static/lightbox.js
@@ -21,9 +22,12 @@
 # run, so repeated runs update the same pull request instead of opening new ones. Commits pushed to that
 # branch by hand are lost on the next run: make fixes here instead.
 #
-# Needs the REQNROLL_DOCS_TOKEN secret: a personal access token with Contents and Pull requests read/write
-# access to reqnroll/Reqnroll. The commit is made as the token's owner, the same account that pushes it and
-# opens the pull request. A dry run needs no token. See docs/site/README.md#publishing-to-docsreqnrollnet.
+# Writes to reqnroll/Reqnroll with a short-lived token from the "Reqnroll Docs Sync" GitHub App (Contents and
+# Pull requests read/write, installed on reqnroll/Reqnroll only). The App's DOCS_APP_CLIENT_ID variable and
+# DOCS_APP_PRIVATE_KEY secret are held in the docs_publishing environment, which is limited to main. The
+# commit is authored by whoever ran the workflow and committed by the App, which also pushes it and opens the
+# pull request. A dry run uses neither the App nor the environment. See
+# docs/site/README.md#publishing-to-docsreqnrollnet.
 # ---------------------------------------------------------------------------
 name: Publish docs
 
@@ -51,30 +55,50 @@ jobs:
   publish:
     name: Publish to reqnroll/Reqnroll
     runs-on: ubuntu-latest
+    # An empty name means no environment, so a dry run is not held to the environment's branch limit.
+    environment: ${{ !inputs.dry-run && 'docs_publishing' || '' }}
     steps:
-      # Also sets the commit author and committer to the token's owner, so the commit, the push and the pull
-      # request all show the same account. The address is that account's GitHub no-reply email.
-      - name: Check token
+      - name: Check the App settings
         if: ${{ !inputs.dry-run }}
         env:
-          GH_TOKEN: ${{ secrets.REQNROLL_DOCS_TOKEN }}
+          CLIENT_ID: ${{ vars.DOCS_APP_CLIENT_ID }}
+          PRIVATE_KEY: ${{ secrets.DOCS_APP_PRIVATE_KEY }}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error::The REQNROLL_DOCS_TOKEN secret is not set. Add a personal access token with Contents and Pull requests read/write access to $TARGET_REPO, or run a dry run."
+          if [ -z "$CLIENT_ID" ] || [ -z "$PRIVATE_KEY" ]; then
+            echo "::error::DOCS_APP_CLIENT_ID or DOCS_APP_PRIVATE_KEY is not set in the docs_publishing environment. Add the Reqnroll Docs Sync App's settings there, or run a dry run."
             exit 1
           fi
-          if ! OWNER=$(gh api user --jq '[.login, (.id | tostring), (.name // .login)] | join("\t")'); then
-            echo "::error::Could not read the account that owns REQNROLL_DOCS_TOKEN (GET /user failed). Use a personal access token, not a GitHub App installation token."
-            exit 1
-          fi
-          IFS=$'\t' read -r LOGIN ID NAME <<< "$OWNER"
-          EMAIL="$ID+$LOGIN@users.noreply.github.com"
-          echo "Commits will be made as $NAME <$EMAIL>"
+
+      - name: Get a token for the docs App
+        id: app-token
+        if: ${{ !inputs.dry-run }}
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.DOCS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DOCS_APP_PRIVATE_KEY }}
+          owner: reqnroll
+          repositories: Reqnroll
+          permission-contents: write
+          permission-pull-requests: write
+
+      # The addresses are the accounts' GitHub no-reply emails.
+      - name: Set the commit identity
+        if: ${{ !inputs.dry-run }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          ACTOR: ${{ github.triggering_actor }}
+        run: |
+          BOT="${APP_SLUG}[bot]"
+          BOT_ID=$(gh api "/users/$BOT" --jq .id)
+          ACTOR_INFO=$(gh api "/users/$ACTOR" --jq '[(.id | tostring), (.name // .login)] | join("\t")')
+          IFS=$'\t' read -r ACTOR_ID ACTOR_NAME <<< "$ACTOR_INFO"
+          echo "Commits will be authored by $ACTOR_NAME and committed by $BOT"
           {
-            echo "GIT_AUTHOR_NAME=$NAME"
-            echo "GIT_AUTHOR_EMAIL=$EMAIL"
-            echo "GIT_COMMITTER_NAME=$NAME"
-            echo "GIT_COMMITTER_EMAIL=$EMAIL"
+            echo "GIT_AUTHOR_NAME=$ACTOR_NAME"
+            echo "GIT_AUTHOR_EMAIL=$ACTOR_ID+$ACTOR@users.noreply.github.com"
+            echo "GIT_COMMITTER_NAME=$BOT"
+            echo "GIT_COMMITTER_EMAIL=$BOT_ID+$BOT@users.noreply.github.com"
           } >> "$GITHUB_ENV"
 
       - name: Checkout docs source
@@ -90,7 +114,7 @@ jobs:
           repository: ${{ env.TARGET_REPO }}
           ref: ${{ env.TARGET_BASE }}
           path: target
-          token: ${{ inputs.dry-run && github.token || secrets.REQNROLL_DOCS_TOKEN }}
+          token: ${{ inputs.dry-run && github.token || steps.app-token.outputs.token }}
           persist-credentials: ${{ !inputs.dry-run }}
           sparse-checkout: docs
 
@@ -126,7 +150,8 @@ jobs:
         if: ${{ steps.changes.outputs.changed == 'true' && !inputs.dry-run }}
         working-directory: target
         env:
-          GH_TOKEN: ${{ secrets.REQNROLL_DOCS_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ACTOR: ${{ github.triggering_actor }}
           SOURCE_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -144,6 +169,8 @@ jobs:
           Updates the **Reqnroll IDE Support** section (\`docs/ide-support/\`) and its static files from [$SOURCE_REPO@${GITHUB_SHA::8}]($SOURCE_URL) (\`$GITHUB_REF_NAME\`).
 
           The content is authored in $SOURCE_REPO and copied here by its [Publish docs]($RUN_URL) workflow. Please make content fixes in $SOURCE_REPO: this branch is recreated from \`$TARGET_BASE\` on every run, so commits added to it are lost.
+
+          Run by @$ACTOR.
 
           \`\`\`
           $(cat "$RUNNER_TEMP/diffstat.txt")

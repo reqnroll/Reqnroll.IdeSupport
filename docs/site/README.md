@@ -53,10 +53,11 @@ content is copied there and published by merging a pull request in that
 repository. The [Publish docs](../../.github/workflows/publish-docs.yml)
 workflow does the copy; nothing needs to be copied by hand.
 
-1. In this repository, open **Actions > Publish docs > Run workflow**, pick
-   the branch to publish in "Use workflow from" (normally `main`), and run
-   it. Tick **Dry run** first if you only want to see what would change: the
-   run summary lists the changed files and nothing is pushed.
+1. In this repository, open **Actions > Publish docs > Run workflow**, leave
+   "Use workflow from" on `main`, and run it. Tick **Dry run** first if you
+   only want to see what would change: the run summary lists the changed
+   files and nothing is pushed. A dry run can be started from any branch;
+   publishing works from `main` only.
 2. The workflow mirrors `ide-support/` into `docs/ide-support/` in
    `reqnroll/Reqnroll` (pages deleted here are deleted there too), copies
    `_static/lightbox.js` to `docs/_static/` and `_static/lightbox.css` and
@@ -87,14 +88,16 @@ Things to know:
 - **Build strictness differs.** `reqnroll/Reqnroll`'s `build-docs` CI job
   treats warnings as errors; a local `make html` does not. Check the local build's warnings (or
   run `sphinx-build -M html . _build --fail-on-warning`) before publishing.
-- **Token.** The workflow uses the `REQNROLL_DOCS_TOKEN` repository secret: a
-  personal access token (fine-grained is best) with **Contents** and **Pull
-  requests** read/write access to `reqnroll/Reqnroll`. The sync commit is
-  made as the token's owner, with that account's GitHub no-reply email, so
-  the commit, the push and the pull request all show the same account. A
-  GitHub App installation token does not work: it cannot be stored as a
-  secret (it expires after an hour) and has no user to commit as. A dry run
-  does not need a token.
+- **Token.** The workflow writes to `reqnroll/Reqnroll` with a short-lived
+  token from the org-owned **Reqnroll Docs Sync** GitHub App, which has
+  **Contents** and **Pull requests** read/write access and is installed on
+  `reqnroll/Reqnroll` only. The App's client ID (variable
+  `DOCS_APP_CLIENT_ID`) and private key (secret `DOCS_APP_PRIVATE_KEY`) are
+  held in this repository's `docs_publishing` environment, which is limited
+  to `main`. The sync commit is authored by whoever ran the workflow, with
+  their GitHub no-reply email, and committed by the App's bot, which also
+  pushes it and opens the pull request; the pull request says who ran it. A
+  dry run needs neither the App nor the environment.
 
 ## Media (screenshots / gifs)
 
