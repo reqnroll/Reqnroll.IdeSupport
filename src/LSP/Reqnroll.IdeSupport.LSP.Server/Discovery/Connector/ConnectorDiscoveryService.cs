@@ -1,4 +1,5 @@
-﻿using Microsoft.CodeAnalysis;
+﻿using System.Security.Cryptography;
+using Microsoft.CodeAnalysis;
 using Reqnroll.IdeSupport.Common;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.ProjectSystem;
@@ -14,8 +15,8 @@ namespace Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
 /// Orchestrates one binding-discovery run against a project scope.
 /// Invokes the appropriate <see cref="OutProcReqnrollConnector"/> (generic or custom),
 /// converts the <see cref="DiscoveryResult"/> into a <see cref="ProjectBindingRegistry"/>
-/// via <see cref="BindingImporter"/>, and guards with an assembly-hash check to suppress
-/// no-op re-runs.
+/// via <see cref="BindingImporter"/>, and guards with a hash of the run's inputs (see
+/// <see cref="ComputeHash"/>) to suppress no-op re-runs.
 /// </summary>
 /// <remarks>
 /// This service is synchronous and effectively stateless (it keeps one flag, to log the
@@ -137,10 +138,10 @@ public sealed class ConnectorDiscoveryService : IConnectorDiscoveryService
             return ConnectorDiscoveryOutcome.NotReqnrollProject(lastGood, lastHash);
         }
 
-        var currentHash = ComputeHash(_fileSystem, assemblyPath);
+        var currentHash = ComputeHash(_fileSystem, scope);
         if (currentHash == lastHash)
         {
-            _logger.LogVerbose($"[{scope.ProjectName}] Assembly unchanged (hash match); skipping discovery.");
+            _logger.LogVerbose($"[{scope.ProjectName}] Assembly and reqnroll.json unchanged (hash match); skipping discovery.");
             return ConnectorDiscoveryOutcome.Unchanged(lastGood, lastHash);
         }
 
@@ -311,19 +312,47 @@ public sealed class ConnectorDiscoveryService : IConnectorDiscoveryService
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Returns a content-change key combining the assembly path with its last-write time.
-    /// Two calls with the same result mean no rebuild has happened.
+    /// Returns a key for what a connector run reads: the output assembly (path and last-write time)
+    /// and the content of the configuration file the connector is given, whose
+    /// <c>bindingAssemblies</c> decide which assemblies are searched. Two equal keys mean neither a
+    /// rebuild nor a configuration edit has happened.
     /// </summary>
-    private static string ComputeHash(IFileSystemForIDE fileSystem, string assemblyPath)
+    /// <remarks>
+    /// The configuration file is compared by content rather than last-write time, so a rewrite that
+    /// leaves it as it was (a branch switched away from and back to, a repeated change notice) does
+    /// not start the connector, and a replacement that keeps the old timestamp still does.
+    /// </remarks>
+    internal static string ComputeHash(IFileSystemForIDE fileSystem, IProjectScope scope)
     {
+        var assemblyPath = scope.OutputAssemblyPath;
+        string assemblyKey;
         try
         {
             var lastWrite = fileSystem.File.GetLastWriteTimeUtc(assemblyPath);
-            return $"{assemblyPath}@{lastWrite.Ticks}";
+            assemblyKey = $"{assemblyPath}@{lastWrite.Ticks}";
         }
         catch
         {
-            return assemblyPath;
+            assemblyKey = assemblyPath;
+        }
+
+        return $"{assemblyKey}|{HashConfigFile(fileSystem, FindConfigFilePath(fileSystem, scope))}";
+    }
+
+    private static string HashConfigFile(IFileSystemForIDE fileSystem, string configFilePath)
+    {
+        if (configFilePath.Length == 0)
+            return string.Empty;
+
+        try
+        {
+            return Convert.ToHexString(SHA256.HashData(fileSystem.File.ReadAllBytes(configFilePath)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Held by a writer, or removed since it was found. The key differs from that of the
+            // readable file, so the connector runs and reports what it could not read.
+            return "unreadable";
         }
     }
 

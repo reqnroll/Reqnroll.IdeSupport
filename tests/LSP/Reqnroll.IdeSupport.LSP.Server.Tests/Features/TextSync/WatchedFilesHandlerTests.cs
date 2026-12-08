@@ -3,6 +3,8 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 using Reqnroll.IdeSupport.Common.Configuration.EditorConfig;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.ProjectSystem.Configuration;
+using Reqnroll.IdeSupport.LSP.Core.Bindings;
+using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector;
 using Reqnroll.IdeSupport.LSP.Server.Pipeline;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Roslyn;
 using Reqnroll.IdeSupport.LSP.Server.Workspace;
@@ -122,6 +124,35 @@ public class WatchedFilesHandlerTests : IDisposable
         File.SetLastWriteTimeUtc(configPath, DateTime.UtcNow.AddMinutes(1));
         await sut.Handle(MakeParams(configPath, FileChangeType.Changed), CancellationToken.None);
 
+        await _mediator.DidNotReceiveWithAnyArgs()
+            .Publish(Arg.Any<INotification>(), Arg.Any<CancellationToken>());
+    }
+
+    // ── Binding discovery on a config change ──────────────────────────────────
+
+    [Fact]
+    public async Task Handle_rediscovers_bindings_when_the_config_change_does_not_alter_the_configuration()
+    {
+        var project = MakeProject();
+        _scopeManager.GetProjectForUri(Arg.Any<DocumentUri>()).Returns(project);
+        var configPath = Path.Combine(_projectFolder, "reqnroll.json");
+        File.WriteAllText(configPath,
+            """{ "bindingAssemblies": [ { "assembly": "BindingLib" }, { "assembly": "External" } ] }""");
+        _ = project.GetIdeSupportConfigurationProvider();
+        var discovery = Substitute.For<IConnectorDiscoveryService>();
+        var ran = new TaskCompletionSource();
+        discovery.RunDiscovery(default!, default!, default!, default).ReturnsForAnyArgs(_ =>
+        {
+            ran.TrySetResult();
+            return ConnectorDiscoveryOutcome.NotReqnrollProject(ProjectBindingRegistry.Invalid, string.Empty);
+        });
+        using var bindings = new ConnectorBindingRegistryProvider(project, discovery, _logger);
+        project.Properties[typeof(ConnectorBindingRegistryProvider)] = bindings;
+
+        File.WriteAllText(configPath, """{ "bindingAssemblies": [ { "assembly": "BindingLib" } ] }""");
+        await CreateSut().Handle(MakeParams(configPath, FileChangeType.Changed), CancellationToken.None);
+
+        await ran.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await _mediator.DidNotReceiveWithAnyArgs()
             .Publish(Arg.Any<INotification>(), Arg.Any<CancellationToken>());
     }

@@ -161,6 +161,19 @@ files itself.
   notifications, and `FileSystemWatcher` lets the whole detection path run in unit tests against real folders.
 - A removal Visual Studio also reports may reach the server twice, which is harmless.
 
+**Configuration files changed on disk.** Visual Studio never sends `workspace/didChangeWatchedFiles`, although the
+server registers watchers for its configuration files. The same watcher therefore also tracks each project's
+configuration files (`ConfigurationFiles.WatchedFileNames` in the project folder), and the monitor sends that
+notification itself, whether the file was changed in the editor or outside Visual Studio.
+
+- They are not project members and never appear in a `reqnroll/projectFiles` delta.
+- A file is reported as created, changed or deleted by comparing its existence, last-write time and length with what
+  was last reported, after the same quiet period. A file that is not there when the project is loaded is no change
+  until it appears.
+- A project folder without member files is watched without its subfolders.
+- A notification the server would also get another way is harmless: discovery does nothing when the assembly and
+  `reqnroll.json` are as it last read them.
+
 **Fresh pipe per call.** Visual Studio can call `CreateServerConnectionAsync` more than once per session (extension
 hot-reload, by design). Each call gets a fresh local pipe pair; the connection to the real server process is untouched
 by the swap. `VsSessionRouter` drops a response whose owning session was abandoned.

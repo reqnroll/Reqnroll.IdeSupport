@@ -270,7 +270,7 @@ include URIs; the `Perf.Sample` telemetry payload never does.)
 | | |
 |---|---|
 | **Emitters** | LSP server: `CSharpBindingDiscoveryService` (Roslyn, in-proc source parse) and `ConnectorBindingRegistryProvider` (out-of-proc connector reflection), discriminated by `DiscoverySource` |
-| **When** | Each completed binding-discovery run: Roslyn on a `.cs` binding file open/`csEdit` per owning project, and once per connector run that failed or found no output assembly yet when source-level discovery then added bindings (`connectorFallback`); Connector on the first `projectLoad` after a project registers, then on every post-build refresh (debounced). A connector refresh that cannot start (no output assembly yet, or not a Reqnroll test project) sends no Connector event and does not use up `projectLoad` |
+| **When** | Each completed binding-discovery run: Roslyn on a `.cs` binding file open/`csEdit` per owning project, and once per connector run that failed or found no output assembly yet when source-level discovery then added bindings (`connectorFallback`); Connector on the first `projectLoad` after a project registers, then on every later refresh (debounced): after a build, or after a configuration file change, both reported as `build`. A connector refresh that cannot start (no output assembly yet, or not a Reqnroll test project) sends no Connector event and does not use up `projectLoad` |
 
 **Properties**
 
@@ -280,7 +280,7 @@ include URIs; the `Perf.Sample` telemetry payload never does.)
 | `TriggerContext` | Connector: `"projectLoad"` \| `"build"`; Roslyn: `"csOpen"` \| `"csEdit"` \| `"connectorFallback"` | What triggered the run |
 | `ConnectorStatus` | `"Failed"` \| `"Skipped"` | Roslyn `connectorFallback` only: why the connector produced no bindings (failed, or no output assembly yet) |
 | `IsFailed` | bool | false (success, or the connector hash-noop) or true (failure: an unexpected exception, or the connector threw or reported failure) |
-| `HashMatched` | bool | Connector-only: true when the assembly hash was unchanged and the registry was kept (no-op run) |
+| `HashMatched` | bool | Connector-only: true when the output assembly and `reqnroll.json` were unchanged and the registry was kept (no-op run) |
 | `StepDefinitionCount` / `HookCount` | int | Connector success: counts in the swapped-in registry. Roslyn: counts in the first reported owner's registry after the patch, so every variant that changes bindings carries them. (Step Argument Transformations are surfaced by the connector but not modeled by `ProjectBindingRegistry`, so deliberately not reported.) |
 | `ErrorMessage` | string | Connector failure from an unexpected exception: the exception message, scrubbed (quoted spans `<text>`, URLs `<url>`, paths `<path>`, capped at 128 characters). Not sent when the connector itself threw or reported failure (its raw error text is never forwarded) |
 | `ProjectCount` | int | Roslyn: how many of the projects the file was applied to count as Reqnroll projects under the per-project gate (§1); the event is not sent when none does |

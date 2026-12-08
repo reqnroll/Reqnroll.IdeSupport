@@ -47,6 +47,10 @@ namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspNotifications;
 /// <see cref="ProjectMemberFileWatcher"/> watches the member files of every baseline and delta sent
 /// here, and its findings go out as <c>reqnroll/projectFiles</c> deltas. A removal that both it and
 /// Visual Studio report is harmless: the server ignores a file it no longer knows.
+///
+/// Visual Studio never sends <c>workspace/didChangeWatchedFiles</c> either, so the same watcher also
+/// watches each project's configuration files (<c>reqnroll.json</c> and its siblings), and this class
+/// sends that notification for them.
 /// </remarks>
 internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocumentsEvents2
 {
@@ -69,10 +73,10 @@ internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocume
     private bool _disposed;
     private readonly CancellationTokenSource _cts = new();
 
-    // How long the member files must be left alone before the ones that vanished are reported.
+    // How long the watched files must be left alone before what changed on disk is reported.
     private static readonly TimeSpan FileQuietPeriod = TimeSpan.FromSeconds(1);
 
-    // Notices member files deleted outside Visual Studio.
+    // Notices member files deleted outside Visual Studio, and configuration file changes.
     private readonly ProjectMemberFileWatcher _memberFiles;
 
     // Resolved lazily (not in the constructor) since MEF composition may not be ready yet at
@@ -111,7 +115,7 @@ internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocume
         _memberFiles = new ProjectMemberFileWatcher(
             new PhysicalMemberFileSystem(),
             elapsed => new QuietPeriodTimer(FileQuietPeriod, elapsed),
-            ReportMemberFileChanges,
+            ReportDiskChanges,
             logger);
 
         _solutionEvents = _dte.Events.SolutionEvents;
@@ -660,10 +664,10 @@ internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocume
     // ── Files changed on disk ─────────────────────────────────────────────────
 
     // Called on a thread-pool thread; needs no DTE, so it never touches the UI thread.
-    private void ReportMemberFileChanges(IReadOnlyList<ProjectMemberFileChanges> changes)
+    private void ReportDiskChanges(IReadOnlyList<ProjectMemberFileChanges> changes)
         => FireAndForget(async ct =>
         {
-            foreach (var project in changes)
+            foreach (var project in changes.Where(p => p.Files.Count > 0))
             {
                 var entries = project.Files
                     .Select(f => new ProjectFileDelta(f.Path, f.Role, f.Kind == MemberFileChangeKind.Restored))
@@ -676,7 +680,32 @@ internal sealed class VsProjectEventMonitor : IDisposable, IVsTrackProjectDocume
                 await SendProjectFilesDeltaAsync(project.ProjectFile, project.TargetFrameworkMoniker, entries, ct)
                     .ConfigureAwait(false);
             }
+
+            // Projects sharing a folder find the same file; the server needs to hear of it once.
+            var watched = changes.SelectMany(p => p.WatchedFiles).Distinct().ToList();
+            if (watched.Count > 0)
+                await SendWatchedFilesChangedAsync(watched, ct).ConfigureAwait(false);
         });
+
+    private async Task SendWatchedFilesChangedAsync(
+        IReadOnlyCollection<WatchedFileChange> changes, CancellationToken ct)
+    {
+        try
+        {
+            var paramsJson = WatchedFilesNotification.SerializeParams(changes);
+            await _pipe.SendNotificationToServerAsync(
+                    LspStandardMethodNames.WorkspaceDidChangeWatchedFiles, paramsJson, ct)
+                .ConfigureAwait(false);
+
+            _logger.LogDebug(
+                "VsProjectEventMonitor: sent didChangeWatchedFiles for {ChangeCount} file(s): {Files}",
+                changes.Count, string.Join(", ", changes.Select(c => $"{c.Type} {Path.GetFileName(c.Path)}")));
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "VsProjectEventMonitor: failed to send didChangeWatchedFiles.");
+        }
+    }
 
     /// <summary>Updates the disk watcher; a failure there must not stop the notification or event around it.</summary>
     private void TrackMemberFiles(Action update)

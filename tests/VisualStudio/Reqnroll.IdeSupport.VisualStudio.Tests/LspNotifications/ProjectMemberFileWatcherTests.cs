@@ -20,6 +20,7 @@ public class ProjectMemberFileWatcherTests : IDisposable
     private const string Hooks = @"C:\repo\Specs\StepDefinitions\Hooks.cs";
     private const string FeatureFile = @"C:\repo\Specs\Features\Cart.feature";
     private const string LinkedSteps = @"C:\repo\Shared\SharedSteps.cs";
+    private const string ReqnrollJson = @"C:\repo\Specs\reqnroll.json";
 
     private readonly FakeFileSystem _disk = new();
     private readonly ManualQuietPeriod _quietPeriod = new();
@@ -351,6 +352,131 @@ public class ProjectMemberFileWatcherTests : IDisposable
         _reported.Should().ContainSingle().Which.Files.Should().Equal(Removed(Steps));
     }
 
+    private static WatchedFileChange Watched(string path, WatchedFileChangeType type) => new(path, type);
+
+    private void ShouldHaveReportedOnly(params WatchedFileChange[] expected)
+    {
+        _reported.Should().ContainSingle();
+        _reported[0].Files.Should().BeEmpty("a configuration file is not a member of the project");
+        _reported[0].WatchedFiles.Should().Equal(expected);
+    }
+
+    [Fact]
+    public void A_changed_configuration_file_is_reported_as_a_watched_file_change()
+    {
+        _disk.Files.Add(ReqnrollJson);
+        Load(ProjectFile, Steps);
+
+        _disk.Modify(ReqnrollJson);
+        _quietPeriod.Elapse();
+        _quietPeriod.Elapse();
+
+        ShouldHaveReportedOnly(Watched(ReqnrollJson, WatchedFileChangeType.Changed));
+    }
+
+    [Fact]
+    public void A_created_configuration_file_is_reported()
+    {
+        Load(ProjectFile, Steps);
+
+        _disk.Create(ReqnrollJson);
+        _quietPeriod.Elapse();
+
+        ShouldHaveReportedOnly(Watched(ReqnrollJson, WatchedFileChangeType.Created));
+    }
+
+    [Fact]
+    public void A_deleted_configuration_file_is_reported()
+    {
+        _disk.Files.Add(ReqnrollJson);
+        Load(ProjectFile, Steps);
+
+        _disk.Delete(ReqnrollJson);
+        _quietPeriod.Elapse();
+
+        ShouldHaveReportedOnly(Watched(ReqnrollJson, WatchedFileChangeType.Deleted));
+    }
+
+    [Theory]
+    [InlineData("specflow.json")]
+    [InlineData("App.config")]
+    [InlineData("specsync.json")]
+    [InlineData("deveroom.json")]
+    public void Every_configuration_file_the_server_reads_is_tracked(string fileName)
+    {
+        Load(ProjectFile, Steps);
+
+        _disk.Create(Path.Combine(ProjectFolder, fileName));
+        _quietPeriod.Elapse();
+
+        ShouldHaveReportedOnly(Watched(Path.Combine(ProjectFolder, fileName), WatchedFileChangeType.Created));
+    }
+
+    [Fact]
+    public void A_configuration_file_deleted_and_written_again_within_the_quiet_period_is_reported_as_changed()
+    {
+        _disk.Files.Add(ReqnrollJson);
+        Load(ProjectFile, Steps);
+
+        _disk.Delete(ReqnrollJson);
+        _disk.Files.Add(ReqnrollJson);
+        _disk.Modify(ReqnrollJson);
+        _quietPeriod.Elapse();
+
+        ShouldHaveReportedOnly(Watched(ReqnrollJson, WatchedFileChangeType.Changed));
+    }
+
+    [Fact]
+    public void A_configuration_change_is_still_reported_when_a_baseline_comes_first()
+    {
+        _disk.Files.Add(ReqnrollJson);
+        Load(ProjectFile, Steps);
+
+        _disk.Modify(ReqnrollJson);
+        _sut.SetProjectFiles(ProjectFile, Tfm, new[] { new ProjectMemberFile(Steps, Binding) });
+        _quietPeriod.Elapse();
+
+        ShouldHaveReportedOnly(Watched(ReqnrollJson, WatchedFileChangeType.Changed));
+    }
+
+    [Fact]
+    public void A_project_without_member_files_has_its_folder_watched_for_configuration_files()
+    {
+        _sut.SetProjectFiles(ProjectFile, Tfm, Array.Empty<ProjectMemberFile>());
+        _quietPeriod.Elapse();
+
+        _disk.ActiveWatches.Select(w => (w.Folder, w.IncludeSubfolders)).Should().Equal((ProjectFolder, false));
+        _disk.Create(ReqnrollJson);
+        _quietPeriod.Elapse();
+
+        ShouldHaveReportedOnly(Watched(ReqnrollJson, WatchedFileChangeType.Created));
+    }
+
+    [Fact]
+    public void Content_changes_of_member_files_and_folders_do_not_start_a_check()
+    {
+        _disk.Files.Add(ReqnrollJson);
+        Load(ProjectFile, Steps);
+
+        _disk.Modify(Steps);
+        _disk.RaiseContentChanged(@"C:\repo\Specs\StepDefinitions");
+
+        _quietPeriod.IsRunning.Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_configuration_file_of_a_removed_project_is_not_reported()
+    {
+        _disk.Files.Add(ReqnrollJson);
+        Load(ProjectFile, Steps);
+
+        _sut.RemoveProject(ProjectFile);
+        _disk.Modify(ReqnrollJson);
+        _quietPeriod.Elapse();
+
+        _reported.Should().BeEmpty();
+    }
+
     private sealed class ManualQuietPeriod : IQuietPeriodTimer
     {
         public Action Elapsed { get; set; } = () => { };
@@ -376,18 +502,29 @@ public class ProjectMemberFileWatcherTests : IDisposable
         public IEnumerable<FakeWatch> ActiveWatches => Watches.Where(w => !w.Disposed);
         public Action? OnLookup { get; set; }
 
+        private readonly Dictionary<string, int> _writes = new(StringComparer.OrdinalIgnoreCase);
+
         public bool FileExists(string path)
         {
             OnLookup?.Invoke();
             return Files.Contains(path);
         }
 
-        public IDisposable Watch(string folder, bool includeSubfolders, Action<string> pathChanged, Action<Exception> failed)
+        public FileStamp? GetFileStamp(string path)
+        {
+            if (!Files.Contains(path))
+                return null;
+            _writes.TryGetValue(path, out var writes);
+            return new FileStamp(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(writes), 10);
+        }
+
+        public IDisposable Watch(string folder, bool includeSubfolders, Action<string> pathChanged,
+            Action<string> contentChanged, Action<Exception> failed)
         {
             if (Unwatchable.Contains(folder))
                 throw new UnauthorizedAccessException();
 
-            var watch = new FakeWatch(folder, includeSubfolders, pathChanged, failed);
+            var watch = new FakeWatch(folder, includeSubfolders, pathChanged, contentChanged, failed);
             Watches.Add(watch);
             return watch;
         }
@@ -404,33 +541,50 @@ public class ProjectMemberFileWatcherTests : IDisposable
             Raise(path);
         }
 
+        /// <summary>Writes a file that is already there.</summary>
+        public void Modify(string path)
+        {
+            _writes.TryGetValue(path, out var writes);
+            _writes[path] = writes + 1;
+            RaiseContentChanged(path);
+        }
+
         /// <summary>Notifies the watches that cover <paramref name="path"/>.</summary>
         public void Raise(string path)
         {
-            foreach (var watch in ActiveWatches.ToList())
-            {
-                var covered = watch.IncludeSubfolders
-                    ? PathUtils.IsUnderFolder(path, watch.Folder)
-                    : string.Equals(Path.GetDirectoryName(path), watch.Folder, StringComparison.OrdinalIgnoreCase);
-                if (covered)
-                    watch.PathChanged(path);
-            }
+            foreach (var watch in Covering(path))
+                watch.PathChanged(path);
         }
+
+        public void RaiseContentChanged(string path)
+        {
+            foreach (var watch in Covering(path))
+                watch.ContentChanged(path);
+        }
+
+        private List<FakeWatch> Covering(string path) => ActiveWatches
+            .Where(watch => watch.IncludeSubfolders
+                ? PathUtils.IsUnderFolder(path, watch.Folder)
+                : string.Equals(Path.GetDirectoryName(path), watch.Folder, StringComparison.OrdinalIgnoreCase))
+            .ToList();
     }
 
     private sealed class FakeWatch : IDisposable
     {
-        public FakeWatch(string folder, bool includeSubfolders, Action<string> pathChanged, Action<Exception> failed)
+        public FakeWatch(string folder, bool includeSubfolders, Action<string> pathChanged,
+            Action<string> contentChanged, Action<Exception> failed)
         {
             Folder = folder;
             IncludeSubfolders = includeSubfolders;
             PathChanged = pathChanged;
+            ContentChanged = contentChanged;
             Fail = failed;
         }
 
         public string Folder { get; }
         public bool IncludeSubfolders { get; }
         public Action<string> PathChanged { get; }
+        public Action<string> ContentChanged { get; }
         public Action<Exception> Fail { get; }
         public bool Disposed { get; private set; }
 

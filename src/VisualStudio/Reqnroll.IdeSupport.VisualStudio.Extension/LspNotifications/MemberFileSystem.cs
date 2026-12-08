@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Security;
 using System.Threading;
 
 namespace Reqnroll.IdeSupport.VisualStudio.Extension.LspNotifications;
@@ -11,13 +12,25 @@ internal interface IMemberFileSystem
     bool FileExists(string path);
 
     /// <summary>
-    /// Watches a folder for files and folders being created, deleted or renamed.
-    /// <paramref name="pathChanged"/> gets each affected path (both names of a rename);
-    /// <paramref name="failed"/> is called when events may have been lost. Both can be called on any
-    /// thread. Returns <see langword="null"/> when there is no such folder.
+    /// The stamp of the file's content, or <see langword="null"/> when the file is not on disk or
+    /// cannot be looked up. Like <see cref="FileExists"/>, it does not throw for a bad path.
     /// </summary>
-    IDisposable? Watch(string folder, bool includeSubfolders, Action<string> pathChanged, Action<Exception> failed);
+    FileStamp? GetFileStamp(string path);
+
+    /// <summary>
+    /// Watches a folder for files and folders being created, deleted, renamed or written.
+    /// <paramref name="pathChanged"/> gets each path created, deleted or renamed (both names of a
+    /// rename); <paramref name="contentChanged"/> gets each path written to, which can also be a
+    /// folder whose entries changed; <paramref name="failed"/> is called when events may have been
+    /// lost. All can be called on any thread. Returns <see langword="null"/> when there is no such
+    /// folder.
+    /// </summary>
+    IDisposable? Watch(string folder, bool includeSubfolders, Action<string> pathChanged,
+        Action<string> contentChanged, Action<Exception> failed);
 }
+
+/// <summary>What tells two versions of a file's content apart without reading it.</summary>
+internal readonly record struct FileStamp(DateTime LastWriteTimeUtc, long Length);
 
 /// <summary>A timer that fires once, a fixed period after the last <see cref="Restart"/>.</summary>
 internal interface IQuietPeriodTimer : IDisposable
@@ -36,7 +49,25 @@ internal sealed class PhysicalMemberFileSystem : IMemberFileSystem
     public bool FileExists(string path) => File.Exists(path);
 
     /// <inheritdoc />
-    public IDisposable? Watch(string folder, bool includeSubfolders, Action<string> pathChanged, Action<Exception> failed)
+    public FileStamp? GetFileStamp(string path)
+    {
+        try
+        {
+            var file = new FileInfo(path);
+            return file.Exists ? new FileStamp(file.LastWriteTimeUtc, file.Length) : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException
+                                       or UnauthorizedAccessException or SecurityException)
+        {
+            // A project that is not in a file-system folder (a web site addressed by URL), a path
+            // too long for the framework, and the like.
+            return null;
+        }
+    }
+
+    /// <inheritdoc />
+    public IDisposable? Watch(string folder, bool includeSubfolders, Action<string> pathChanged,
+        Action<string> contentChanged, Action<Exception> failed)
     {
         if (!Directory.Exists(folder))
             return null;
@@ -44,7 +75,8 @@ internal sealed class PhysicalMemberFileSystem : IMemberFileSystem
         var watcher = new FileSystemWatcher(folder)
         {
             IncludeSubdirectories = includeSubfolders,
-            NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName |
+                           NotifyFilters.LastWrite | NotifyFilters.Size,
             InternalBufferSize = BufferSize,
         };
         try
@@ -56,6 +88,7 @@ internal sealed class PhysicalMemberFileSystem : IMemberFileSystem
                 pathChanged(e.OldFullPath);
                 pathChanged(e.FullPath);
             };
+            watcher.Changed += (_, e) => contentChanged(e.FullPath);
             watcher.Error += (_, e) => failed(e.GetException());
             watcher.EnableRaisingEvents = true;
             return watcher;

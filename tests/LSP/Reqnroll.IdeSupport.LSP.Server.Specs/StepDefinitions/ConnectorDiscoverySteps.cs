@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Reqnroll;
 using Reqnroll.IdeSupport.LSP.Server.Specs.Support;
 using Xunit;
@@ -24,6 +25,7 @@ public sealed class ConnectorDiscoverySteps
     private const string FixtureTargetFrameworkMoniker = ".NETCoreApp,Version=v10.0";
 
     private readonly LspScenarioContext _ctx;
+    private object? _externalBindingsProject;
 
     public ConnectorDiscoverySteps(LspScenarioContext ctx) => _ctx = ctx;
 
@@ -94,7 +96,7 @@ public sealed class ConnectorDiscoverySteps
             Path.Combine(project.ProjectFolder, "reqnroll.json"),
             overwrite: true);
 
-        _ctx.Harness.Client.SendProjectLoaded(new
+        _externalBindingsProject = new
         {
             workspaceFolder = _ctx.WorkspaceFolder,
             projectFile = project.ProjectFile,
@@ -106,7 +108,36 @@ public sealed class ConnectorDiscoverySteps
                 new { packageId = "Reqnroll", version = "3.2.0", installPath = "" },
                 new { packageId = "Reqnroll.IdeSupport.Specs.PackagedBindings", version = "1.0.0", installPath = "" }
             }
-        });
+        };
+        _ctx.Harness.Client.SendProjectLoaded(_externalBindingsProject);
+    }
+
+    /// <summary>Re-sends the announcement unchanged, as Visual Studio does after a build.</summary>
+    [When("the external bindings project is announced again")]
+    public void WhenTheExternalBindingsProjectIsAnnouncedAgain()
+        => _ctx.Harness.Client.SendProjectLoaded(_externalBindingsProject!);
+
+    [When(@"the binding assembly ""([^""]*)"" is removed from the project's reqnroll.json")]
+    public void WhenTheBindingAssemblyIsRemovedFromTheConfiguration(string assemblyName)
+        => EditBindingAssemblies(assemblies => assemblies.Remove(
+            assemblies.Single(a => (string?)a!["assembly"] == assemblyName)));
+
+    [When(@"the binding assembly ""([^""]*)"" is added to the project's reqnroll.json")]
+    public void WhenTheBindingAssemblyIsAddedToTheConfiguration(string assemblyName)
+        => EditBindingAssemblies(assemblies => assemblies.Add(
+            (JsonNode)new JsonObject { ["assembly"] = assemblyName }));
+
+    [When("the client reports that the project's reqnroll.json changed")]
+    public void WhenTheClientReportsThatTheConfigurationChanged()
+        => _ctx.Harness.Client.NotifyFileChanged(_ctx.UriFor("reqnroll.json"));
+
+    // The external bindings project's folder is the workspace root.
+    private void EditBindingAssemblies(Action<JsonArray> edit)
+    {
+        var path = _ctx.PathFor("reqnroll.json");
+        var configuration = JsonNode.Parse(File.ReadAllText(path))!;
+        edit(configuration["bindingAssemblies"]!.AsArray());
+        File.WriteAllText(path, configuration.ToJsonString());
     }
 
     /// <summary>

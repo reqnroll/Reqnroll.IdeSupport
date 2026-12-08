@@ -21,7 +21,8 @@ namespace Reqnroll.IdeSupport.LSP.Server.Workspace;
 /// Handles <c>workspace/didChangeWatchedFiles</c> notifications.
 /// <list type="bullet">
 ///   <item><term>Configuration file changes (<c>reqnroll.json</c>, <c>specflow.json</c>, <c>App.config</c>, <c>specsync.json</c>, <c>deveroom.json</c>)</term>
-///     <description>Reload the owning project's configuration and trigger binding re-discovery.</description>
+///     <description>Reload the owning project's configuration (and, if it changed, publish
+///     <see cref="ProjectConfigurationChangedNotification"/>), then trigger binding re-discovery.</description>
 ///   </item>
 ///   <item><term>.editorconfig changes</term>
 ///     <description>Invalidate the EditorConfig parse cache. Nothing else is refreshed: formatting is the
@@ -145,18 +146,21 @@ public class WatchedFilesHandler : IDidChangeWatchedFilesHandler
 
         var provider = project.GetIdeSupportConfigurationProvider()
             as ProjectScopeIdeSupportConfigurationProvider;
-        if (provider is not null && !provider.Reload())
+        if (provider is null || provider.Reload())
+        {
+            await _mediator.Publish(
+                new ProjectConfigurationChangedNotification(project), ct)
+                .ConfigureAwait(false);
+        }
+        else
         {
             _logger.LogVerbose(
                 $"reqnroll.json {changeType}: configuration of project '{project.ProjectName}' is unchanged.");
-            return;
         }
 
-        await _mediator.Publish(
-            new ProjectConfigurationChangedNotification(project), ct)
-            .ConfigureAwait(false);
-
-        // Config change can affect discovery inputs — trigger a re-run.
+        // Asked for even when the configuration compares equal: the connector reads settings the IDE
+        // configuration does not hold (bindingAssemblies). Discovery itself does nothing when the
+        // assembly and reqnroll.json are as it last read them, so a repeated notice is harmless.
         TriggerBindingDiscovery(project, "config change");
     }
 
