@@ -11,7 +11,7 @@ Nothing here can be done from CI. Each step names who can do it.
 | --- | --- | --- | --- |
 | 1 | Create the `production_environment` environment | GitHub, repository settings | Repository admin |
 | 2 | Create the trusted publishing policy | marketplace.visualstudio.com/manage | Member of the `Reqnroll` publisher |
-| 3 | Store the JetBrains token | plugins.jetbrains.com and GitHub | Member of the Reqnroll vendor on JetBrains, plus a repository admin |
+| 3 | Store the JetBrains token | plugins.jetbrains.com and GitHub | Holder of the Reqnroll Admin JetBrains account, plus a repository admin |
 | 4 | Create the release GitHub App that pushes to `main` | GitHub | Organisation owner, plus a repository admin |
 | 5 | Fill in the listing settings | The marketplaces | Publisher admin, plugin owner |
 | 6 | Rehearse | Actions tab | Anyone with write access |
@@ -24,7 +24,8 @@ name an environment but has no branch setting of its own. The name must be exact
 In **Settings → Environments → New environment**, name it `production_environment` and set:
 
 - [ ] **Required reviewers:** the `release-managers` team
-- [ ] **Prevent self-review:** on (whoever starts a run cannot approve it, so a release needs two people)
+- [ ] **Prevent self-review:** off (the `release-managers` are trusted maintainers, so whoever starts a run may approve
+      it)
 - [ ] **Allow administrators to bypass configured protection rules:** on
 - [ ] **Deployment branches and tags:** *Selected branches and tags*, with one rule: `main`
 
@@ -59,8 +60,10 @@ job is refused while the Visual Studio job succeeds (or the other way round), ad
 
 JetBrains Marketplace has no trusted publishing; the Rider job uploads with a token.
 
-1. Sign in at <https://plugins.jetbrains.com> with an account that belongs to the vendor that owns the Reqnroll plugin
-   (`net.reqnroll.idesupport`, plugin 35337).
+1. Sign in at <https://plugins.jetbrains.com> with the shared Reqnroll Admin account (JetBrains user name
+   `reqnroll.bdd`), not a personal one, so that the token does not depend on one maintainer. The organisation owners hold
+   its sign-in details. The account belongs to the vendor that owns the Reqnroll plugin (`net.reqnroll.idesupport`,
+   plugin 35337).
 2. Open your profile menu, then **My Tokens → New Token**. Name it `IdeSupport release` and copy the token (it starts
    with `perm:`). It is shown once.
 3. In GitHub, open **Settings → Environments → production_environment → Add environment secret** and create
@@ -79,7 +82,7 @@ can mint a token with every permission the App has, and this App can bypass `mai
 reachable from the approval-gated `production_environment`.
 
 1. As an organisation owner: **reqnroll organisation → Settings → Developer settings → GitHub Apps → New GitHub App**.
-   - **Name:** `Reqnroll Release`
+   - **Name:** `Reqnroll IdeSupport Release`
    - **Homepage URL:** `https://github.com/reqnroll/Reqnroll.IdeSupport`
    - **Webhook:** untick *Active*
    - **Repository permissions:** *Contents: Read and write* (*Metadata: Read-only* is added automatically)
@@ -112,19 +115,22 @@ reachable from the approval-gated `production_environment`.
   beforehand, an admin can run a throwaway workflow in `production_environment` that mints the token and pushes to a
   scratch branch.
 
-The release commit is made as `reqnroll-release[bot]` (the App's slug).
+The release commit is made as `reqnroll-idesupport-release[bot]` (the App's slug).
 
 ## Step 5. Fill in the listing settings (not needed to publish)
 
 These are settings of the listings that no build changes. Do them before the first release.
 
 - [ ] **Visual Studio Marketplace:** verify the publisher domain `reqnroll.net` (publisher management → *Details* →
-      verified domain). It is reported as not verified today, which is the likely source of the odd link shown after
-      the publisher name in the Visual Studio extension manager.
-- [ ] **JetBrains Marketplace, plugin 35337 (Edit plugin):** set **Bug tracker** to
-      `https://github.com/reqnroll/Reqnroll.IdeSupport/issues`, and **Documentation** to the IDE support docs
-      (for example
-      `https://github.com/reqnroll/Reqnroll.IdeSupport/blob/main/docs/site/ide-support/feature-overview.md`).
+      verified domain). It is done when the Marketplace reports the domain as verified, which can lag behind the request
+      (`publisher.isDomainVerified` in the public API shown in the
+      [release run-book](marketplace-release.md#step-6-check-the-result)). An unverified domain is the likely source of
+      the odd link shown after the publisher name in the Visual Studio extension manager.
+- [ ] **JetBrains Marketplace, plugin 35337 (Edit plugin):** set
+  - **Bug tracker:** `https://github.com/reqnroll/Reqnroll.IdeSupport/issues`
+  - **Documentation:** `https://docs.reqnroll.net/latest/ide-support/`
+  - **Forum:** `https://github.com/orgs/reqnroll/discussions`
+  - **Privacy policy:** `https://github.com/reqnroll/Reqnroll.IdeSupport/blob/main/PRIVACY.md`
 
 ## Step 6. Rehearse (recommended)
 
@@ -134,7 +140,8 @@ token, the App or the push to `main`; only a real release does.
 
 1. **Actions → CI → Run workflow**, branch `main`, tick `deploy_packages` and `is_production_release`.
 2. Wait for the build jobs. The three `Release / …` jobs then show *Waiting*.
-3. Open the run, select **Review deployments**, and **Reject**. Do not approve.
+3. Open the run, select **Review deployments**, and **Reject**. Do not approve. A rejected run shows as failed; that is
+   expected.
 
 - [ ] The run reached the approval prompt, and the repository was not changed (nothing published, no tag, no commit).
 

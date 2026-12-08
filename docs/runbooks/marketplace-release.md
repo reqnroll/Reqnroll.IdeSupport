@@ -1,15 +1,15 @@
 # Run-book: publishing a release
 
-Done for every release, by two release managers. One manual run of the `CI` workflow on `main` builds and tests the
+Done for every release. One manual run of the `CI` workflow on `main` builds and tests the
 Visual Studio, VS Code and Rider packages, waits for a release manager to approve, publishes all three to their
 marketplaces, then tags the release, creates the GitHub release and pushes the changelog roll and the next version number
 to `main`. The one-time preparation is the [setup run-book](marketplace-setup.md). How the run is built, and why, is in
 [architecture/operations.md](../architecture/operations.md) section 6.7.
 
-Two people take part:
+There are two roles, and one release manager can hold both:
 
 - **Starter:** anyone with write access. Starts the run.
-- **Approver:** a member of `release-managers` who is **not** the starter. (A repository admin can bypass the approval.)
+- **Approver:** a member of `release-managers`, who may be the starter. (A repository admin can bypass the approval.)
 
 ## Before you start
 
@@ -19,7 +19,7 @@ Two people take part:
       fails if the section is empty.
 - [ ] `build/Version.props` holds the version to release (`ReqnrollIdeSupportMainVersion`, for example `2026.3`). The
       first release of a calendar year is released as `<year>.1` whatever the file holds.
-- [ ] The approver knows the run is coming.
+- [ ] If you are not in `release-managers`, an approver knows the run is coming.
 - [ ] Nobody merges a pull request until the run has finished. The push at the end is refused if `main` moved.
 
 ## Step 1. Start the run (starter)
@@ -59,7 +59,7 @@ A job whose version is already listed does not publish again, so re-running fail
 ## Step 5. Approve the finish (approver)
 
 After all three jobs succeed, `Release / Tag and update main` asks for approval too, because it uses the App's
-key. The starter cannot approve it either. Before approving, glance at the three marketplaces (step 6). Then
+key. Before approving, glance at the three marketplaces (step 6). Then
 **Approve and deploy**. The job:
 
 1. tags `v<version>` on the commit the run built;
