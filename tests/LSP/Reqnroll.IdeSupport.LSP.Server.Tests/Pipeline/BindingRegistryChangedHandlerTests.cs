@@ -89,12 +89,12 @@ public class BindingRegistryChangedHandlerTests : IDisposable
     private BindingRegistryChangedHandler CreateSut()
         => CreateSut(_clientIde);
 
-    private BindingRegistryChangedHandler CreateSut(ClientIdeContext clientIde)
+    private BindingRegistryChangedHandler CreateSut(ClientIdeContext clientIde, IFileSystemForIDE? fileSystem = null)
         => new(_csharpFileTextCache, _scopeManager, _languageServer, clientIde, _csharpDiscovery,
             new ProjectFeatureFileReconciler(
                 _bufferService, _taggerService, _scopeManager, _languageServer, clientIde, _reparser,
-                _rescanDebouncer, _parseCoordinator, _logger, _fileSystem, _documentGenerations),
-            _logger, _fileSystem);
+                _rescanDebouncer, _parseCoordinator, _logger, fileSystem ?? _fileSystem, _documentGenerations),
+            _logger, fileSystem ?? _fileSystem);
 
     // ── Closed-file scanning — index-driven (baseline received) ───────────────
 
@@ -209,29 +209,27 @@ public class BindingRegistryChangedHandlerTests : IDisposable
         // scanned, not N-1 or unbounded) without needing a workspace anywhere near real
         // stress-corpus size to prove it.
         var cap = ProjectFeatureFileReconciler.MaxClosedFeatureFilesPerScan;
-        var paths = new List<string>(cap + 1);
-        for (var i = 0; i < cap + 1; i++)
-        {
-            var path = Path.Combine(_projectFolder, $"F{i}.feature");
-            File.WriteAllText(path, $"Feature: F{i}\n");
-            paths.Add(path);
-        }
+        var paths = Enumerable.Range(0, cap + 1)
+            .Select(i => Path.Combine(_projectFolder, $"F{i}.feature"))
+            .ToList();
+        // Not real files: with thousands of them, one transient read failure on disk fails the count.
+        var fileSystem = Substitute.For<IFileSystemForIDE>();
+        var warnings = new List<string>();
+        _logger.When(l => l.Log(Arg.Is<LogMessage>(m => m.Level == TraceLevel.Warning)))
+            .Do(call => warnings.Add(call.Arg<LogMessage>().Message));
 
         _scopeManager.HasBaselineForProject(_project).Returns(true);
         _scopeManager.GetIndexedFeatureFiles(_project).Returns(paths);
 
-        await CreateSut().Handle(
+        await CreateSut(_clientIde, fileSystem).Handle(
             new BindingRegistryReplacedNotification(_project),
             CancellationToken.None);
 
+        // Checked first: a file that could not be scanned is only logged, and this shows which and why.
+        warnings.Should().ContainSingle()
+            .Which.Should().Contain("exceeding").And.Contain(cap.ToString());
         await _taggerService.Received(cap).ScanClosedFileAsync(
             Arg.Any<DocumentUri>(), Arg.Any<string>(), Arg.Any<LspReqnrollProject>(), Arg.Any<long>());
-        // LogWarning is an extension method over ILogger.Log(LogMessage) -- not itself
-        // substitutable -- so the assertion goes through the underlying interface member.
-        _logger.Received(1).Log(Arg.Is<LogMessage>(m =>
-            m.Level == TraceLevel.Warning &&
-            m.Message.Contains("exceeding") &&
-            m.Message.Contains(cap.ToString())));
     }
 
     [Fact]
