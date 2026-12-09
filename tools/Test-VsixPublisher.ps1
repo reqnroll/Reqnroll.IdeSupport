@@ -8,7 +8,8 @@
     deliberately invalid token and a placeholder package. The tool authenticates before it reads the package, so the
     Marketplace is expected to refuse the token ("VS30063: You are not authorized"). That proves the tool loaded
     everything it needs to authenticate. What it must not report is VsixPub0031 "Could not load file or assembly":
-    the tool's own packaging fault that stopped the release of 2026.3.2083.
+    the tool's own packaging fault that stopped the release of 2026.3.2083. It then has the tool's own parser read
+    a vsixmanifest, which needs Microsoft.VisualStudio.Setup.Common.dll.
 
     With -Unpatched the installed tool is run as it is, to see whether Microsoft has fixed it. Exits with 1 when the
     outcome is not the expected refusal. Needs no secret and changes nothing on the Marketplace.
@@ -50,5 +51,25 @@ try {
         exit 1
     }
     Write-Host 'VsixPublisher.exe authenticated: the Marketplace refused the invalid token, as expected.'
+
+    # The tool reads the package's vsixmanifest only after it has authenticated, so a bad token cannot get this far.
+    # Ask the tool's own parser, from the folder the tool runs in, so what it needs beside itself is checked too.
+    $manifest = @'
+<?xml version="1.0" encoding="utf-8"?>
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
+  <Metadata><Identity Id="Check.Package" Version="1.0.0" Language="en-US" Publisher="Check" /><DisplayName>Check</DisplayName><Description>Check</Description></Metadata>
+  <Installation><InstallationTarget Id="Microsoft.VisualStudio.Community" Version="[17.0,)" /></Installation>
+  <Assets><Asset Type="Microsoft.VisualStudio.VsPackage" Path="x.pkgdef" /></Assets>
+</PackageManifest>
+'@
+    $identity = [Reflection.Assembly]::LoadFrom($publisher).GetType('Microsoft.VisualStudio.Sdk.VsixPublisher.DataContracts.Identity')
+    try { [void] $identity.GetMethod('Create').Invoke($null, @($manifest, 'check')) }
+    catch {
+        $inner = $_.Exception
+        while ($inner.InnerException) { $inner = $inner.InnerException }
+        Write-Host "::error::VsixPublisher.exe cannot parse a vsixmanifest: $($inner.Message)"
+        exit 1
+    }
+    Write-Host 'VsixPublisher.exe parsed a vsixmanifest.'
 }
 finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }

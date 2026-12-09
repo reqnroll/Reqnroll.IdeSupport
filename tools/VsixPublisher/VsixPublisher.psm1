@@ -77,7 +77,7 @@ function Find-VsixPublisher {
 function New-VsixPublisherCopy {
     <#
     .SYNOPSIS
-        Copies VsixPublisher.exe and the files it loads to Destination, adds the Microsoft.Identity.Client binding
+        Copies the whole folder holding VsixPublisher.exe to Destination, adds the Microsoft.Identity.Client binding
         redirect to the copy's configuration, and returns the path of the copied VsixPublisher.exe.
     .PARAMETER Publisher
         The installed VsixPublisher.exe.
@@ -98,13 +98,13 @@ function New-VsixPublisherCopy {
     $copiedPublisher = Join-Path $Destination 'VsixPublisher.exe'
     if (Test-Path -LiteralPath $copiedPublisher) { throw "$Destination already holds a VsixPublisher.exe." }
 
-    # The tool probes lib\vsixpublisher and lib beside itself, and VsixCommandLine.dll is its command library.
+    # The tool loads more than its lib folder: Microsoft.VisualStudio.Setup.Common.dll (it parses the vsixmanifest
+    # with it) and VsixCommandLine.dll sit beside it, so the copy is the whole folder, not a list of files.
     foreach ($required in 'VsixPublisher.exe.config', 'VsixCommandLine.dll', 'lib') {
         if (-not (Test-Path -LiteralPath (Join-Path $source $required))) { throw "VsixPublisher.exe is not complete: $required is missing beside it in $source." }
     }
     [void] (New-Item -ItemType Directory -Path $Destination -Force)
-    Copy-Item -LiteralPath $Publisher, (Join-Path $source 'VsixPublisher.exe.config'), (Join-Path $source 'VsixCommandLine.dll') -Destination $Destination
-    Copy-Item -LiteralPath (Join-Path $source 'lib') -Destination (Join-Path $Destination 'lib') -Recurse
+    Copy-Item -Path (Join-Path $source '*') -Destination $Destination -Recurse
 
     if (-not $MsalVersion) {
         $msal = Join-Path $source "lib\$script:MsalName.dll"

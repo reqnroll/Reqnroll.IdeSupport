@@ -49,6 +49,7 @@ function New-FakeInstallation([string] $Root, [string] $Config = $originalConfig
     Set-Content -LiteralPath (Join-Path $bin 'VsixPublisher.exe') -Value 'exe'
     Set-Content -LiteralPath (Join-Path $bin 'VsixCommandLine.dll') -Value 'dll'
     Set-Content -LiteralPath (Join-Path $bin 'lib\Other.dll') -Value 'lib'
+    Set-Content -LiteralPath (Join-Path $bin 'Microsoft.VisualStudio.Setup.Common.dll') -Value 'setup'
     Set-Content -LiteralPath (Join-Path $bin 'VsixPublisher.exe.config') -Value $Config -Encoding utf8
     Join-Path $bin 'VsixPublisher.exe'
 }
@@ -79,7 +80,7 @@ Test-Case 'copies the tool and its files, redirecting Microsoft.Identity.Client 
         $copy = New-VsixPublisherCopy -Publisher $publisher -Destination (Join-Path $root 'copy') -MsalVersion '4.87.0.0' 6>$null
 
         Assert-Equal (Join-Path $root 'copy\VsixPublisher.exe') $copy 'returned path'
-        foreach ($file in 'VsixPublisher.exe', 'VsixCommandLine.dll', 'lib\Other.dll', 'VsixPublisher.exe.config') {
+        foreach ($file in 'VsixPublisher.exe', 'VsixCommandLine.dll', 'Microsoft.VisualStudio.Setup.Common.dll', 'lib\Other.dll', 'VsixPublisher.exe.config') {
             if (-not (Test-Path -LiteralPath (Join-Path $root "copy\$file"))) { throw "The copy lacks $file." }
         }
         $redirects = Get-Redirects (Join-Path $root 'copy\VsixPublisher.exe.config')
