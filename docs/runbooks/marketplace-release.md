@@ -31,14 +31,25 @@ There are two roles, and one release manager can hold both:
 | Branch | `main` |
 | `deploy_packages` | ticked |
 | `is_production_release` | ticked |
+| `release_stores` | `all` (a release publishes to all three marketplaces) |
 | `telemetry_env` | leave as is (a release always uses `prod`) |
 
 Ticking only one of the two, or choosing another branch, fails the run at once.
+
+Choose one store in `release_stores` (`visualstudio`, `vscode` or `rider`) only to repeat a store that failed without
+publishing the others again. Such a run publishes the run's own version to that store, and never tags or writes to
+`main`: finish the release with a run set to `all`.
 
 ## Step 2. Wait for the build
 
 The run picks the version, rolls the changelog (in the workspace only), then builds and tests every client with
 production telemetry. Nothing is published yet. If the run fails here, fix the cause and start a new run.
+
+When the Visual Studio Marketplace is among the stores, `Release / Visual Studio preflight` runs first, within a minute
+or two of the start. It runs the pinned `VsixPublisher.exe` against the Marketplace with an invalid token, which must
+be refused, and has the tool read a manifest. If it fails, the run cancels itself before anything is built or
+published: fix the tool (see the `VsixPub…` rows below) and start a new run. It cannot test the real credential, which
+the Marketplace issues only inside `production_environment`.
 
 ## Step 3. Approve the publish (approver)
 

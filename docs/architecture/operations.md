@@ -143,7 +143,9 @@ timing differs: **Visual Studio** eagerly at extension load; **Rider** at projec
 
 A release is a manual run of `ci.yml` on `main` with `deploy_packages` and `is_production_release` both set (the inputs
 reqnroll/Reqnroll uses). One input without the other, or a branch other than `main`, fails the run at once: the Visual
-Studio Marketplace has no pre-release channel. A release run:
+Studio Marketplace has no pre-release channel. The `release_stores` input (`all`, `visualstudio`, `vscode`, `rider`)
+narrows the publish jobs to one marketplace, to repeat a store that failed; a run that does not publish to all three
+never tags or writes to `main`. A release run:
 
 1. **Picks the version** in the `changes` job (`tools/Versioning/Versioning.psm1`): `ReqnrollIdeSupportMainVersion` from
    `build/Version.props`, unless the release is made in a later year than that version's, which makes it the new
@@ -169,6 +171,10 @@ Studio Marketplace has no pre-release channel. A release run:
      `VsixPublisher check` workflow (`vsix-publisher-check.yml`) runs the pinned tool with an invalid token and a
      placeholder package, on changes to this tooling, on demand and weekly: it fails if the tool cannot authenticate
      or cannot parse a vsixmanifest.
+   - `release-vs-preflight` runs the same check at the start of the run, before the packages are built, and cancels the
+     run when it fails, so a release that cannot publish to Visual Studio stops before anything is approved or
+     published. `release-vs` needs it. It cannot check the Marketplace credential, which is issued only inside
+     `production_environment`.
    - `release-vscode`: `vsce publish --oidc --skip-duplicate`, with the `vsce` from `src/VSCode`'s lockfile.
    - `release-rider`: the JetBrains Marketplace upload API with the `JETBRAINS_MARKETPLACE_TOKEN` secret.
 
