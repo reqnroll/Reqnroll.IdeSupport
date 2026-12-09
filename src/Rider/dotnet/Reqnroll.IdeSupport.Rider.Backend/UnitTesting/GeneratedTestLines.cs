@@ -6,6 +6,23 @@ using System.Text.RegularExpressions;
 
 namespace Reqnroll.IdeSupport.Rider.Backend.UnitTesting;
 
+/// <summary>What a test element declares in the code-behind.</summary>
+public enum DeclaredKind
+{
+    Other,
+    Type,
+    Method,
+}
+
+/// <summary>What a generated test element stands for in the <c>.feature</c> file.</summary>
+public enum GeneratedTestKind
+{
+    None,
+    Feature,
+    Scenario,
+    ExampleRow,
+}
+
 /// <summary>
 /// Maps the tests Rider discovers in a generated <c>.feature.cs</c> back to lines of the <c>.feature</c> file.
 /// <para>
@@ -21,6 +38,28 @@ public static class GeneratedTestLines
     /// <summary>Attribute names that carry one outline example row in the frameworks Rider runs (MSTest, NUnit, xUnit).</summary>
     private static readonly Regex RowAttribute = new Regex(
         @"\b(?:DataRow|TestCase|InlineData)(?:Attribute)?[ \t]*\(", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// What a test element stands for, told by what it and its parent declare: a type is the feature's test class; a
+    /// method is a scenario, or one of its example rows when the parent declares a method too (a data row has no
+    /// declaration of its own, so Rider gives it its method's).
+    /// <para>
+    /// The element's depth in the test tree says nothing: a framework may put grouping elements above the class
+    /// (NUnit's setup fixtures, of which Reqnroll generates one per assembly) or between the class and its tests.
+    /// </para>
+    /// </summary>
+    public static GeneratedTestKind KindOf(DeclaredKind element, DeclaredKind parent)
+    {
+        switch (element)
+        {
+            case DeclaredKind.Type:
+                return GeneratedTestKind.Feature;
+            case DeclaredKind.Method:
+                return parent == DeclaredKind.Method ? GeneratedTestKind.ExampleRow : GeneratedTestKind.Scenario;
+            default:
+                return GeneratedTestKind.None;
+        }
+    }
 
     /// <summary>
     /// The zero-based line of the <c>Feature</c> keyword: the first line that is not blank, a comment, a tag or a

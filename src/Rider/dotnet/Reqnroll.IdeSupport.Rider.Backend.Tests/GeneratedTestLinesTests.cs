@@ -161,6 +161,18 @@ public class GeneratedTestLinesTests
         Assert.Equal(new[] { "T(\"a\", b\\c)", "T(\"b\")" }, rows.Select(row => row.DisplayName));
     }
 
+    [Theory]
+    [InlineData(DeclaredKind.Type, DeclaredKind.Other, GeneratedTestKind.Feature)] // the test class at the root
+    [InlineData(DeclaredKind.Type, DeclaredKind.Type, GeneratedTestKind.Feature)] // under an NUnit setup fixture
+    [InlineData(DeclaredKind.Method, DeclaredKind.Type, GeneratedTestKind.Scenario)]
+    [InlineData(DeclaredKind.Method, DeclaredKind.Method, GeneratedTestKind.ExampleRow)]
+    [InlineData(DeclaredKind.Other, DeclaredKind.Method, GeneratedTestKind.None)]
+    public void A_test_element_is_told_by_what_it_declares_not_by_its_depth_in_the_tree(
+        DeclaredKind element, DeclaredKind parent, GeneratedTestKind expected)
+    {
+        Assert.Equal(expected, GeneratedTestLines.KindOf(element, parent));
+    }
+
     [Fact]
     public void A_row_position_maps_to_the_example_row_line_at_that_position()
     {
