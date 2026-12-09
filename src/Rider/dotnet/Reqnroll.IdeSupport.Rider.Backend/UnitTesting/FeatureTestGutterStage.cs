@@ -246,10 +246,10 @@ public class FeatureTestGutterStage : IDaemonStage
     }
 
     /// <summary>
-    /// Finds the <c>.feature</c> line of each generated test. The test class (a root element) maps to the
-    /// <c>Feature</c> line, a test method to its scenario's first <c>#line</c>, and a data row of an outline's method
-    /// to its example row by its position among the method's row attributes. Results per method are cached for the
-    /// rows that share it.
+    /// Finds the <c>.feature</c> line of each generated test. The test class maps to the <c>Feature</c> line, a test
+    /// method to its scenario's first <c>#line</c>, and a data row of an outline's method to its example row by its
+    /// position among the method's row attributes (<see cref="GeneratedTestLines.KindOf"/> tells them apart).
+    /// Results per method are cached for the rows that share it.
     /// </summary>
     private sealed class TestLines
     {
@@ -268,16 +268,29 @@ public class FeatureTestGutterStage : IDaemonStage
 
         public int LineOf(IUnitTestElement element)
         {
-            switch (Depth(element))
+            switch (GeneratedTestLines.KindOf(DeclaredKindOf(element), DeclaredKindOf(element.Parent)))
             {
-                case 0:
+                case GeneratedTestKind.Feature:
                     return _featureLine ??= GeneratedTestLines.FeatureLine(_feature.Line, _feature.LineCount);
-                case 1:
+                case GeneratedTestKind.Scenario:
                     return GeneratedTestLines.ScenarioLine(DeclarationText(element));
-                case 2:
+                case GeneratedTestKind.ExampleRow:
                     return RowLine(element);
                 default:
                     return -1;
+            }
+        }
+
+        private static DeclaredKind DeclaredKindOf(IUnitTestElement element)
+        {
+            switch (element?.GetDeclaredElement())
+            {
+                case ITypeElement _:
+                    return DeclaredKind.Type;
+                case IMethod _:
+                    return DeclaredKind.Method;
+                default:
+                    return DeclaredKind.Other;
             }
         }
 
@@ -336,14 +349,6 @@ public class FeatureTestGutterStage : IDaemonStage
             }
 
             return TextRange.InvalidRange;
-        }
-
-        private static int Depth(IUnitTestElement element)
-        {
-            var depth = 0;
-            for (var parent = element.Parent; parent != null; parent = parent.Parent)
-                depth++;
-            return depth;
         }
     }
 
