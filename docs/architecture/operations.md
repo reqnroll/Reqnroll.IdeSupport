@@ -159,7 +159,10 @@ Studio Marketplace has no pre-release channel. A release run:
    release's heading.
 4. **Publishes** in three parallel jobs, which wait in the `production_environment` environment for a release
    manager's approval (one approval releases all three):
-   - `release-vs`: `VsixPublisher.exe publish -oidc` with the extension's `publishManifest.json`.
+   - `release-vs`: `VsixPublisher.exe publish` with the extension's `publishManifest.json`. The job gets the Marketplace
+     credential itself (`tools/MarketplaceOidc`, the exchange `vsce` makes) and passes it as the tool's token, because
+     the tool's own `-oidc` sends the exchange without an `api-version` and the Marketplace refuses it. Go back to `-oidc`
+     once a `VsixPublisher.exe` on the runner publishes with it.
    - `release-vscode`: `vsce publish --oidc --skip-duplicate`, with the `vsce` from `src/VSCode`'s lockfile.
    - `release-rider`: the JetBrains Marketplace upload API with the `JETBRAINS_MARKETPLACE_TOKEN` secret.
 

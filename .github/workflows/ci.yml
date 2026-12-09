@@ -224,6 +224,13 @@ jobs:
           fi
           echo "main_version=$main_version" >> "$GITHUB_OUTPUT"
 
+      # The Marketplace token exchange release-vs uses; a child process for the same reason as the version tests below.
+      - name: Test the Marketplace token exchange
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File ./tools/MarketplaceOidc/MarketplaceOidc.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       # <main version>.<run number>, the version every package of this run carries: computed once here and
       # passed to every build (-p:ReqnrollIdeSupportMainVersion for the .NET projects, npm version for VS Code,
       # -PpluginVersion for Rider). Every IDE installs a package as an upgrade only when its version is higher
@@ -1174,14 +1181,26 @@ jobs:
   # secret. GitHub gives them an OIDC token (id-token: write), which the
   # Marketplace exchanges for a short-lived credential because a trusted
   # publishing policy on the Reqnroll publisher names this repository, ci.yml
-  # and production_environment. JetBrains has no equivalent, so release-rider
-  # uses a token held as a production_environment secret.
+  # and production_environment. vsce does the exchange itself; release-vs does
+  # it with tools/MarketplaceOidc, because VsixPublisher.exe's own -oidc sends
+  # the request without an api-version and fails (VsixPub0047). JetBrains has
+  # no equivalent, so release-rider uses a token held as a
+  # production_environment secret.
   # ---------------------------------------------------------------------------
 
   # ---------------------------------------------------------------------------
   # Visual Studio Marketplace — VsixPublisher.exe from the runner's Visual
   # Studio installation, with the listing metadata in publishManifest.json
   # (and the overview.md it names) from the commit this run built.
+  #
+  # VsixPublisher.exe -oidc cannot publish yet: its token exchange has no
+  # api-version, and the Marketplace refuses it with VsixPub0047
+  # (https://github.com/microsoft/vsmarketplace/issues/2310, still open with
+  # Microsoft.VSSDK.BuildTools 18.12.1606, the newest). So the job makes the
+  # exchange the way vsce does and hands the short-lived credential to
+  # VsixPublisher.exe as its token. Go back to -oidc, and delete
+  # tools/MarketplaceOidc, when a VsixPublisher.exe on the runner publishes
+  # with it.
   # ---------------------------------------------------------------------------
   release-vs:
     name: Release / Visual Studio Marketplace
@@ -1204,6 +1223,7 @@ jobs:
             src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/publishManifest.json
             src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/overview.md
             tools/Test-MarketplaceVersion.ps1
+            tools/MarketplaceOidc/MarketplaceOidc.psm1
           sparse-checkout-cone-mode: false
 
       - name: Download VSIX artifact
@@ -1231,8 +1251,11 @@ jobs:
           Write-Host "VsixPublisher.exe $((Get-Item -LiteralPath $publisher).VersionInfo.FileVersion): $publisher"
           $payload = (Get-Item "vsix/Reqnroll.IdeSupport.VisualStudio.$env:VERSION.vsix").FullName
           $manifest = (Get-Item 'src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/publishManifest.json').FullName
-          # -oidc: trusted publishing. Never add -personalAccessToken: the tool does not fall back to it.
-          & $publisher publish -payload $payload -publishManifest $manifest -oidc
+          # Trusted publishing: a credential from this job's OIDC token, valid for minutes and masked in the log.
+          # No secret is stored, and no stored token can take its place: the exchange either succeeds or fails the job.
+          Import-Module ./tools/MarketplaceOidc/MarketplaceOidc.psm1
+          $credential = Get-MarketplaceCredential -PublisherName (Get-Content -Raw $manifest | ConvertFrom-Json).publisher
+          & $publisher publish -payload $payload -publishManifest $manifest -personalAccessToken $credential
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # The Marketplace scans an upload before it lists it, so allow it some time.
