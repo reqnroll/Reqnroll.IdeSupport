@@ -225,6 +225,7 @@ jobs:
           echo "main_version=$main_version" >> "$GITHUB_OUTPUT"
 
       # The Marketplace token exchange release-vs uses; a child process for the same reason as the version tests below.
+      # (The VsixPublisher.exe helper is Windows-only: vsix-publisher-check.yml tests it.)
       - name: Test the Marketplace token exchange
         shell: pwsh
         run: |
@@ -1201,6 +1202,12 @@ jobs:
   # VsixPublisher.exe as its token. Go back to -oidc, and delete
   # tools/MarketplaceOidc, when a VsixPublisher.exe on the runner publishes
   # with it.
+  #
+  # VsixPublisher.exe 18.12.1583 also cannot authenticate with any token: it
+  # references Microsoft.Identity.Client 4.85.2.0 but ships 4.87.0.0, with no
+  # binding redirect (VsixPub0031 "Could not load file or assembly"). The job
+  # runs a copy of the tool with the redirect added (tools/VsixPublisher), and
+  # vsix-publisher-check.yml tells when the installed tool no longer needs it.
   # ---------------------------------------------------------------------------
   release-vs:
     name: Release / Visual Studio Marketplace
@@ -1224,6 +1231,7 @@ jobs:
             src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/overview.md
             tools/Test-MarketplaceVersion.ps1
             tools/MarketplaceOidc/MarketplaceOidc.psm1
+            tools/VsixPublisher/VsixPublisher.psm1
           sparse-checkout-cone-mode: false
 
       - name: Download VSIX artifact
@@ -1241,14 +1249,11 @@ jobs:
         if: steps.published.outputs.listed != 'true'
         shell: pwsh
         run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VSSDK -property installationPath
-          if (-not $vs) { $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath }
-          $publisher = Join-Path $vs 'VSSDK\VisualStudioIntegration\Tools\Bin\VsixPublisher.exe'
-          if (-not (Test-Path -LiteralPath $publisher)) {
-            Write-Host "::error::VsixPublisher.exe not found under $vs"
-            exit 1
-          }
-          Write-Host "VsixPublisher.exe $((Get-Item -LiteralPath $publisher).VersionInfo.FileVersion): $publisher"
+          Import-Module ./tools/VsixPublisher/VsixPublisher.psm1
+          $installed = Find-VsixPublisher
+          Write-Host "VsixPublisher.exe $((Get-Item -LiteralPath $installed).VersionInfo.FileVersion): $installed"
+          # A copy with the Microsoft.Identity.Client binding redirect the installed tool lacks.
+          $publisher = New-VsixPublisherCopy -Publisher $installed -Destination (Join-Path $env:RUNNER_TEMP 'vsixpublisher')
           $payload = (Get-Item "vsix/Reqnroll.IdeSupport.VisualStudio.$env:VERSION.vsix").FullName
           $manifest = (Get-Item 'src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/publishManifest.json').FullName
           # Trusted publishing: a credential from this job's OIDC token, valid for minutes and masked in the log.
