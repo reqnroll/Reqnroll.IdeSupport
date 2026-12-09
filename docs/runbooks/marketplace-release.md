@@ -31,14 +31,25 @@ There are two roles, and one release manager can hold both:
 | Branch | `main` |
 | `deploy_packages` | ticked |
 | `is_production_release` | ticked |
+| `release_stores` | `all` (a release publishes to all three marketplaces) |
 | `telemetry_env` | leave as is (a release always uses `prod`) |
 
 Ticking only one of the two, or choosing another branch, fails the run at once.
+
+Choose one store in `release_stores` (`visualstudio`, `vscode` or `rider`) only to repeat a store that failed without
+publishing the others again. Such a run publishes the run's own version to that store, and never tags or writes to
+`main`: finish the release with a run set to `all`.
 
 ## Step 2. Wait for the build
 
 The run picks the version, rolls the changelog (in the workspace only), then builds and tests every client with
 production telemetry. Nothing is published yet. If the run fails here, fix the cause and start a new run.
+
+When the Visual Studio Marketplace is among the stores, `Release / Visual Studio preflight` runs first, within a minute
+or two of the start. It runs the pinned `VsixPublisher.exe` against the Marketplace with an invalid token, which must
+be refused, and has the tool read a manifest. If it fails, the run cancels itself before anything is built or
+published: fix the tool (see the `VsixPub…` rows below) and start a new run. It cannot test the real credential, which
+the Marketplace issues only inside `production_environment`.
 
 ## Step 3. Approve the publish (approver)
 
@@ -103,7 +114,8 @@ release is always finished with the version it started with.
 | The run fails before the approval (`changes` job: empty `[Unreleased]`, version already listed, format error) | Fix `CHANGELOG.md` or the version on `main` and start a new run. Nothing was published. |
 | VS or VS Code job: token exchange refused | Check the policy against the table in [step 2 of the setup run-book](marketplace-setup.md#step-2-create-the-trusted-publishing-policy-visual-studio-and-vs-code): workflow name exactly `ci.yml`, environment exactly `production_environment`, repository name without the owner. Check that `publisher` in `publishManifest.json` is `Reqnroll`. If both extensions fail, check that the policy exists. Then re-run the failed job. |
 | VS job: `VsixPub0047` ("No api-version was supplied") | The job does the token exchange itself because `VsixPublisher.exe -oidc` sends it without an `api-version`; `VsixPub0047` means the job ran an old workflow that still used `-oidc`. |
-| VS job: `VsixPub0031` "Could not load file or assembly 'Microsoft.Identity.Client …'" | `VsixPublisher.exe` 18.12.1583 ships a different `Microsoft.Identity.Client` than it references, with no binding redirect, so it cannot authenticate. The job runs a copy of the tool with the redirect added. If the message appears anyway, the runner's tool has changed again: run the **VsixPublisher check** workflow (it tests the tool without publishing) to see what the tool does now. Meanwhile, publish that package by hand in the portal and continue with the other jobs. |
+| VS job: `VsixPub0031` "Could not load file or assembly 'Microsoft.Identity.Client …'" | The job runs a pinned `VsixPublisher.exe` (`Microsoft.VSSDK.BuildTools` 18.11.1098, `tools/VsixPublisher`) because the one in the runner's Visual Studio (18.12.1583) cannot authenticate. If the message appears anyway, the pinned package or the runner has changed: run the **VsixPublisher check** workflow (it tests the tool without publishing). Meanwhile, publish that package by hand in the portal and continue with the other jobs. |
+| VS job: `VsixPub0018` "Could not load file or assembly …" | The tool authenticated but could not read the package's manifest, so a file it loads from beside itself is missing. Run the **VsixPublisher check** workflow to see which. |
 | VS job: `VsixPub0031` "VS30063: You are not authorized" | The Marketplace refused the credential the job obtained. Check that the trusted publishing policy matches (see the "token exchange refused" row), then re-run the failed job. |
 | VS job: `VsixPublisher.exe` fails for any other reason | Publish that package by hand in the portal and continue with the other jobs. |
 | VS or VS Code job: the listing does not show the version after 30 minutes | The Marketplace scan is slow or the upload was rejected. Look at the publisher's management page, then re-run the failed job. |

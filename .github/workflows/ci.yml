@@ -39,9 +39,11 @@
 # docs/architecture/operations.md, section 6.7 "Releasing"):
 #   changes also rolls CHANGELOG.md for the release and uploads it (release-changelog); every IDE is
 #   built, whatever changed, and each build job packages the rolled changelog.
+#   release-vs-preflight (starts at once; a failure cancels the run)
 #   publish-vsix + build-vscode-extension + tsc-only + publish-rider-plugin
-#     └─> release-vs, release-vscode, release-rider   [production_environment: approval]
+#     └─> release-vs (also needs the preflight), release-vscode, release-rider   [production_environment: approval]
 #           └─> release-finish (tag, GitHub release, push of the changelog roll and version bump to main)
+#   The release_stores input narrows the three release jobs to one; release-finish runs only for 'all'.
 #
 # NOTE: this changes the required-status-check contexts branch protection
 # rules see (workflow name / job name pairs) — the old
@@ -124,6 +126,18 @@ on:
           version bump to main. Required with deploy_packages.
         type: boolean
         default: false
+      release_stores:
+        description: >-
+          Which marketplaces a release publishes to. Use a single one to repeat a store that failed or to get a
+          new store's first publish working without publishing the others again. Only 'all' tags the release and
+          pushes the version bump to main. Ignored without deploy_packages.
+        type: choice
+        options:
+          - all
+          - visualstudio
+          - vscode
+          - rider
+        default: all
 
 # Cancel a superseded run (e.g. a new push to the same PR) rather than letting both finish. A release run
 # has a group of its own and is never cancelled: a push to main during it must not stop a half-done release.
@@ -182,12 +196,17 @@ jobs:
       main_version: ${{ steps.version.outputs.main_version }}
       build_version: ${{ steps.version.outputs.build_version }}
       release: ${{ steps.release.outputs.release }}
+      release_vs: ${{ steps.release.outputs.release_vs }}
+      release_vscode: ${{ steps.release.outputs.release_vscode }}
+      release_rider: ${{ steps.release.outputs.release_rider }}
+      release_all: ${{ steps.release.outputs.release_all }}
     steps:
       - name: Check release inputs
         id: release
         env:
           DEPLOY_PACKAGES: ${{ inputs.deploy_packages || false }}
           IS_PRODUCTION_RELEASE: ${{ inputs.is_production_release || false }}
+          RELEASE_STORES: ${{ inputs.release_stores || 'all' }}
         run: |
           if [ "$DEPLOY_PACKAGES" != "$IS_PRODUCTION_RELEASE" ]; then
             echo "::error::A release needs both deploy_packages and is_production_release; set both or neither. The Visual Studio Marketplace has no pre-release channel, so a deploy that is not a production release is not supported."
@@ -198,6 +217,21 @@ jobs:
             exit 1
           fi
           echo "release=$DEPLOY_PACKAGES" >> "$GITHUB_OUTPUT"
+          # Which marketplaces the release publishes to; none unless this is a release.
+          for store in vs vscode rider; do
+            selected=false
+            if [ "$DEPLOY_PACKAGES" = "true" ]; then
+              case "$RELEASE_STORES:$store" in
+                all:*|visualstudio:vs|vscode:vscode|rider:rider) selected=true ;;
+              esac
+            fi
+            echo "release_$store=$selected" >> "$GITHUB_OUTPUT"
+          done
+          if [ "$DEPLOY_PACKAGES" = "true" ] && [ "$RELEASE_STORES" = "all" ]; then
+            echo "release_all=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_all=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Checkout
         uses: actions/checkout@v7
@@ -1178,6 +1212,10 @@ jobs:
   # marketplace already lists is not uploaded again. release-finish tags and
   # writes back to main only once all three have succeeded.
   #
+  # The release_stores input narrows a run to one marketplace, to repeat a store
+  # that failed without publishing the others again. A run that does not
+  # publish to all three never tags or writes to main.
+  #
   # Trusted publishing: release-vs and release-vscode hold no Marketplace
   # secret. GitHub gives them an OIDC token (id-token: write), which the
   # Marketplace exchanges for a short-lived credential because a trusted
@@ -1190,29 +1228,80 @@ jobs:
   # ---------------------------------------------------------------------------
 
   # ---------------------------------------------------------------------------
-  # Visual Studio Marketplace — VsixPublisher.exe from the runner's Visual
-  # Studio installation, with the listing metadata in publishManifest.json
-  # (and the overview.md it names) from the commit this run built.
+  # Visual Studio preflight — runs the pinned VsixPublisher.exe against the
+  # Marketplace with an invalid token (tools/Test-VsixPublisher.ps1, the check
+  # vsix-publisher-check.yml runs): it must authenticate as far as the
+  # Marketplace's refusal and read a vsixmanifest. It starts as soon as the
+  # release is known, long before the packages are built, and a failure cancels
+  # the run, so a release that cannot publish to Visual Studio stops before
+  # anything is built, approved or published. release-vs needs it too.
+  # It cannot check the real credential: the Marketplace issues that only
+  # inside production_environment, so the exchange and the upload stay with
+  # release-vs.
+  # ---------------------------------------------------------------------------
+  release-vs-preflight:
+    name: Release / Visual Studio preflight
+    needs: [changes]
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.release_vs == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write # to cancel this run when the check fails
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/publishManifest.json
+            tools/Test-VsixPublisher.ps1
+            tools/VsixPublisher/VsixPublisher.psm1
+          sparse-checkout-cone-mode: false
+
+      - name: Check that the pinned VsixPublisher.exe works
+        shell: pwsh
+        run: |
+          # A child process, so the script's own exit code is the one checked (the tool it runs is expected to fail).
+          pwsh -NoProfile -File ./tools/Test-VsixPublisher.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Cancel the run
+        if: failure()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Write-Host "::error::Visual Studio preflight failed: the release cannot publish to the Visual Studio Marketplace, so this run is cancelled before anything is published."
+          gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+
+  # ---------------------------------------------------------------------------
+  # Visual Studio Marketplace — a pinned VsixPublisher.exe (the
+  # Microsoft.VSSDK.BuildTools NuGet package, tools/VsixPublisher), with the
+  # listing metadata in publishManifest.json (and the overview.md it names) from
+  # the commit this run built.
   #
-  # VsixPublisher.exe -oidc cannot publish yet: its token exchange has no
+  # The tool is not the one in the runner's Visual Studio: that
+  # VsixPublisher.exe (18.12.1583, like Microsoft.VSSDK.BuildTools 18.12.1606)
+  # cannot authenticate with any token. It references Microsoft.Identity.Client
+  # 4.85.2.0 but ships 4.87.0.0 with no binding redirect (VsixPub0031 "Could
+  # not load file or assembly"). 18.11.1098 redirects what it ships. The
+  # package is downloaded from nuget.org and checked against a pinned SHA-512,
+  # so the tool changes only with a change to this repository.
+  #
+  # VsixPublisher.exe -oidc cannot publish either: its token exchange has no
   # api-version, and the Marketplace refuses it with VsixPub0047
-  # (https://github.com/microsoft/vsmarketplace/issues/2310, still open with
-  # Microsoft.VSSDK.BuildTools 18.12.1606, the newest). So the job makes the
-  # exchange the way vsce does and hands the short-lived credential to
-  # VsixPublisher.exe as its token. Go back to -oidc, and delete
-  # tools/MarketplaceOidc, when a VsixPublisher.exe on the runner publishes
-  # with it.
+  # (https://github.com/microsoft/vsmarketplace/issues/2310, still open). So the
+  # job makes the exchange the way vsce does and hands the short-lived
+  # credential to VsixPublisher.exe as its token. Go back to -oidc, and delete
+  # tools/MarketplaceOidc, when a pinned VsixPublisher.exe publishes with it.
   #
-  # VsixPublisher.exe 18.12.1583 also cannot authenticate with any token: it
-  # references Microsoft.Identity.Client 4.85.2.0 but ships 4.87.0.0, with no
-  # binding redirect (VsixPub0031 "Could not load file or assembly"). The job
-  # runs a copy of the tool with the redirect added (tools/VsixPublisher), and
-  # vsix-publisher-check.yml tells when the installed tool no longer needs it.
+  # vsix-publisher-check.yml runs the pinned tool without publishing anything.
   # ---------------------------------------------------------------------------
   release-vs:
     name: Release / Visual Studio Marketplace
-    needs: [changes, publish-vsix, build-vscode-extension, tsc-only, publish-rider-plugin]
-    if: github.ref == 'refs/heads/main' && needs.changes.outputs.release == 'true'
+    needs: [changes, publish-vsix, build-vscode-extension, tsc-only, publish-rider-plugin, release-vs-preflight]
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.release_vs == 'true'
     runs-on: windows-latest
     environment: production_environment
     permissions:
@@ -1250,10 +1339,8 @@ jobs:
         shell: pwsh
         run: |
           Import-Module ./tools/VsixPublisher/VsixPublisher.psm1
-          $installed = Find-VsixPublisher
-          Write-Host "VsixPublisher.exe $((Get-Item -LiteralPath $installed).VersionInfo.FileVersion): $installed"
-          # A copy with the Microsoft.Identity.Client binding redirect the installed tool lacks.
-          $publisher = New-VsixPublisherCopy -Publisher $installed -Destination (Join-Path $env:RUNNER_TEMP 'vsixpublisher')
+          $publisher = Install-VsixPublisher -Destination (Join-Path $env:RUNNER_TEMP 'vsixpublisher')
+          Write-Host "VsixPublisher.exe $((Get-Item -LiteralPath $publisher).VersionInfo.FileVersion): $publisher"
           $payload = (Get-Item "vsix/Reqnroll.IdeSupport.VisualStudio.$env:VERSION.vsix").FullName
           $manifest = (Get-Item 'src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/publishManifest.json').FullName
           # Trusted publishing: a credential from this job's OIDC token, valid for minutes and masked in the log.
@@ -1275,7 +1362,7 @@ jobs:
   release-vscode:
     name: Release / VS Code Marketplace
     needs: [changes, publish-vsix, build-vscode-extension, tsc-only, publish-rider-plugin]
-    if: github.ref == 'refs/heads/main' && needs.changes.outputs.release == 'true'
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.release_vscode == 'true'
     runs-on: ubuntu-latest
     environment: production_environment
     permissions:
@@ -1340,7 +1427,7 @@ jobs:
   release-rider:
     name: Release / JetBrains Marketplace
     needs: [changes, publish-vsix, build-vscode-extension, tsc-only, publish-rider-plugin]
-    if: github.ref == 'refs/heads/main' && needs.changes.outputs.release == 'true'
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.release_rider == 'true'
     runs-on: ubuntu-latest
     environment: production_environment
     permissions:
@@ -1393,7 +1480,7 @@ jobs:
   release-finish:
     name: Release / Tag and update main
     needs: [changes, release-vs, release-vscode, release-rider]
-    if: github.ref == 'refs/heads/main' && needs.changes.outputs.release == 'true'
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.release_all == 'true'
     runs-on: ubuntu-latest
     environment: production_environment
     permissions:
