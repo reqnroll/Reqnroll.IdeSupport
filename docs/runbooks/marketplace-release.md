@@ -50,7 +50,7 @@ to cancel the release; nothing has been published.
 
 | Job | What it does | Typical failure |
 | --- | --- | --- |
-| `Release / Visual Studio Marketplace` | Publishes the VSIX with `VsixPublisher.exe -oidc`, then waits up to 30 minutes for the listing to show the version. | Token exchange refused (see the table below) |
+| `Release / Visual Studio Marketplace` | Exchanges the job's OIDC token for a short-lived Marketplace credential, publishes the VSIX with `VsixPublisher.exe` using it, then waits up to 30 minutes for the listing to show the version. | Token exchange refused (see the table below) |
 | `Release / VS Code Marketplace` | Publishes the VSIX with `vsce publish --oidc`, then waits up to 30 minutes for the listing. | Token exchange refused |
 | `Release / JetBrains Marketplace` | Uploads the zip to the JetBrains upload API with the token. | Upload refused: token missing or expired, or the version already exists |
 
@@ -102,7 +102,7 @@ release is always finished with the version it started with.
 | --- | --- |
 | The run fails before the approval (`changes` job: empty `[Unreleased]`, version already listed, format error) | Fix `CHANGELOG.md` or the version on `main` and start a new run. Nothing was published. |
 | VS or VS Code job: token exchange refused | Check the policy against the table in [step 2 of the setup run-book](marketplace-setup.md#step-2-create-the-trusted-publishing-policy-visual-studio-and-vs-code): workflow name exactly `ci.yml`, environment exactly `production_environment`, repository name without the owner. Check that `publisher` in `publishManifest.json` is `Reqnroll`. If both extensions fail, check that the policy exists. Then re-run the failed job. |
-| VS job: `-oidc` is an unknown argument | The `VsixPublisher.exe` on the runner is too old for trusted publishing; the job log prints its version. Publish that package by hand in the portal and continue with the other jobs. |
+| VS job: `VsixPublisher.exe` rejects the credential, or `VsixPub0047` ("No api-version was supplied") appears | The job does the token exchange itself because `VsixPublisher.exe -oidc` sends it without an `api-version`; `VsixPub0047` means the job ran an old workflow that still used `-oidc`. If `VsixPublisher.exe` refuses the credential the job obtained, publish that package by hand in the portal and continue with the other jobs. |
 | VS or VS Code job: the listing does not show the version after 30 minutes | The Marketplace scan is slow or the upload was rejected. Look at the publisher's management page, then re-run the failed job. |
 | JetBrains job: HTTP 401 or 403 | The token is missing, expired or belongs to someone who cannot upload this plugin. Replace the secret ([setup step 3](marketplace-setup.md#step-3-store-the-jetbrains-token)) and re-run the failed job. |
 | JetBrains job: refused because the version already exists | An earlier attempt of the job uploaded it, and JetBrains never takes a version twice, so this job cannot turn green and `release-finish` will not start. Check that the update is on the plugin's page, then [finish by hand](#finishing-by-hand), tag and GitHub release included. |
