@@ -11,6 +11,8 @@ an entry.
 
 ## [Unreleased]
 
+## [2026.3] - 2026-12-09
+
 ### Added
 
 - **Visual Studio:** Go to Step Definition and Go to Hooks now open a step definition or hook from a referenced binding assembly whose source is not on this machine (a DLL or NuGet package named in `reqnroll.json`), using Visual Studio's own Source Link, embedded source or decompilation. (#1402 by @clrudolphi)
@@ -123,6 +125,7 @@ Visual Studio, VS Code and Rider.
 - **All IDEs:** A Reqnroll output window that shows what the extension is doing. (by @clrudolphi)
 - **Visual Studio:** Run CodeLens shows the last pass/fail result of a scenario, including each Scenario Outline example and the failed step. (by @clrudolphi)
 
-[Unreleased]: https://github.com/reqnroll/Reqnroll.IdeSupport/compare/v2026.2.1564...HEAD
+[Unreleased]: https://github.com/reqnroll/Reqnroll.IdeSupport/compare/v2026.3.2090...HEAD
+[2026.3]: https://github.com/reqnroll/Reqnroll.IdeSupport/compare/v2026.2.1564...v2026.3.2090
 [2026.2]: https://github.com/reqnroll/Reqnroll.IdeSupport/compare/v2026.1.1494...v2026.2.1564
 [2026.1]: https://github.com/reqnroll/Reqnroll.IdeSupport/releases/tag/v2026.1.1494
