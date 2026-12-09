@@ -162,12 +162,13 @@ Studio Marketplace has no pre-release channel. A release run:
    - `release-vs`: `VsixPublisher.exe publish` with the extension's `publishManifest.json`. The job gets the Marketplace
      credential itself (`tools/MarketplaceOidc`, the exchange `vsce` makes) and passes it as the tool's token, because
      the tool's own `-oidc` sends the exchange without an `api-version` and the Marketplace refuses it. Go back to `-oidc`
-     once a `VsixPublisher.exe` on the runner publishes with it. The job also runs a copy of the tool with a
-     `Microsoft.Identity.Client` binding redirect added to a copy of the tool's whole folder (`tools/VsixPublisher`), because `VsixPublisher.exe` 18.12.1583
-     ships a different version of that assembly than it references and cannot authenticate without the redirect. The
-     `VsixPublisher check` workflow (`vsix-publisher-check.yml`) runs the tool with an invalid token and a placeholder
-     package, on changes to this tooling, on demand and weekly: it fails if the copy cannot authenticate or cannot parse
-     a vsixmanifest, and says whether the installed tool still needs the redirect.
+     once a `VsixPublisher.exe` on the runner publishes with it. The job runs a pinned `VsixPublisher.exe`, not the one in the
+     runner's Visual Studio: `Microsoft.VSSDK.BuildTools` 18.11.1098 from nuget.org, checked against a SHA-512 pinned in
+     `tools/VsixPublisher`, because `VsixPublisher.exe` 18.12.1583 and the 18.12.1606 package cannot authenticate
+     (they reference a `Microsoft.Identity.Client` version they do not ship and have no binding redirect). The
+     `VsixPublisher check` workflow (`vsix-publisher-check.yml`) runs the pinned tool with an invalid token and a
+     placeholder package, on changes to this tooling, on demand and weekly: it fails if the tool cannot authenticate
+     or cannot parse a vsixmanifest.
    - `release-vscode`: `vsce publish --oidc --skip-duplicate`, with the `vsce` from `src/VSCode`'s lockfile.
    - `release-rider`: the JetBrains Marketplace upload API with the `JETBRAINS_MARKETPLACE_TOKEN` secret.
 

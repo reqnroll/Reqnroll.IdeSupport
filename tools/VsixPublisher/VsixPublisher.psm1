@@ -1,120 +1,103 @@
 <#
 .SYNOPSIS
-    Makes the VsixPublisher.exe of a Visual Studio installation able to authenticate.
+    Installs a pinned VsixPublisher.exe, from the Microsoft.VSSDK.BuildTools NuGet package, for the release job.
 
 .DESCRIPTION
-    VsixPublisher.exe 18.12.1583 cannot authenticate with any token: Microsoft.VisualStudio.Services.Common.dll
-    references Microsoft.Identity.Client 4.85.2.0, the tool ships 4.87.0.0 in its lib folder, and
-    VsixPublisher.exe.config has no binding redirect for it, so the first authentication fails with
-    "VsixPub0031: Could not load file or assembly 'Microsoft.Identity.Client, Version=4.85.2.0 ...'".
+    The VsixPublisher.exe of the GitHub-hosted Windows runner's Visual Studio (18.12.1583) cannot authenticate with
+    any token: Microsoft.VisualStudio.Services.Common.dll references Microsoft.Identity.Client 4.85.2.0, the tool
+    ships 4.87.0.0, and VsixPublisher.exe.config has 4 binding redirects where 18.11.1098 has 22, none of them for that
+    assembly, so the first authentication fails with "VsixPub0031: Could not load file or assembly". The same
+    package version of 18.12.1606 has the same configuration. 18.11.1098 redirects the assemblies it ships, and other
+    projects publish with it.
 
-    New-VsixPublisherCopy copies the tool to another folder and adds the redirect there, to the version of the
-    Microsoft.Identity.Client the tool ships. The installation itself is left alone. A configuration that already
-    redirects the assembly is copied as it is, so the copy is harmless once Microsoft fixes the tool.
+    Install-VsixPublisher downloads that package version from nuget.org, checks its SHA-512 against the value pinned
+    here (so the tool cannot change without a change to this file), unpacks it, and checks that the configuration
+    redirects Microsoft.Identity.Client to the version the package ships. It returns the path of VsixPublisher.exe.
 
-    Delete this module, and use the installed tool directly, once an installed VsixPublisher.exe authenticates
-    without it (tools/Test-VsixPublisher.ps1, which the VsixPublisher check workflow runs, says whether it does).
+    To move to a newer version, change $script:PinnedVersion and $script:PinnedSha512 (the "packageHash" of the
+    version's catalog entry on nuget.org, SHA-512, base64), and run the VsixPublisher check workflow.
 #>
 Set-StrictMode -Version Latest
 
+$script:PinnedVersion = '18.11.1098'
+$script:PinnedSha512 = '4CZs9F2cC/ivuGMDlUOJzQ2FgCK1hhz9RHcAt9GcvNfrv1+BaRRwIfROnQoO1lkn3QBIUqZKE7TYs8dtmVgR7g=='
+
 $script:AsmNamespace = 'urn:schemas-microsoft-com:asm.v1'
 $script:MsalName = 'Microsoft.Identity.Client'
-$script:MsalPublicKeyToken = '0a613f4dd989e8ae'
 
-function Get-AssemblyVersionOfFile([string] $Path) {
-    return [System.Reflection.AssemblyName]::GetAssemblyName($Path).Version.ToString()
+function Get-FileSha512([string] $Path) {
+    $stream = [System.IO.File]::OpenRead($Path)
+    try {
+        $sha = [System.Security.Cryptography.SHA512]::Create()
+        try { return [Convert]::ToBase64String($sha.ComputeHash($stream)) } finally { $sha.Dispose() }
+    }
+    finally { $stream.Dispose() }
 }
 
-# Adds the redirect to the configuration file, or returns $false when the file already redirects the assembly.
-function Add-MsalBindingRedirect([string] $ConfigPath, [string] $Version) {
-    $config = [xml]::new()
-    $config.PreserveWhitespace = $true
-    $config.Load($ConfigPath)
-
+# The tool authenticates only when the configuration redirects Microsoft.Identity.Client to the version beside it.
+function Assert-MsalRedirect([string] $PublisherPath) {
+    $directory = Split-Path -Parent $PublisherPath
+    $config = [xml](Get-Content -Raw -LiteralPath "$PublisherPath.config")
     $namespaces = [System.Xml.XmlNamespaceManager]::new($config.NameTable)
     $namespaces.AddNamespace('asm', $script:AsmNamespace)
-    if ($config.SelectSingleNode("//asm:assemblyIdentity[@name='$script:MsalName']", $namespaces)) { return $false }
+    $redirect = $config.SelectSingleNode("//asm:dependentAssembly[asm:assemblyIdentity/@name='$script:MsalName']/asm:bindingRedirect", $namespaces)
+    if (-not $redirect) { throw "VsixPublisher.exe.config does not redirect $script:MsalName, so the tool cannot authenticate." }
 
-    $runtime = $config.SelectSingleNode('/configuration/runtime')
-    if (-not $runtime) {
-        $runtime = $config.CreateElement('runtime')
-        [void] $config.DocumentElement.AppendChild($runtime)
+    $msal = Join-Path $directory "lib\$script:MsalName.dll"
+    if (-not (Test-Path -LiteralPath $msal)) { throw "$script:MsalName.dll is missing from $directory\lib." }
+    $shipped = [System.Reflection.AssemblyName]::GetAssemblyName($msal).Version.ToString()
+    if ($redirect.newVersion -ne $shipped) {
+        throw "VsixPublisher.exe.config redirects $script:MsalName to $($redirect.newVersion) but the tool ships $shipped."
     }
-    $binding = $config.CreateElement('assemblyBinding', $script:AsmNamespace)
-    $dependent = $config.CreateElement('dependentAssembly', $script:AsmNamespace)
-    $identity = $config.CreateElement('assemblyIdentity', $script:AsmNamespace)
-    $identity.SetAttribute('name', $script:MsalName)
-    $identity.SetAttribute('publicKeyToken', $script:MsalPublicKeyToken)
-    $identity.SetAttribute('culture', 'neutral')
-    $redirect = $config.CreateElement('bindingRedirect', $script:AsmNamespace)
-    $redirect.SetAttribute('oldVersion', "0.0.0.0-$Version")
-    $redirect.SetAttribute('newVersion', $Version)
-    [void] $dependent.AppendChild($identity)
-    [void] $dependent.AppendChild($redirect)
-    [void] $binding.AppendChild($dependent)
-    [void] $runtime.AppendChild($binding)
-    $config.Save($ConfigPath)
-    return $true
 }
 
-function Find-VsixPublisher {
+function Install-VsixPublisher {
     <#
     .SYNOPSIS
-        Returns the path of the VsixPublisher.exe of the newest Visual Studio installation that has the VSSDK
-        (or, failing that, of the newest installation), as the GitHub-hosted Windows runner has it.
-    #>
-    [CmdletBinding()]
-    param([string] $VsWhere = (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'))
-
-    $vs = & $VsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VSSDK -property installationPath
-    if (-not $vs) { $vs = & $VsWhere -latest -products * -property installationPath }
-    if (-not $vs) { throw 'No Visual Studio installation found.' }
-    $publisher = Join-Path $vs 'VSSDK\VisualStudioIntegration\Tools\Bin\VsixPublisher.exe'
-    if (-not (Test-Path -LiteralPath $publisher)) { throw "VsixPublisher.exe not found under '$vs'." }
-    return $publisher
-}
-
-function New-VsixPublisherCopy {
-    <#
-    .SYNOPSIS
-        Copies the whole folder holding VsixPublisher.exe to Destination, adds the Microsoft.Identity.Client binding
-        redirect to the copy's configuration, and returns the path of the copied VsixPublisher.exe.
-    .PARAMETER Publisher
-        The installed VsixPublisher.exe.
+        Downloads the pinned Microsoft.VSSDK.BuildTools package, verifies it, unpacks it into Destination and returns
+        the path of its VsixPublisher.exe.
     .PARAMETER Destination
-        A folder for the copy; created when missing, and it must not contain a VsixPublisher.exe yet.
-    .PARAMETER MsalVersion
-        The version to redirect to. Default: the version of lib\Microsoft.Identity.Client.dll beside the tool.
+        An empty or missing folder to unpack into.
+    .PARAMETER Version
+        The package version. Default: the pinned version.
+    .PARAMETER Sha512
+        The package's SHA-512, base64. Default: the pinned value.
+    .PARAMETER PackagePath
+        A package file to use instead of downloading it (the hash is checked all the same).
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)] [string] $Publisher,
         [Parameter(Mandatory)] [string] $Destination,
-        [string] $MsalVersion
+        [string] $Version = $script:PinnedVersion,
+        [string] $Sha512 = $script:PinnedSha512,
+        [string] $PackagePath
     )
 
-    if (-not (Test-Path -LiteralPath $Publisher -PathType Leaf)) { throw "VsixPublisher.exe not found: $Publisher" }
-    $source = Split-Path -Parent (Resolve-Path -LiteralPath $Publisher)
-    $copiedPublisher = Join-Path $Destination 'VsixPublisher.exe'
-    if (Test-Path -LiteralPath $copiedPublisher) { throw "$Destination already holds a VsixPublisher.exe." }
-
-    # The tool loads more than its lib folder: Microsoft.VisualStudio.Setup.Common.dll (it parses the vsixmanifest
-    # with it) and VsixCommandLine.dll sit beside it, so the copy is the whole folder, not a list of files.
-    foreach ($required in 'VsixPublisher.exe.config', 'VsixCommandLine.dll', 'lib') {
-        if (-not (Test-Path -LiteralPath (Join-Path $source $required))) { throw "VsixPublisher.exe is not complete: $required is missing beside it in $source." }
-    }
+    if ((Test-Path -LiteralPath $Destination) -and (Get-ChildItem -LiteralPath $Destination -Force)) { throw "$Destination is not empty." }
     [void] (New-Item -ItemType Directory -Path $Destination -Force)
-    Copy-Item -Path (Join-Path $source '*') -Destination $Destination -Recurse
 
-    if (-not $MsalVersion) {
-        $msal = Join-Path $source "lib\$script:MsalName.dll"
-        if (-not (Test-Path -LiteralPath $msal)) { throw "$script:MsalName.dll is missing from $source\lib, so there is nothing to redirect to." }
-        $MsalVersion = Get-AssemblyVersionOfFile $msal
+    $downloaded = $null
+    try {
+        if (-not $PackagePath) {
+            $id = 'microsoft.vssdk.buildtools'
+            $downloaded = Join-Path ([System.IO.Path]::GetTempPath()) "$id.$Version.$([guid]::NewGuid().ToString('N')).nupkg"
+            $url = "https://api.nuget.org/v3-flatcontainer/$id/$Version/$id.$Version.nupkg"
+            Invoke-WebRequest -Uri $url -OutFile $downloaded -UseBasicParsing
+            $PackagePath = $downloaded
+        }
+        $actual = Get-FileSha512 $PackagePath
+        if ($actual -cne $Sha512) { throw "Microsoft.VSSDK.BuildTools $Version has SHA-512 $actual, not the pinned $Sha512." }
+        [System.IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $PackagePath).Path, $Destination)
     }
-    $added = Add-MsalBindingRedirect -ConfigPath (Join-Path $Destination 'VsixPublisher.exe.config') -Version $MsalVersion
-    if ($added) { Write-Host "Redirected $script:MsalName to $MsalVersion in the copy of VsixPublisher.exe." }
-    else { Write-Host "VsixPublisher.exe already redirects $script:MsalName; copied unchanged." }
-    return $copiedPublisher
+    finally { if ($downloaded) { Remove-Item -LiteralPath $downloaded -Force -ErrorAction SilentlyContinue } }
+
+    # The package holds the tool under tools\VSSDK\bin; the lib folder inside it holds copies for other uses.
+    $publisher = Get-ChildItem -LiteralPath (Join-Path $Destination 'tools') -Recurse -Filter 'VsixPublisher.exe' |
+        Where-Object { (Split-Path -Leaf $_.DirectoryName) -ne 'lib' } | Select-Object -First 1
+    if (-not $publisher) { throw "VsixPublisher.exe is not in Microsoft.VSSDK.BuildTools $Version." }
+    Assert-MsalRedirect $publisher.FullName
+    return $publisher.FullName
 }
 
-Export-ModuleMember -Function Find-VsixPublisher, New-VsixPublisherCopy
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+Export-ModuleMember -Function Install-VsixPublisher

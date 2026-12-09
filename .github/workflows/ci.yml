@@ -1190,24 +1190,27 @@ jobs:
   # ---------------------------------------------------------------------------
 
   # ---------------------------------------------------------------------------
-  # Visual Studio Marketplace — VsixPublisher.exe from the runner's Visual
-  # Studio installation, with the listing metadata in publishManifest.json
-  # (and the overview.md it names) from the commit this run built.
+  # Visual Studio Marketplace — a pinned VsixPublisher.exe (the
+  # Microsoft.VSSDK.BuildTools NuGet package, tools/VsixPublisher), with the
+  # listing metadata in publishManifest.json (and the overview.md it names) from
+  # the commit this run built.
   #
-  # VsixPublisher.exe -oidc cannot publish yet: its token exchange has no
+  # The tool is not the one in the runner's Visual Studio: that
+  # VsixPublisher.exe (18.12.1583, like Microsoft.VSSDK.BuildTools 18.12.1606)
+  # cannot authenticate with any token. It references Microsoft.Identity.Client
+  # 4.85.2.0 but ships 4.87.0.0 with no binding redirect (VsixPub0031 "Could
+  # not load file or assembly"). 18.11.1098 redirects what it ships. The
+  # package is downloaded from nuget.org and checked against a pinned SHA-512,
+  # so the tool changes only with a change to this repository.
+  #
+  # VsixPublisher.exe -oidc cannot publish either: its token exchange has no
   # api-version, and the Marketplace refuses it with VsixPub0047
-  # (https://github.com/microsoft/vsmarketplace/issues/2310, still open with
-  # Microsoft.VSSDK.BuildTools 18.12.1606, the newest). So the job makes the
-  # exchange the way vsce does and hands the short-lived credential to
-  # VsixPublisher.exe as its token. Go back to -oidc, and delete
-  # tools/MarketplaceOidc, when a VsixPublisher.exe on the runner publishes
-  # with it.
+  # (https://github.com/microsoft/vsmarketplace/issues/2310, still open). So the
+  # job makes the exchange the way vsce does and hands the short-lived
+  # credential to VsixPublisher.exe as its token. Go back to -oidc, and delete
+  # tools/MarketplaceOidc, when a pinned VsixPublisher.exe publishes with it.
   #
-  # VsixPublisher.exe 18.12.1583 also cannot authenticate with any token: it
-  # references Microsoft.Identity.Client 4.85.2.0 but ships 4.87.0.0, with no
-  # binding redirect (VsixPub0031 "Could not load file or assembly"). The job
-  # runs a copy of the tool with the redirect added (tools/VsixPublisher), and
-  # vsix-publisher-check.yml tells when the installed tool no longer needs it.
+  # vsix-publisher-check.yml runs the pinned tool without publishing anything.
   # ---------------------------------------------------------------------------
   release-vs:
     name: Release / Visual Studio Marketplace
@@ -1250,10 +1253,8 @@ jobs:
         shell: pwsh
         run: |
           Import-Module ./tools/VsixPublisher/VsixPublisher.psm1
-          $installed = Find-VsixPublisher
-          Write-Host "VsixPublisher.exe $((Get-Item -LiteralPath $installed).VersionInfo.FileVersion): $installed"
-          # A copy with the Microsoft.Identity.Client binding redirect the installed tool lacks.
-          $publisher = New-VsixPublisherCopy -Publisher $installed -Destination (Join-Path $env:RUNNER_TEMP 'vsixpublisher')
+          $publisher = Install-VsixPublisher -Destination (Join-Path $env:RUNNER_TEMP 'vsixpublisher')
+          Write-Host "VsixPublisher.exe $((Get-Item -LiteralPath $publisher).VersionInfo.FileVersion): $publisher"
           $payload = (Get-Item "vsix/Reqnroll.IdeSupport.VisualStudio.$env:VERSION.vsix").FullName
           $manifest = (Get-Item 'src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/publishManifest.json').FullName
           # Trusted publishing: a credential from this job's OIDC token, valid for minutes and masked in the log.

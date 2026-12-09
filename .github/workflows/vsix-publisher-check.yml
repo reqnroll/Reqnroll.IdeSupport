@@ -1,14 +1,13 @@
 # ---------------------------------------------------------------------------
-# vsix-publisher-check.yml — whether the VsixPublisher.exe on the GitHub-hosted Windows runner can authenticate to
-# the Visual Studio Marketplace the way the release job (ci.yml, release-vs) runs it.
+# vsix-publisher-check.yml — whether the pinned VsixPublisher.exe (tools/VsixPublisher) can authenticate to the
+# Visual Studio Marketplace and read a package the way the release job (ci.yml, release-vs) runs it.
 #
-# The tool is run with a deliberately invalid token and a placeholder package (tools/Test-VsixPublisher.ps1): it must
-# get as far as the Marketplace's refusal of the token. Nothing is published and no secret is used. It runs when the
-# release tooling changes, on demand, and weekly, so a runner image that changes the tool fails here and not in a
-# release run (which publishes to the other marketplaces before the Visual Studio job gets to fail).
-#
-# The second step runs the installed tool as it is. It never fails the workflow: it says whether Microsoft has fixed the
-# tool, and so whether tools/VsixPublisher (the binding redirect added to the copy release-vs runs) can be deleted.
+# The tool is installed as the release job installs it (the NuGet package, checked against its pinned SHA-512) and run
+# with a deliberately invalid token and a placeholder package (tools/Test-VsixPublisher.ps1): it must get as far as the
+# Marketplace's refusal of the token, and its own parser must read a vsixmanifest. Nothing is published and no secret
+# is used. It runs when the release tooling changes, on demand, and weekly, so a change on the Marketplace or in
+# NuGet's service fails here and not in a release run (which publishes to the other marketplaces before the Visual
+# Studio job gets to fail).
 # ---------------------------------------------------------------------------
 name: VsixPublisher check
 
@@ -41,26 +40,15 @@ jobs:
             tools/VsixPublisher
           sparse-checkout-cone-mode: false
 
-      - name: Test the helper
+      - name: Test the installer
         shell: pwsh
         run: |
           pwsh -NoProfile -File ./tools/VsixPublisher/VsixPublisher.Tests.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      - name: The copy with the binding redirect authenticates
+      - name: The pinned tool authenticates and reads a manifest
         shell: pwsh
         run: |
           # A child process, so the script's own exit code is the one checked (the tool it runs is expected to fail).
           pwsh -NoProfile -File ./tools/Test-VsixPublisher.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
-
-      - name: Does the installed tool need the binding redirect?
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          pwsh -NoProfile -File ./tools/Test-VsixPublisher.ps1 -Unpatched | Out-Host
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "::notice::The installed VsixPublisher.exe authenticates without the binding redirect: tools/VsixPublisher can be deleted."
-          } else {
-            Write-Host "::notice::The installed VsixPublisher.exe still needs the binding redirect."
-          }
