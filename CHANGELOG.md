@@ -15,7 +15,7 @@ an entry.
 
 ### Added
 
-- **Visual Studio:** Go to Step Definition and Go to Hooks now open a step definition or hook from a referenced binding assembly whose source is not on this machine (a DLL or NuGet package named in `reqnroll.json`), using Visual Studio's own Source Link, embedded source or decompilation. (#1402 by @clrudolphi)
+- **Visual Studio:** Go to Step Definition and Go to Hooks now open a step definition or hook from a referenced binding assembly whose source is not on this machine (a DLL or NuGet package named in `reqnroll.json`), using Visual Studio's own Source Link, embedded source or decompilation. (#1402 by @clrudolphi, @TJ111TJ)
 - **VS Code:** Breakpoints can be set on steps in `.feature` files. When you debug a test with the C# debugger, it stops at the step, and Step Into goes to the step definition. (#453 by @clrudolphi)
 - **Rider:** Breakpoints can be set on steps in `.feature` files. When you debug a test, Rider stops at the step, and Step Into (F7) goes to the step definition instead of stepping over the step. (#1335 by @clrudolphi)
 - **Rider:** Scenarios in `.feature` files get Rider's own test gutter marks, with its Run/Debug menu and pass/fail icons, and failed steps are marked after a run started from Rider's Unit Tests window or gutter. The Run lens is hidden where a gutter mark is shown, except on `Rule` lines. (#1340 by @clrudolphi)
