@@ -14,7 +14,7 @@ now, so change them together (a unit test checks that they differ only in table 
 
 | File | What it reports | Source events |
 |---|---|---|
-| `daily-usage.kql` | Daily active users, sessions started and sessions per user, by `IdeClient`, `OperatingSystem` and a derived RID (`win-x64`, `osx-arm64`, ...). | `ServerSessionStarted`, `FeatureUsageSummary`, `ServerSessionEnded` |
+| `daily-usage.kql` | Daily active users, sessions started and sessions per user, by `IdeClient`, `ExtensionVersion`, `OperatingSystem` and a derived RID (`win-x64`, `osx-arm64`, ...). | `ServerSessionStarted`, `FeatureUsageSummary`, `ServerSessionEnded` |
 | `session-duration.kql` | Median and P90 session length by day and `IdeClient`, plus sessions that never sent an end event (crash proxy). | `ServerSessionStarted`, `ServerSessionEnded` |
 | `operation-latency.kql` | P50 / P95 / max latency per server operation and `IdeClient`, grouped by a derived `Category` (Request, DocumentSync, Internal, TestOutcomes). | `PerfSample` (sampled, ~5% by default) |
 | `error-rates.kql` | Unhandled exceptions (server and client origin) and language-server failure events per day and extension version, with affected users and events per 100 sessions. | `UnhandledException`, `ServerStartFailed`, `ServerExitedUnexpectedly`, `ServerConnectionLost`, `ServerRestarted` |

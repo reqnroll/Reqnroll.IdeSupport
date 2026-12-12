@@ -1,4 +1,4 @@
-// Daily usage by IdeClient, OperatingSystem and RID: active users, sessions started, sessions per user.
+// Daily usage by IdeClient, ExtensionVersion, OperatingSystem and RID: active users, sessions started, sessions per user.
 //
 // Table: AppEvents (workspace-based Application Insights). For a classic
 // "customEvents" view, swap AppEvents -> customEvents, TimeGenerated -> timestamp,
@@ -7,6 +7,7 @@
 // Status: verified 2026-10-15 in the dev resource using the classic names: rows came back for
 // IdeClient = rider / visualstudio, OperatingSystem = Windows, Rid = win-x64, with Sessions and
 // SessionsPerUser populated. The AppEvents form below has not been run yet. VS Code not yet seen.
+// ExtensionVersion split: added 2026-12-12; the classic form was run against prod that day, the AppEvents form was not.
 //
 // Definitions
 // - DailyActiveUsers: distinct UserId with any lifecycle event that day. ServerSessionStarted fires once per
@@ -17,7 +18,9 @@
 // - SessionsPerUser: Sessions / DailyActiveUsers. Above 1 means several IDE/solution launches or restarts per
 //   user; compare with ServerStartFailed / ServerExitedUnexpectedly before reading a rise as heavier use.
 //
-// IdeClient/OperatingSystem/Architecture are only on ServerSessionStarted, so they are looked up per SessionId.
+// IdeClient/ExtensionVersion/OperatingSystem/Architecture are taken from ServerSessionStarted, per SessionId.
+// A user who upgrades during a day is counted once under each version, so adding up rows over versions can exceed
+// the number of distinct users. ExtensionVersion is as each host reports it (Rider appends a fourth part).
 // RID is derived (<os>-<arch>, e.g. win-x64, osx-arm64, linux-x64); the client never sends a RID and it has
 // no distro/libc detail (no linux-musl-x64).
 //
@@ -82,6 +85,7 @@ let sessions = AppEvents
     | where CanonicalEventName(Name) == "Server.Session.Started"
     | extend SessionId = tostring(Properties.SessionId),
              IdeClient = tostring(Properties.IdeClient),
+             ExtensionVersion = tostring(Properties.ExtensionVersion),
              OperatingSystem = tostring(Properties.OperatingSystem),
              Architecture = tolower(tostring(Properties.Architecture))
     | extend OsPrefix = case(
@@ -90,7 +94,7 @@ let sessions = AppEvents
                 OperatingSystem == "Linux", "linux",
                 "other")
     | extend Rid = strcat(OsPrefix, "-", Architecture)
-    | summarize take_any(IdeClient, OperatingSystem, Rid) by SessionId;
+    | summarize take_any(IdeClient, ExtensionVersion, OperatingSystem, Rid) by SessionId;
 AppEvents
 | where TimeGenerated > ago(lookback)
 | where CanonicalEventName(Name) in ("Server.Session.Started", "Lifecycle.Usage.SummaryReported", "Server.Session.Ended")
@@ -99,6 +103,6 @@ AppEvents
 | join kind=inner sessions on SessionId
 | summarize DailyActiveUsers = dcount(UserId),
             Sessions = dcountif(SessionId, CanonicalEventName(Name) == "Server.Session.Started")
-        by Day = bin(TimeGenerated, 1d), IdeClient, OperatingSystem, Rid
+        by Day = bin(TimeGenerated, 1d), IdeClient, ExtensionVersion, OperatingSystem, Rid
 | extend SessionsPerUser = round(todouble(Sessions) / DailyActiveUsers, 2)
-| order by Day asc, IdeClient asc, OperatingSystem asc, Rid asc
+| order by Day asc, IdeClient asc, ExtensionVersion asc, OperatingSystem asc, Rid asc
