@@ -1,5 +1,6 @@
 ﻿using Microsoft.CodeAnalysis;
 using Reqnroll.IdeSupport.Common;
+using Reqnroll.IdeSupport.Common.Configuration.Loading;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.ProjectSystem;
 using Reqnroll.IdeSupport.LSP.Connector.Models;
@@ -466,17 +467,13 @@ public sealed class ConnectorDiscoveryService : IConnectorDiscoveryService
     private static string ConnectorPidSuffix(DiscoveryResult result) =>
         result.ConnectorProcessId is { } pid ? $" (connector pid={pid})" : "";
 
-    private static string FindConfigFilePath(IFileSystemForIDE fileSystem, IProjectScope scope)
-    {
-        // Search standard Reqnroll/SpecFlow config file names relative to the project folder.
-        var candidates = new[]
-        {
-            Path.Combine(scope.ProjectFolder, "reqnroll.json"),
-            //Path.Combine(scope.ProjectFolder, "specflow.json"),
-            //Path.Combine(scope.ProjectFolder, "app.config")
-        };
-        return Array.Find(candidates, fileSystem.File.Exists) ?? string.Empty;
-    }
+    /// <summary>
+    /// The configuration file handed to the connector, resolved exactly as project settings resolve it
+    /// (project folder first, then the output folder), or an empty string when there is none.
+    /// </summary>
+    private static string FindConfigFilePath(IFileSystemForIDE fileSystem, IProjectScope scope) =>
+        ConfigurationFiles.FindPrimaryConfigFile(fileSystem, scope.ProjectFolder, scope.OutputAssemblyPath)
+        ?? string.Empty;
 
     private void LogWarningsAndErrors(IProjectScope scope, DiscoveryResult result)
     {

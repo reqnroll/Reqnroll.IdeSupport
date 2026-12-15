@@ -73,12 +73,36 @@ public sealed class ConnectorDiscoverySteps
 
     /// <summary>
     /// Announces a project whose output assembly is the prebuilt <c>ReqnrollExternalBindingsFixture</c>,
-    /// with its <c>reqnroll.json</c> in the project folder, where the server looks for it. That
-    /// configuration names the two binding assemblies the fixture references: one as a DLL, one as a
-    /// NuGet package.
+    /// with a copy of the fixture's <c>reqnroll.json</c> in the project folder, the first place the
+    /// server looks for it. That configuration names the two binding assemblies the fixture
+    /// references: one as a DLL, one as a NuGet package.
     /// </summary>
     [When("the project is announced with the prebuilt external bindings fixture")]
-    public async Task WhenTheProjectIsAnnouncedWithTheExternalBindingsFixture()
+    public Task WhenTheProjectIsAnnouncedWithTheExternalBindingsFixture()
+        => AnnounceExternalBindingsFixtureAsync(
+            project => File.Copy(
+                Path.Combine(FixtureDiscovery.ExternalBindingsFixtureFolder, "reqnroll.json"),
+                Path.Combine(project.ProjectFolder, "reqnroll.json"),
+                overwrite: true));
+
+    /// <summary>
+    /// The same project with nothing in its project folder: the <c>reqnroll.json</c> the fixture's build
+    /// copied to its output is the only one, as for a project that links a shared configuration file.
+    /// </summary>
+    [When("the project is announced with the prebuilt external bindings fixture, its reqnroll.json only beside the built assembly")]
+    public Task WhenTheProjectIsAnnouncedWithTheExternalBindingsFixtureConfigOnlyBesideTheAssembly()
+        => AnnounceExternalBindingsFixtureAsync(_ => { });
+
+    /// <summary>
+    /// The same project with a <c>reqnroll.json</c> in its project folder that names no binding
+    /// assemblies, next to the one in the fixture's output that names both.
+    /// </summary>
+    [When("the project is announced with the prebuilt external bindings fixture, with a project reqnroll.json that names no binding assemblies")]
+    public Task WhenTheProjectIsAnnouncedWithTheExternalBindingsFixtureAndAnEmptyProjectConfig()
+        => AnnounceExternalBindingsFixtureAsync(
+            project => File.WriteAllText(Path.Combine(project.ProjectFolder, "reqnroll.json"), "{}"));
+
+    private async Task AnnounceExternalBindingsFixtureAsync(Action<LspScenarioContext.SpecProject> writeProjectFolderConfig)
     {
         Skip.IfNot(FixtureDiscovery.IsExternalBindingsFixtureAvailable,
             "The connector binaries and/or the ReqnrollExternalBindingsFixture assembly were not deployed " +
@@ -89,10 +113,7 @@ public sealed class ConnectorDiscoverySteps
         var project = _ctx.RegisterProject(
             LspScenarioContext.DefaultProjectFileName,
             targetFrameworkMoniker: FixtureTargetFrameworkMoniker);
-        File.Copy(
-            Path.Combine(FixtureDiscovery.ExternalBindingsFixtureFolder, "reqnroll.json"),
-            Path.Combine(project.ProjectFolder, "reqnroll.json"),
-            overwrite: true);
+        writeProjectFolderConfig(project);
 
         _ctx.Harness.Client.SendProjectLoaded(new
         {

@@ -60,4 +60,91 @@ public class ConfigurationFilesTests : IDisposable
         File.WriteAllText(Path.Combine(_folder, "reqnroll.json"), "{}");
         ConfigurationFiles.FindPrimaryConfigFile(fileSystem, _folder).Should().EndWith("reqnroll.json");
     }
+
+    private string MakeFolder(string name)
+    {
+        var folder = Path.Combine(_folder, name);
+        Directory.CreateDirectory(folder);
+        return folder;
+    }
+
+    private static string WriteFile(string folder, string fileName)
+    {
+        var path = Path.Combine(folder, fileName);
+        File.WriteAllText(path, "{}");
+        return path;
+    }
+
+    [Fact]
+    public void The_project_configuration_file_is_found_beside_the_project()
+    {
+        var projectFolder = MakeFolder("project");
+        var outputAssembly = Path.Combine(MakeFolder("bin"), "My.Tests.dll");
+        var projectConfig = WriteFile(projectFolder, "reqnroll.json");
+
+        ConfigurationFiles.FindPrimaryConfigFile(new FileSystemForIDE(), projectFolder, outputAssembly)
+            .Should().Be(projectConfig);
+    }
+
+    [Fact]
+    public void A_configuration_file_beside_the_built_assembly_is_the_fallback()
+    {
+        var projectFolder = MakeFolder("project");
+        var outputFolder = MakeFolder("bin");
+        var outputConfig = WriteFile(outputFolder, "reqnroll.json");
+
+        ConfigurationFiles.FindPrimaryConfigFile(new FileSystemForIDE(), projectFolder, Path.Combine(outputFolder, "My.Tests.dll"))
+            .Should().Be(outputConfig);
+    }
+
+    [Fact]
+    public void The_project_folder_wins_over_the_output_folder_even_for_a_lower_priority_file_name()
+    {
+        var projectFolder = MakeFolder("project");
+        var outputFolder = MakeFolder("bin");
+        var projectConfig = WriteFile(projectFolder, "App.config");
+        WriteFile(outputFolder, "reqnroll.json");
+
+        ConfigurationFiles.FindPrimaryConfigFile(new FileSystemForIDE(), projectFolder, Path.Combine(outputFolder, "My.Tests.dll"))
+            .Should().Be(projectConfig);
+    }
+
+    [Fact]
+    public void No_configuration_file_in_either_folder_gives_null()
+    {
+        var projectFolder = MakeFolder("project");
+        var outputAssembly = Path.Combine(MakeFolder("bin"), "My.Tests.dll");
+
+        ConfigurationFiles.FindPrimaryConfigFile(new FileSystemForIDE(), projectFolder, outputAssembly)
+            .Should().BeNull();
+    }
+
+    [Fact]
+    public void A_null_output_assembly_path_leaves_only_the_project_folder_to_search()
+        => AssertOnlyTheProjectFolderIsSearched(null);
+
+    [Fact]
+    public void An_empty_output_assembly_path_leaves_only_the_project_folder_to_search()
+        => AssertOnlyTheProjectFolderIsSearched("");
+
+    private void AssertOnlyTheProjectFolderIsSearched(string? outputAssemblyPath)
+    {
+        var projectFolder = MakeFolder("project");
+        var fileSystem = new FileSystemForIDE();
+
+        ConfigurationFiles.FindPrimaryConfigFile(fileSystem, projectFolder, outputAssemblyPath).Should().BeNull();
+
+        var projectConfig = WriteFile(projectFolder, "reqnroll.json");
+        ConfigurationFiles.FindPrimaryConfigFile(fileSystem, projectFolder, outputAssemblyPath).Should().Be(projectConfig);
+    }
+
+    [Fact]
+    public void A_missing_project_folder_leaves_only_the_output_folder_to_search()
+    {
+        var outputFolder = MakeFolder("bin");
+        var outputConfig = WriteFile(outputFolder, "reqnroll.json");
+
+        ConfigurationFiles.FindPrimaryConfigFile(new FileSystemForIDE(), null, Path.Combine(outputFolder, "My.Tests.dll"))
+            .Should().Be(outputConfig);
+    }
 }
