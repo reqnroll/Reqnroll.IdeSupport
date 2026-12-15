@@ -89,4 +89,23 @@ public static class ConfigurationFiles
 
         return null;
     }
+
+    /// <summary>
+    /// Returns the path of the primary Reqnroll/SpecFlow configuration file for a project: the one in
+    /// <paramref name="projectFolder"/> when there is one, otherwise the one beside the built test assembly
+    /// (<paramref name="outputAssemblyPath"/>), which is where a configuration file linked from outside the
+    /// project and copied to the output directory ends up. Returns <see langword="null"/> if neither folder
+    /// has one.
+    /// </summary>
+    public static string FindPrimaryConfigFile(IFileSystemForIDE fileSystem, string projectFolder, string outputAssemblyPath)
+    {
+        var configFilePath = string.IsNullOrEmpty(projectFolder)
+            ? null
+            : FindPrimaryConfigFile(fileSystem, projectFolder);
+        if (configFilePath != null)
+            return configFilePath;
+
+        var outputFolder = string.IsNullOrEmpty(outputAssemblyPath) ? null : Path.GetDirectoryName(outputAssemblyPath);
+        return string.IsNullOrEmpty(outputFolder) ? null : FindPrimaryConfigFile(fileSystem, outputFolder);
+    }
 }

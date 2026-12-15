@@ -11,6 +11,10 @@ an entry.
 
 ## [Unreleased]
 
+### Fixed
+
+- **All IDEs:** Binding discovery now uses the `reqnroll.json` beside the built test assembly when the project folder has none, so the binding assemblies named in a shared `reqnroll.json` that is copied to the output folder are found. (#1660 by @TJ111TJ, @clrudolphi)
+
 ## [2026.3] - 2026-12-09
 
 ### Added

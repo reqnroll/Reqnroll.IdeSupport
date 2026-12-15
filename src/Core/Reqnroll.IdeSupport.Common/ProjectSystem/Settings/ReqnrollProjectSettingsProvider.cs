@@ -222,18 +222,6 @@ public class ReqnrollProjectSettingsProvider
     }
 
     private string GetReqnrollConfigFilePath(IProjectScope projectScope)
-    {
-        var fileSystem = projectScope.IdeScope.FileSystem;
-        var assemblyDirectory = Path.GetDirectoryName(projectScope.OutputAssemblyPath);
-
-        var configFilePath = GetConfigFileInPath(fileSystem, projectScope.ProjectFolder);
-
-        if (assemblyDirectory != null) 
-          configFilePath ??= GetConfigFileInPath(fileSystem, assemblyDirectory);
-        
-        return configFilePath;
-    }
-
-    private static string GetConfigFileInPath(IFileSystemForIDE fileSystem, string folder)
-        => ConfigurationFiles.FindPrimaryConfigFile(fileSystem, folder);
+        => ConfigurationFiles.FindPrimaryConfigFile(
+            projectScope.IdeScope.FileSystem, projectScope.ProjectFolder, projectScope.OutputAssemblyPath);
 }
