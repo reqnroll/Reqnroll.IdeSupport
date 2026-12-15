@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Reflection.PortableExecutable;
+using Reqnroll.IdeSupport.Common.Configuration.Model;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.LSP.Server.Discovery.Connector.AssemblyReflection;
 using Reqnroll.IdeSupport.LSP.Server.Workspace;
@@ -5,7 +8,7 @@ using Reqnroll.IdeSupport.LSP.Server.Tests.Discovery;
 
 namespace Reqnroll.IdeSupport.LSP.Server.Tests.Discovery.Connector;
 
-public class OutProcReqnrollConnectorFactoryTests
+public sealed class OutProcReqnrollConnectorFactoryTests : IDisposable
 {
     private readonly IIdeSupportLogger _logger = Substitute.For<IIdeSupportLogger>();
     private readonly LspIdeScope _ideScope;
@@ -14,6 +17,12 @@ public class OutProcReqnrollConnectorFactoryTests
     public OutProcReqnrollConnectorFactoryTests()
     {
         _ideScope = new LspIdeScope(_logger);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_folder, recursive: true); }
+        catch (IOException) { /* best effort */ }
     }
 
     private OutProcReqnrollConnectorFactory CreateSut() => new(_logger);
@@ -50,5 +59,32 @@ public class OutProcReqnrollConnectorFactoryTests
         var connector = CreateSut().Create(project);
 
         connector.Should().BeOfType<GenericOutProcReqnrollConnector>();
+    }
+
+    // ── Processor architecture handed to the connector ─────────────────────────
+
+    private ProcessorArchitectureSetting ArchitectureOf(OutProcReqnrollConnector connector)
+        => (ProcessorArchitectureSetting) typeof(OutProcReqnrollConnector)
+            .GetField("_processorArchitecture", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(connector)!;
+
+    [Fact]
+    public void Create_gives_the_connector_the_x86_architecture_for_an_x86_net_framework_project()
+    {
+        var project = DiscoveryTestSupport.MakeProject(_ideScope, _folder,
+            targetFrameworkMoniker: ".NETFramework,Version=v4.8",
+            outputAssemblyPath: DiscoveryTestSupport.WriteManagedAssembly(_folder, Machine.I386, CorFlags.ILOnly | CorFlags.Requires32Bit));
+
+        ArchitectureOf(CreateSut().Create(project)).Should().Be(ProcessorArchitectureSetting.X86);
+    }
+
+    [Fact]
+    public void Create_gives_the_connector_the_system_architecture_for_an_AnyCPU_net_framework_project()
+    {
+        var project = DiscoveryTestSupport.MakeProject(_ideScope, _folder,
+            targetFrameworkMoniker: ".NETFramework,Version=v4.8",
+            outputAssemblyPath: DiscoveryTestSupport.WriteManagedAssembly(_folder, Machine.I386, CorFlags.ILOnly));
+
+        ArchitectureOf(CreateSut().Create(project)).Should().Be(ProcessorArchitectureSetting.UseSystem);
     }
 }

@@ -16,13 +16,14 @@ public class GenericOutProcReqnrollConnectorTests
     /// <summary>Exposes the protected per-TFM path-selection logic for assertions.</summary>
     private sealed class TestableGenericConnector : GenericOutProcReqnrollConnector
     {
-        public TestableGenericConnector(string tfm, string extensionFolder)
+        public TestableGenericConnector(string tfm, string extensionFolder,
+            ProcessorArchitectureSetting processorArchitecture = ProcessorArchitectureSetting.UseSystem)
             : base(
                 new IdeSupportConfiguration(),
                 Substitute.For<IIdeSupportLogger>(),
                 TargetFrameworkMoniker.Create(tfm),
                 extensionFolder,
-                ProcessorArchitectureSetting.UseSystem,
+                processorArchitecture,
                 DiscoveryTestSupport.MinimalProjectSettings(TargetFrameworkMoniker.Create(tfm)),
                 NullLspTelemetryService.Instance)
         {
@@ -59,6 +60,37 @@ public class GenericOutProcReqnrollConnectorTests
 
         path.Should().Be(Path.Combine(_extensionFolder, NetFxConnector));
         args.Should().BeEmpty("netfx connectors are launched directly, not via 'dotnet exec'");
+    }
+
+    // The default net462 connector is AnyCPU and so runs as a 64-bit process on 64-bit Windows,
+    // which cannot load a test assembly built for x86. An x86 project gets the 32-bit build.
+    private const string NetFxX86Connector = "Reqnroll-Generic-net462-x86/reqnroll-ide-connector.exe";
+
+    [Theory]
+    [InlineData(".NETFramework,Version=v4.7.2")]
+    [InlineData(".NETFramework,Version=v4.8")]
+    public void GetConnectorPath_for_netfx_with_x86_returns_the_32_bit_netfx_connector_exe(string tfm)
+    {
+        var args = new List<string>();
+        var sut = new TestableGenericConnector(tfm, _extensionFolder, ProcessorArchitectureSetting.X86);
+
+        var path = sut.CallGetConnectorPath(args);
+
+        path.Should().Be(Path.Combine(_extensionFolder, NetFxX86Connector));
+        args.Should().BeEmpty("netfx connectors are launched directly, not via 'dotnet exec'");
+    }
+
+    [Theory]
+    [InlineData(ProcessorArchitectureSetting.AutoDetect)]
+    [InlineData(ProcessorArchitectureSetting.UseSystem)]
+    [InlineData(ProcessorArchitectureSetting.X64)]
+    [InlineData(ProcessorArchitectureSetting.Arm64)]
+    public void GetConnectorPath_for_netfx_without_x86_returns_the_default_netfx_connector_exe(
+        ProcessorArchitectureSetting setting)
+    {
+        var sut = new TestableGenericConnector(".NETFramework,Version=v4.8", _extensionFolder, setting);
+
+        sut.CallGetConnectorPath([]).Should().Be(Path.Combine(_extensionFolder, NetFxConnector));
     }
 
     // ── Modern .NET: one net6.0 connector, launched via "dotnet exec" ──────────

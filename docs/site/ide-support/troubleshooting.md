@@ -117,13 +117,17 @@ discovery problem; leave them unset otherwise.
 }
 ```
 
-* **`processorArchitecture`** (default `"autoDetect"`) — on Windows, a project that targets .NET
-  (not .NET Framework), or a custom connector (`bindingDiscovery.connectorPath`) that is a
-  `.dll`, is discovered through `dotnet.exe`. Set this to `"x86"` to use the 32-bit
-  `dotnet.exe` in `%ProgramFiles(x86)%\dotnet`, which must be installed. Every other value
-  (`"autoDetect"`, `"useSystem"`, `"x64"`, `"arm64"`) uses the one in `%ProgramW6432%\dotnet`
-  (normally `C:\Program Files\dotnet`). The setting has no effect on .NET Framework projects or
-  on Linux and macOS.
+* **`processorArchitecture`** (default `"autoDetect"`) — whether the connector runs as a 32-bit
+  (x86) process. A 64-bit process cannot load a test assembly built for x86 (a project with
+  `PlatformTarget` set to `x86`), so with `"autoDetect"` such a project is discovered by a
+  32-bit connector, and every other project by a 64-bit one. Set this to `"x86"` to force the
+  32-bit connector, or to any other value (`"useSystem"`, `"x64"`, `"arm64"`) to always use the
+  default one, which is 64-bit on a 64-bit system. For a .NET Framework project the choice is between the bundled 32-bit and 64-bit
+  connectors. On Windows, a project that targets .NET (not .NET Framework), or a custom
+  connector (`bindingDiscovery.connectorPath`) that is a `.dll`, is discovered through
+  `dotnet.exe`: the 32-bit connector uses the `dotnet.exe` in `%ProgramFiles(x86)%\dotnet`, which
+  must be installed, and the 64-bit one the `dotnet.exe` in `%ProgramW6432%\dotnet` (normally
+  `C:\Program Files\dotnet`). The setting has no effect on Linux and macOS.
 * **`debugConnector`** (boolean, default `false`) — the connector asks for a debugger to be
   attached as it starts (on Windows, the Just-In-Time debugger prompt), and writes its log
   file `reqnroll-lsp-connector-<yyyyMMdd>-<pid>.log` to the

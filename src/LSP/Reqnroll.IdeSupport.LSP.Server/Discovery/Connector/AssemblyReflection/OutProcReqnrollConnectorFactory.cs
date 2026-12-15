@@ -33,8 +33,14 @@ public sealed class OutProcReqnrollConnectorFactory : IOutProcConnectorFactory
         var configuration   = scope.GetIdeSupportConfiguration();
         var tfm             = TargetFrameworkMoniker.Create(scope.TargetFrameworkMoniker);
         var extensionFolder = AppContext.BaseDirectory;
-        var processorArch   = ResolveProcessorArchitecture(configuration);
+        var processorArch   = ResolveProcessorArchitecture(configuration, scope.OutputAssemblyPath);
         var projectSettings = BuildMinimalProjectSettings(tfm);
+
+        if (processorArch == ProcessorArchitectureSetting.X86 &&
+            configuration.ProcessorArchitecture == ProcessorArchitectureSetting.AutoDetect)
+            _logger.LogVerbose(
+                $"[{scope.ProjectName}] {Path.GetFileName(scope.OutputAssemblyPath)} is built for x86; " +
+                "discovering its bindings with the 32-bit connector.");
 
         if (configuration.BindingDiscovery.ConnectorPath is not null)
             return new CustomOutProcReqnrollConnector(
@@ -46,10 +52,18 @@ public sealed class OutProcReqnrollConnectorFactory : IOutProcConnectorFactory
             processorArch, projectSettings, NullLspTelemetryService.Instance);
     }
 
-    private static ProcessorArchitectureSetting ResolveProcessorArchitecture(IdeSupportConfiguration configuration)
-        => configuration.ProcessorArchitecture != ProcessorArchitectureSetting.AutoDetect
-            ? configuration.ProcessorArchitecture
+    // An explicit setting always wins. Otherwise a test assembly built for x86 can only be loaded
+    // by a 32-bit connector process, so it selects X86; everything else uses the system default.
+    internal static ProcessorArchitectureSetting ResolveProcessorArchitecture(
+        IdeSupportConfiguration configuration, string? testAssemblyPath)
+    {
+        if (configuration.ProcessorArchitecture != ProcessorArchitectureSetting.AutoDetect)
+            return configuration.ProcessorArchitecture;
+
+        return TestAssemblyArchitecture.RequiresX86Process(testAssemblyPath)
+            ? ProcessorArchitectureSetting.X86
             : ProcessorArchitectureSetting.UseSystem;
+    }
 
     /// <summary>
     /// Builds a minimal <see cref="ProjectSettings"/> record with only the fields that the

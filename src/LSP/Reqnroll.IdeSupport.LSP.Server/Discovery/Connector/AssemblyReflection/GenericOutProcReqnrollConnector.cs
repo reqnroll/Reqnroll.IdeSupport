@@ -20,6 +20,10 @@ public class GenericOutProcReqnrollConnector : OutProcReqnrollConnector
     // and .NET Framework is an in-place runtime, so it runs on whichever 4.x is installed. The
     // connector gives the test AppDomain the test assembly's own target framework.
     private const string ConnectorNetFx = "Reqnroll-Generic-net462/reqnroll-ide-connector.exe";
+    // The same .NET Framework connector built for x86. The default one is AnyCPU, so it runs as a
+    // 64-bit process on 64-bit Windows and cannot load a test assembly built for x86; this one
+    // always runs as a 32-bit process.
+    private const string ConnectorNetFxX86 = "Reqnroll-Generic-net462-x86/reqnroll-ide-connector.exe";
     // One .NET connector serves every .NET project: it is built for net6.0 with
     // "rollForward": "LatestMajor" in its runtimeconfig.json, so the dotnet host runs it on the
     // newest installed runtime, which can load a test assembly built for any older or equal .NET.
@@ -49,7 +53,8 @@ public class GenericOutProcReqnrollConnector : OutProcReqnrollConnector
     protected override string GetConnectorPath(List<string> arguments)
     {
         if (_targetFrameworkMoniker.IsNetFramework && _targetFrameworkMoniker.HasVersion)
-            return Path.Combine(GetConnectorsFolder(), ConnectorNetFx);
+            return Path.Combine(GetConnectorsFolder(),
+                _processorArchitecture == ProcessorArchitectureSetting.X86 ? ConnectorNetFxX86 : ConnectorNetFx);
 
         return GetDotNetExecCommand(arguments, GetConnectorsFolder(), ConnectorNet);
     }

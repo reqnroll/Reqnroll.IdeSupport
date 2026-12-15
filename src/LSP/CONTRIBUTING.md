@@ -35,8 +35,9 @@ src/LSP/
   functionality regardless of plumbing; Server takes the plumbing and the timing/scheduling semantics.
   Reqnroll.IdeSupport.LSP.Connector ← out-of-process reflection-based binding discovery: one .NET build
                                       (Reqnroll-Generic-net6.0, rolls forward to the newest installed runtime)
-                                      and one .NET Framework build (Reqnroll-Generic-net462); invoked as a short-lived child
-                                      process by the server, never referenced in-proc
+                                      and one .NET Framework build (Reqnroll-Generic-net462, AnyCPU) plus its 32-bit
+                                      twin (Reqnroll-Generic-net462-x86, for test assemblies built for x86); invoked as
+                                      a short-lived child process by the server, never referenced in-proc
 
 src/Core/Reqnroll.IdeSupport.Common ← shared config/logging/analytics contracts, referenced by everything
 ```
