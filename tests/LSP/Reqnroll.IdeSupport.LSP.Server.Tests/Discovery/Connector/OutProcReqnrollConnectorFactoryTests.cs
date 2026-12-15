@@ -92,6 +92,23 @@ public sealed class OutProcReqnrollConnectorFactoryTests : IDisposable
     }
 
     [Fact]
+    public void Create_reads_the_config_beside_the_built_assembly_when_the_project_folder_has_none()
+    {
+        // The project folder (no reqnroll.json) and the output folder are different directories.
+        var projectFolder = Path.Combine(_folder, "project");
+        var outputFolder = Path.Combine(_folder, "project", "bin", "Debug", "net48");
+        Directory.CreateDirectory(projectFolder);
+        var project = DiscoveryTestSupport.MakeProject(_ideScope, projectFolder,
+            targetFrameworkMoniker: ".NETFramework,Version=v4.8",
+            outputAssemblyPath: DiscoveryTestSupport.WriteManagedAssembly(outputFolder, Machine.I386, CorFlags.ILOnly));
+        DiscoveryTestSupport.WriteManagedAssembly(outputFolder, Machine.I386, CorFlags.ILOnly | CorFlags.Requires32Bit, "ClassLibrary1.dll");
+        File.WriteAllText(Path.Combine(outputFolder, "reqnroll.json"),
+            """{ "bindingAssemblies": [ { "assembly": "ClassLibrary1" } ] }""");
+
+        ArchitectureOf(CreateSut().Create(project)).Should().Be(ProcessorArchitectureSetting.X86);
+    }
+
+    [Fact]
     public void Create_does_not_look_for_a_config_file_when_the_project_has_no_folder()
     {
         // A reqnroll.json in the server's working directory must not be picked up for a project

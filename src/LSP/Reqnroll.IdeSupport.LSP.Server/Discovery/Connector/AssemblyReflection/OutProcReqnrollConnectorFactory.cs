@@ -53,12 +53,11 @@ public sealed class OutProcReqnrollConnectorFactory : IOutProcConnectorFactory
             processorArch, projectSettings, NullLspTelemetryService.Instance);
     }
 
-    // The configuration file the connector is given (see ConnectorDiscoveryService), which names the
-    // external binding assemblies it loads.
+    // The configuration file the connector is given, which names the external binding assemblies it
+    // loads: resolved exactly as ConnectorDiscoveryService resolves it.
     private static string? FindConfigFile(IProjectScope scope)
-        => string.IsNullOrEmpty(scope.ProjectFolder)
-            ? null
-            : Path.Combine(scope.ProjectFolder, ConfigurationFiles.ReqnrollJson);
+        => ConfigurationFiles.FindPrimaryConfigFile(
+            scope.IdeScope.FileSystem, scope.ProjectFolder, scope.OutputAssemblyPath);
 
     // An explicit setting always wins. Otherwise an x86 test assembly, or an external binding assembly
     // named in the configuration file, can only be loaded by a 32-bit connector process, so it selects
