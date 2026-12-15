@@ -79,6 +79,34 @@ public sealed class OutProcReqnrollConnectorFactoryTests : IDisposable
     }
 
     [Fact]
+    public void Create_gives_the_connector_the_x86_architecture_for_an_AnyCPU_project_with_an_x86_binding_assembly()
+    {
+        var project = DiscoveryTestSupport.MakeProject(_ideScope, _folder,
+            targetFrameworkMoniker: ".NETFramework,Version=v4.8",
+            outputAssemblyPath: DiscoveryTestSupport.WriteManagedAssembly(_folder, Machine.I386, CorFlags.ILOnly));
+        DiscoveryTestSupport.WriteManagedAssembly(_folder, Machine.I386, CorFlags.ILOnly | CorFlags.Requires32Bit, "ClassLibrary1.dll");
+        File.WriteAllText(Path.Combine(_folder, "reqnroll.json"),
+            """{ "bindingAssemblies": [ { "assembly": "ClassLibrary1" } ] }""");
+
+        ArchitectureOf(CreateSut().Create(project)).Should().Be(ProcessorArchitectureSetting.X86);
+    }
+
+    [Fact]
+    public void Create_does_not_look_for_a_config_file_when_the_project_has_no_folder()
+    {
+        // A reqnroll.json in the server's working directory must not be picked up for a project
+        // that reports no folder.
+        var project = DiscoveryTestSupport.MakeProject(_ideScope, projectFolder: "",
+            targetFrameworkMoniker: ".NETFramework,Version=v4.8",
+            outputAssemblyPath: DiscoveryTestSupport.WriteManagedAssembly(_folder, Machine.I386, CorFlags.ILOnly));
+
+        var create = () => CreateSut().Create(project);
+
+        create.Should().NotThrow();
+        ArchitectureOf(create()).Should().Be(ProcessorArchitectureSetting.UseSystem);
+    }
+
+    [Fact]
     public void Create_gives_the_connector_the_system_architecture_for_an_AnyCPU_net_framework_project()
     {
         var project = DiscoveryTestSupport.MakeProject(_ideScope, _folder,

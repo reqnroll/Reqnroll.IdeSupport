@@ -90,6 +90,163 @@ public sealed class TestAssemblyArchitectureTests : IDisposable
         TestAssemblyArchitecture.RequiresX86Process(path).Should().BeFalse();
     }
 
+    // ── Binding assemblies named in the configuration file ────────────────────
+
+    private const CorFlags X86Flags = CorFlags.ILOnly | CorFlags.Requires32Bit;
+
+    private string WriteConfig(string json)
+    {
+        Directory.CreateDirectory(_folder);
+        var path = Path.Combine(_folder, "reqnroll.json");
+        File.WriteAllText(path, json);
+        return path;
+    }
+
+    private string AnyCpuTestAssembly() => WriteAssembly(Machine.I386, CorFlags.ILOnly, "Tests.dll");
+
+    [Fact]
+    public void An_AnyCPU_test_assembly_with_an_x86_binding_assembly_requires_an_x86_process()
+    {
+        var test = AnyCpuTestAssembly();
+        WriteAssembly(Machine.I386, X86Flags, "ClassLibrary1.dll");
+        var config = WriteConfig("""{ "bindingAssemblies": [ { "assembly": "ClassLibrary1" } ] }""");
+
+        TestAssemblyArchitecture.RequiresX86Process(test, config).Should().BeTrue();
+    }
+
+    [Fact]
+    public void An_AnyCPU_test_assembly_with_only_AnyCPU_binding_assemblies_does_not_require_an_x86_process()
+    {
+        var test = AnyCpuTestAssembly();
+        WriteAssembly(Machine.I386, CorFlags.ILOnly, "ClassLibrary1.dll");
+        var config = WriteConfig("""{ "bindingAssemblies": [ { "assembly": "ClassLibrary1" } ] }""");
+
+        TestAssemblyArchitecture.RequiresX86Process(test, config).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Any_one_x86_binding_assembly_among_several_requires_an_x86_process()
+    {
+        var test = AnyCpuTestAssembly();
+        WriteAssembly(Machine.I386, CorFlags.ILOnly, "First.dll");
+        WriteAssembly(Machine.I386, X86Flags, "Second.dll");
+        var config = WriteConfig("""{ "bindingAssemblies": [ { "assembly": "First" }, { "assembly": "Second" } ] }""");
+
+        TestAssemblyArchitecture.RequiresX86Process(test, config).Should().BeTrue();
+    }
+
+    [Fact]
+    public void The_SpecFlow_style_stepAssemblies_section_is_read_too()
+    {
+        var test = AnyCpuTestAssembly();
+        WriteAssembly(Machine.I386, X86Flags, "ClassLibrary1.dll");
+        var config = WriteConfig("""{ "stepAssemblies": [ { "assembly": "ClassLibrary1" } ] }""");
+
+        TestAssemblyArchitecture.RequiresX86Process(test, config).Should().BeTrue();
+    }
+
+    [Fact]
+    public void Config_keys_are_case_insensitive_and_comments_and_trailing_commas_are_allowed()
+    {
+        var test = AnyCpuTestAssembly();
+        WriteAssembly(Machine.I386, X86Flags, "ClassLibrary1.dll");
+        var config = WriteConfig("""
+            {
+              // external bindings
+              "BindingAssemblies": [ { "Assembly": "ClassLibrary1", }, ],
+            }
+            """);
+
+        TestAssemblyArchitecture.RequiresX86Process(test, config).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_full_assembly_name_is_matched_by_its_simple_name()
+    {
+        var test = AnyCpuTestAssembly();
+        WriteAssembly(Machine.I386, X86Flags, "ClassLibrary1.dll");
+        var config = WriteConfig(
+            """{ "bindingAssemblies": [ { "assembly": "ClassLibrary1, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null" } ] }""");
+
+        TestAssemblyArchitecture.RequiresX86Process(test, config).Should().BeTrue();
+    }
+
+    [Fact]
+    public void An_x86_binding_executable_is_found_too()
+    {
+        var test = AnyCpuTestAssembly();
+        WriteAssembly(Machine.I386, X86Flags, "Bindings.exe");
+        var config = WriteConfig("""{ "bindingAssemblies": [ { "assembly": "Bindings" } ] }""");
+
+        TestAssemblyArchitecture.RequiresX86Process(test, config).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_binding_assembly_that_is_not_in_the_test_assembly_folder_is_ignored()
+    {
+        var test = AnyCpuTestAssembly();
+        var config = WriteConfig("""{ "bindingAssemblies": [ { "assembly": "NotCopiedToOutput" } ] }""");
+
+        TestAssemblyArchitecture.RequiresX86Process(test, config).Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_binding_assembly_name_with_a_directory_part_is_not_followed()
+    {
+        var test = DiscoveryTestSupport.WriteManagedAssembly(Path.Combine(_folder, "bin"), Machine.I386, CorFlags.ILOnly);
+        // An x86 assembly one level above the test assembly's folder; the name tries to reach it.
+        WriteAssembly(Machine.I386, X86Flags, "Outside.dll");
+        var config = WriteConfig("""{ "bindingAssemblies": [ { "assembly": "..\\Outside" }, { "assembly": "../Outside" } ] }""");
+
+        TestAssemblyArchitecture.RequiresX86Process(test, config).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("{ not json")]
+    [InlineData("[]")]
+    [InlineData("""{ "bindingAssemblies": "ClassLibrary1" }""")]
+    [InlineData("""{ "bindingAssemblies": [ "ClassLibrary1", 5, null, { "assembly": 7 }, { "other": "x" } ] }""")]
+    public void An_unreadable_or_unexpected_config_does_not_require_an_x86_process(string json)
+    {
+        var test = AnyCpuTestAssembly();
+        WriteAssembly(Machine.I386, X86Flags, "ClassLibrary1.dll");
+        var config = WriteConfig(json);
+
+        TestAssemblyArchitecture.RequiresX86Process(test, config).Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_missing_config_file_does_not_require_an_x86_process()
+    {
+        var test = AnyCpuTestAssembly();
+        WriteAssembly(Machine.I386, X86Flags, "ClassLibrary1.dll");
+
+        TestAssemblyArchitecture.RequiresX86Process(test, Path.Combine(_folder, "reqnroll.json")).Should().BeFalse();
+        TestAssemblyArchitecture.RequiresX86Process(test, null).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(Machine.Amd64)]
+    [InlineData(Machine.Arm64)]
+    public void A_64_bit_test_assembly_never_requires_an_x86_process_whatever_its_binding_assemblies(Machine machine)
+    {
+        var test = WriteAssembly(machine, CorFlags.ILOnly, "Tests.dll");
+        WriteAssembly(Machine.I386, X86Flags, "ClassLibrary1.dll");
+        var config = WriteConfig("""{ "bindingAssemblies": [ { "assembly": "ClassLibrary1" } ] }""");
+
+        TestAssemblyArchitecture.RequiresX86Process(test, config).Should().BeFalse();
+    }
+
+    [Fact]
+    public void An_x86_test_assembly_requires_an_x86_process_without_reading_the_config()
+    {
+        var test = WriteAssembly(Machine.I386, X86Flags, "Tests.dll");
+        var config = WriteConfig("{ not json");
+
+        TestAssemblyArchitecture.RequiresX86Process(test, config).Should().BeTrue();
+    }
+
     // ── Factory: processor architecture resolution ────────────────────────────
 
     private ProcessorArchitectureSetting Resolve(string assemblyPath, ProcessorArchitectureSetting setting)

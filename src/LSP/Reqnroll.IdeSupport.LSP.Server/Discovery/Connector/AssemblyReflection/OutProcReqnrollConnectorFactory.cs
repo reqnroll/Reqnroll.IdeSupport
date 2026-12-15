@@ -1,4 +1,5 @@
-﻿using Reqnroll.IdeSupport.Common.Configuration.Model;
+﻿using Reqnroll.IdeSupport.Common.Configuration.Loading;
+using Reqnroll.IdeSupport.Common.Configuration.Model;
 using Reqnroll.IdeSupport.Common.Logging;
 using Reqnroll.IdeSupport.Common.ProjectSystem;
 using Reqnroll.IdeSupport.Common.ProjectSystem.Configuration;
@@ -33,14 +34,14 @@ public sealed class OutProcReqnrollConnectorFactory : IOutProcConnectorFactory
         var configuration   = scope.GetIdeSupportConfiguration();
         var tfm             = TargetFrameworkMoniker.Create(scope.TargetFrameworkMoniker);
         var extensionFolder = AppContext.BaseDirectory;
-        var processorArch   = ResolveProcessorArchitecture(configuration, scope.OutputAssemblyPath);
+        var processorArch   = ResolveProcessorArchitecture(configuration, scope.OutputAssemblyPath, FindConfigFile(scope));
         var projectSettings = BuildMinimalProjectSettings(tfm);
 
         if (processorArch == ProcessorArchitectureSetting.X86 &&
             configuration.ProcessorArchitecture == ProcessorArchitectureSetting.AutoDetect)
             _logger.LogVerbose(
-                $"[{scope.ProjectName}] {Path.GetFileName(scope.OutputAssemblyPath)} is built for x86; " +
-                "discovering its bindings with the 32-bit connector.");
+                $"[{scope.ProjectName}] {Path.GetFileName(scope.OutputAssemblyPath)} or one of its binding " +
+                "assemblies is built for x86; discovering its bindings with the 32-bit connector.");
 
         if (configuration.BindingDiscovery.ConnectorPath is not null)
             return new CustomOutProcReqnrollConnector(
@@ -52,15 +53,23 @@ public sealed class OutProcReqnrollConnectorFactory : IOutProcConnectorFactory
             processorArch, projectSettings, NullLspTelemetryService.Instance);
     }
 
-    // An explicit setting always wins. Otherwise a test assembly built for x86 can only be loaded
-    // by a 32-bit connector process, so it selects X86; everything else uses the system default.
+    // The configuration file the connector is given (see ConnectorDiscoveryService), which names the
+    // external binding assemblies it loads.
+    private static string? FindConfigFile(IProjectScope scope)
+        => string.IsNullOrEmpty(scope.ProjectFolder)
+            ? null
+            : Path.Combine(scope.ProjectFolder, ConfigurationFiles.ReqnrollJson);
+
+    // An explicit setting always wins. Otherwise an x86 test assembly, or an external binding assembly
+    // named in the configuration file, can only be loaded by a 32-bit connector process, so it selects
+    // X86; everything else uses the system default.
     internal static ProcessorArchitectureSetting ResolveProcessorArchitecture(
-        IdeSupportConfiguration configuration, string? testAssemblyPath)
+        IdeSupportConfiguration configuration, string? testAssemblyPath, string? configFilePath = null)
     {
         if (configuration.ProcessorArchitecture != ProcessorArchitectureSetting.AutoDetect)
             return configuration.ProcessorArchitecture;
 
-        return TestAssemblyArchitecture.RequiresX86Process(testAssemblyPath)
+        return TestAssemblyArchitecture.RequiresX86Process(testAssemblyPath, configFilePath)
             ? ProcessorArchitectureSetting.X86
             : ProcessorArchitectureSetting.UseSystem;
     }

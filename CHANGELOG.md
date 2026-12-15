@@ -14,7 +14,7 @@ an entry.
 ### Fixed
 
 - **All IDEs:** Binding discovery now uses the `reqnroll.json` beside the built test assembly when the project folder has none, so the binding assemblies named in a shared `reqnroll.json` that is copied to the output folder are found. (#1660 by @TJ111TJ, @clrudolphi)
-- **All IDEs:** Step definitions are now found in .NET Framework test projects built for x86, including those from external binding assemblies named in `reqnroll.json`. Before, discovery failed with a `BadImageFormatException` and only the steps in the project's own source were offered. (#1661 by @TJ111TJ, @clrudolphi)
+- **All IDEs:** Step definitions are now found in .NET Framework test projects built for x86, and in projects that use an external binding assembly built for x86 (named in `reqnroll.json`). Before, discovery failed with a `BadImageFormatException` and only the steps in the project's own source were offered. (#1661 by @TJ111TJ, @clrudolphi)
 
 ## [2026.3] - 2026-12-09
 

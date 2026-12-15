@@ -118,9 +118,12 @@ discovery problem; leave them unset otherwise.
 ```
 
 * **`processorArchitecture`** (default `"autoDetect"`) — whether the connector runs as a 32-bit
-  (x86) process. A 64-bit process cannot load a test assembly built for x86 (a project with
-  `PlatformTarget` set to `x86`), so with `"autoDetect"` such a project is discovered by a
-  32-bit connector, and every other project by a 64-bit one. Set this to `"x86"` to force the
+  (x86) process. A 64-bit process cannot load an assembly built for x86 (a project with
+  `PlatformTarget` set to `x86`), so with `"autoDetect"` a project is discovered by a 32-bit
+  connector when its test assembly is built for x86, or when it is not (AnyCPU) but a binding
+  assembly named under `bindingAssemblies` in its `reqnroll.json` is. Every other project is
+  discovered by a 64-bit connector. Only the assemblies named there, found beside the test
+  assembly, are checked. Set this to `"x86"` to force the
   32-bit connector, or to any other value (`"useSystem"`, `"x64"`, `"arm64"`) to always use the
   default one, which is 64-bit on a 64-bit system. For a .NET Framework project the choice is between the bundled 32-bit and 64-bit
   connectors. On Windows, a project that targets .NET (not .NET Framework), or a custom
