@@ -9,13 +9,17 @@ you're touching:
 | LSP server (`src/LSP/`) — parsing, discovery, diagnostics, all protocol handlers | [src/LSP/CONTRIBUTING.md](src/LSP/CONTRIBUTING.md) |
 | Visual Studio extension (`src/VisualStudio/`) | [src/VisualStudio/CONTRIBUTING.md](src/VisualStudio/CONTRIBUTING.md) |
 | VS Code extension (`src/VSCode/`) | [src/VSCode/CONTRIBUTING.md](src/VSCode/CONTRIBUTING.md) |
+| Rider plugin (`src/Rider/`) | [src/Rider/CONTRIBUTING.md](src/Rider/CONTRIBUTING.md) |
 
 If your change touches more than one area (a new feature usually touches the server plus at least
 one client), read the guides for each area you touch — build/test/debug workflows differ
-significantly between the .NET server/VS pieces and the TypeScript VS Code piece.
+significantly between the .NET server/VS pieces, the TypeScript VS Code piece and the Kotlin Rider
+piece.
 
 ## Before you start
 
+- [docs/README.md](docs/README.md) is the index of the developer documentation, with a map of the
+  repository.
 - Skim [docs/LSP-IDE-Support-Overview.md](docs/LSP-IDE-Support-Overview.md) for scope and
   non-goals, and [docs/LSP-IDE-Support-Open-Questions.md](docs/LSP-IDE-Support-Open-Questions.md)
   for open questions, accepted limitations and settled decisions — a good fraction of "is X supposed to work like this?"
@@ -26,6 +30,93 @@ significantly between the .NET server/VS pieces and the TypeScript VS Code piece
   code saves rework — this project has a habit of discovering that the "obvious" approach doesn't
   actually work the way it looks (see the eager-startup and preload notes in
   [docs/architecture/client-visualstudio.md](docs/architecture/client-visualstudio.md) for an example of two rounds of exactly that).
+
+## Prerequisites
+
+You only need the tools for the areas you work on. Each area guide has the details.
+
+| To work on | You need |
+|---|---|
+| LSP server | [.NET SDK](https://dotnet.microsoft.com/download) 10.0 or later |
+| Visual Studio extension | The .NET SDK; Visual Studio 2022 or 2026 with the **Visual Studio extension development** workload and the **VisualStudio.Extensibility** component; the .NET Framework 4.8.1 targeting pack |
+| VS Code extension | The .NET SDK; [Node.js](https://nodejs.org/) 22 or later; VS Code 1.96 or later |
+| Rider plugin | The .NET SDK and JDK 21, or the devcontainer described in the [Rider guide](src/Rider/CONTRIBUTING.md). No local Rider install is required |
+
+## Building
+
+There's no single top-level build for every project in this repo, so build the piece you're
+working on.
+
+**LSP server** (net10.0, cross-platform):
+
+```sh
+dotnet build src/LSP/Reqnroll.IdeSupport.LSP.Server/Reqnroll.IdeSupport.LSP.Server.csproj
+```
+
+**Visual Studio extension** (net481):
+
+```sh
+dotnet build src/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Extension/Reqnroll.IdeSupport.VisualStudio.Extension.csproj
+```
+
+This also publishes the LSP server self-contained (win-x64) into the VSIX under `LSPServer/` —
+rebuild the extension after any server change to pick it up.
+
+**VS Code extension** (TypeScript):
+
+```sh
+cd src/VSCode
+npm ci
+npm run build:server   # publishes the LSP server for your host platform
+npm run compile
+```
+
+**Rider plugin** (Kotlin/IntelliJ Platform):
+
+```sh
+cd src/Rider
+./gradlew buildPlugin   # publishes the LSP server for the host RID, then produces build/distributions/*.zip
+./gradlew runIde        # launches a sandboxed Rider instance with the plugin loaded
+```
+
+The .NET projects (LSP server, VS extension) can also be opened as one workspace via
+[`Reqnroll.IdeSupport.slnx`](Reqnroll.IdeSupport.slnx) in an IDE that supports the `.slnx` format
+(Visual Studio 2022 17.13+, VS Code with the C# Dev Kit). The VS Code extension and Rider plugin
+are separate npm/Gradle projects and aren't part of that solution.
+
+## Running tests
+
+```sh
+# Shared Core unit tests (config/logging, VSTest logger, MTP reporter)
+dotnet test tests/Core/Reqnroll.IdeSupport.Common.Tests/Reqnroll.IdeSupport.Common.Tests.csproj
+dotnet test tests/Core/Reqnroll.IdeSupport.TestLogger.Tests/Reqnroll.IdeSupport.TestLogger.Tests.csproj
+dotnet test tests/Core/Reqnroll.IdeSupport.TestReporter.MTP.Tests/Reqnroll.IdeSupport.TestReporter.MTP.Tests.csproj
+
+# LSP core and binding connector unit tests
+dotnet test tests/LSP/Reqnroll.IdeSupport.LSP.Core.Tests/Reqnroll.IdeSupport.LSP.Core.Tests.csproj
+dotnet test tests/LSP/Reqnroll.IdeSupport.LSP.Connector.Tests/Reqnroll.IdeSupport.LSP.Connector.Tests.csproj
+
+# LSP server unit tests
+dotnet test tests/LSP/Reqnroll.IdeSupport.LSP.Server.Tests/Reqnroll.IdeSupport.LSP.Server.Tests.csproj
+
+# LSP server integration specs (Reqnroll .feature BDD, server hosted in-process)
+dotnet test tests/LSP/Reqnroll.IdeSupport.LSP.Server.Specs/Reqnroll.IdeSupport.LSP.Server.Specs.csproj
+
+# VS extension client-side unit tests
+dotnet test tests/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Tests/Reqnroll.IdeSupport.VisualStudio.Tests.csproj
+
+# VS New Project / New Item wizard tests
+dotnet test tests/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Wizards.Tests/Reqnroll.IdeSupport.VisualStudio.Wizards.Tests.csproj
+
+# Rider backend tests (.NET)
+dotnet test src/Rider/dotnet/Reqnroll.IdeSupport.Rider.Backend.Tests
+
+# VS Code extension tests (downloads VS Code and runs in an Extension Development Host)
+cd src/VSCode && npm ci && npm run compile && npm test
+
+# Rider plugin tests (Kotlin, JUnit via Gradle)
+cd src/Rider && ./gradlew test
+```
 
 ## General workflow
 
@@ -42,6 +133,26 @@ significantly between the .NET server/VS pieces and the TypeScript VS Code piece
 - Once an implementation plan doc in `docs/` is fully shipped, move it to `docs/Archive/` (see the
   existing entries there for the pattern) rather than leaving a "done" plan sitting alongside the
   active ones.
+
+## Continuous integration
+
+CI (`.github/workflows/ci.yml`, with the LSP server tests split out into
+`.github/workflows/test-lsp.yml`) only builds and tests the clients whose paths changed. It covers
+the Visual Studio extension, the VS Code extension and the Rider plugin (including its .NET
+backend), and publishes the LSP server for win-x64, win-arm64, linux-x64, linux-arm64, osx-x64
+and osx-arm64. The comment header at the top of `ci.yml` has the full job dependency graph.
+
+The same workflow publishes the extensions to their marketplaces when run manually on `main` as a
+production release — see the [release run-book](docs/runbooks/marketplace-release.md).
+
+## End-user documentation
+
+The source of the [published documentation](https://docs.reqnroll.net/latest/ide-support/) is in
+[docs/site/ide-support/](docs/site/ide-support/), authored in MyST/Sphinx alongside the code that
+implements the features it describes. To publish it, the manually run
+[Publish docs](.github/workflows/publish-docs.yml) workflow copies it into
+[reqnroll/Reqnroll](https://github.com/reqnroll/Reqnroll)'s `docs/ide-support/` — see
+[docs/site/README.md](docs/site/README.md#publishing-to-docsreqnrollnet) for how.
 
 ## Changelog
 
@@ -146,12 +257,12 @@ redirect it, replacing the embedded one — see [src/LSP/CONTRIBUTING.md](src/LS
 
 ## Reporting bugs / requesting features
 
-Use the [Issues](../../issues) tab. Include, where relevant: which IDE (VS/VS Code), repro steps
+Use the [Issues](../../issues) tab. Include, where relevant: which IDE (VS/VS Code/Rider), repro steps
 against a minimal `.feature`/`.cs` pair if possible, and the runtime logs described in the
 area-specific CONTRIBUTING guide (server-debug + client-inspector logs together are usually what's
 needed to diagnose an LSP-protocol-level issue).
 
 To get more verbose logs out of the server itself when reproducing a bug, see
 [src/LSP/CONTRIBUTING.md](src/LSP/CONTRIBUTING.md#server-logging-and-trace-verbosity) for the
-`--log-level`/`--protocol-log-level`/`--trace` command-line flags, and the VS/VS Code guides for
-how to raise them from each client.
+`--log-level`/`--protocol-log-level`/`--trace` command-line flags, and the client guides for
+how to raise them from each IDE.
