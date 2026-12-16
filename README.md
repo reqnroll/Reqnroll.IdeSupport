@@ -8,8 +8,10 @@ extension and the legacy [`Reqnroll.Rider`](https://github.com/reqnroll/Reqnroll
 that works the same way in Visual Studio, VS Code, and Rider.
 
 > **Status:** Preview / active development. The Visual Studio, VS Code, and Rider clients are all
-> functional and cover most of the planned feature set; none are yet published to their
-> respective marketplaces. See
+> functional, cover most of the planned feature set, and are published as Preview extensions on the
+> [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=Reqnroll.reqnroll-ide-support-vs),
+> the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=Reqnroll.reqnroll-ide-support-vscode)
+> and the [JetBrains Marketplace](https://plugins.jetbrains.com/plugin/35337-reqnroll-extension-preview-). See
 > [Open Questions register](docs/LSP-IDE-Support-Open-Questions.md) for what's still
 > unresolved and the [Issues](../../issues) tab for tracked defects and to-dos. Not yet promoted
 > as the recommended replacement for the legacy extensions — see
@@ -31,11 +33,15 @@ non-goals, and phased roadmap.
 src/
   Core/
     Reqnroll.IdeSupport.Common                    ← shared config/logging/analytics contracts
-    Reqnroll.IdeSupport.ReqnrollConnector.Models   ← DTOs shared with the out-of-proc connector
+    Reqnroll.IdeSupport.TestLogger                 ← VSTest logger reporting test outcomes to the LSP server
+    Reqnroll.IdeSupport.TestReporter.MTP           ← the Microsoft.Testing.Platform counterpart of TestLogger
+    Reqnroll.IdeSupport.TestReporter.Common        ← outcome wire format shared by both reporters and the Rider backend
+    Reqnroll.IdeSupport.TestReporter.Session       ← LSP server session lookup shared by the MTP reporter and the Rider backend
   LSP/
     Reqnroll.IdeSupport.LSP.Core                   ← Gherkin parser, binding registry, match cache (netstandard2.0)
     Reqnroll.IdeSupport.LSP.Server                 ← the LSP server itself (OmniSharp.Extensions.LanguageServer host)
     Reqnroll.IdeSupport.LSP.Connector              ← out-of-process reflection-based binding discovery, per-TFM
+                                                     (its .Models project holds the DTOs shared with the server)
   VisualStudio/
     Reqnroll.IdeSupport.VisualStudio.Extension     ← VS.Extensibility LSP client (VSIX)
     Reqnroll.IdeSupport.VisualStudio.VSSDKIntegration ← MEF classifications, analytics, VSSDK fallback
@@ -67,13 +73,14 @@ reference — each doc's own status banner says whether it's active or archived-
 
 ## End-user documentation
 
-Drafted end-user documentation (installation, editing features, navigation features) lives in
+The end-user documentation (installation, editing and navigation features, running scenarios,
+troubleshooting and more) is published at
+[docs.reqnroll.net](https://docs.reqnroll.net/latest/ide-support/). Its source lives in
 [docs/site/ide-support/](docs/site/ide-support/), authored in MyST/Sphinx alongside the code that
-implements the features it describes. It is published to docs.reqnroll.net by copying it into
-[reqnroll/Reqnroll](https://github.com/reqnroll/Reqnroll)'s `docs/ide-support/` with the manually
-run [Publish docs](.github/workflows/publish-docs.yml) workflow — see
-[docs/site/README.md](docs/site/README.md#publishing-to-docsreqnrollnet) for how — and issue
-[#63](https://github.com/reqnroll/Reqnroll.IdeSupport/issues/63) for the content outline.
+implements the features it describes. To publish it, the manually run
+[Publish docs](.github/workflows/publish-docs.yml) workflow copies it into
+[reqnroll/Reqnroll](https://github.com/reqnroll/Reqnroll)'s `docs/ide-support/` — see
+[docs/site/README.md](docs/site/README.md#publishing-to-docsreqnrollnet) for how.
 
 ## Building
 
@@ -136,6 +143,15 @@ full development workflows, debugging, and test instructions.
 ## Testing
 
 ```sh
+# Shared Core unit tests (config/logging, VSTest logger, MTP reporter)
+dotnet test tests/Core/Reqnroll.IdeSupport.Common.Tests/Reqnroll.IdeSupport.Common.Tests.csproj
+dotnet test tests/Core/Reqnroll.IdeSupport.TestLogger.Tests/Reqnroll.IdeSupport.TestLogger.Tests.csproj
+dotnet test tests/Core/Reqnroll.IdeSupport.TestReporter.MTP.Tests/Reqnroll.IdeSupport.TestReporter.MTP.Tests.csproj
+
+# LSP core and binding connector unit tests
+dotnet test tests/LSP/Reqnroll.IdeSupport.LSP.Core.Tests/Reqnroll.IdeSupport.LSP.Core.Tests.csproj
+dotnet test tests/LSP/Reqnroll.IdeSupport.LSP.Connector.Tests/Reqnroll.IdeSupport.LSP.Connector.Tests.csproj
+
 # LSP server unit tests
 dotnet test tests/LSP/Reqnroll.IdeSupport.LSP.Server.Tests/Reqnroll.IdeSupport.LSP.Server.Tests.csproj
 
@@ -144,6 +160,12 @@ dotnet test tests/LSP/Reqnroll.IdeSupport.LSP.Server.Specs/Reqnroll.IdeSupport.L
 
 # VS extension client-side unit tests
 dotnet test tests/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Tests/Reqnroll.IdeSupport.VisualStudio.Tests.csproj
+
+# VS New Project / New Item wizard tests
+dotnet test tests/VisualStudio/Reqnroll.IdeSupport.VisualStudio.Wizards.Tests/Reqnroll.IdeSupport.VisualStudio.Wizards.Tests.csproj
+
+# Rider backend tests (.NET)
+dotnet test src/Rider/dotnet/Reqnroll.IdeSupport.Rider.Backend.Tests
 
 # VS Code extension tests (downloads VS Code and runs in an Extension Development Host)
 cd src/VSCode && npm ci && npm run compile && npm test
@@ -155,10 +177,13 @@ cd src/Rider && ./gradlew test
 CI (`.github/workflows/ci.yml`, with LSP server tests split out into
 `.github/workflows/test-lsp.yml`) is driven by a path-filter job, so it only builds/tests the
 clients whose paths actually changed — a Rider-only Kotlin change, for example, doesn't also
-rebuild the VS Code extension. On qualifying pushes/PRs it builds and tests the VS Code extension
-and the Rider plugin, and publishes the LSP server for all supported runtimes (win-x64, win-arm64,
-linux-x64, linux-arm64, osx-x64, osx-arm64). See the comment header at the top of `ci.yml` for the
-full job dependency graph.
+rebuild the VS Code extension. On qualifying pushes/PRs it builds and tests the Visual Studio
+extension, the VS Code extension and the Rider plugin (including its .NET backend), and publishes
+the LSP server for all supported runtimes (win-x64, win-arm64, linux-x64, linux-arm64, osx-x64,
+osx-arm64). The same workflow, run manually on `main` as a production release, publishes the three
+extensions to their marketplaces — see the
+[release run-book](docs/runbooks/marketplace-release.md). See the comment header at the top of
+`ci.yml` for the full job dependency graph.
 
 ## Security note: opening untrusted projects
 
