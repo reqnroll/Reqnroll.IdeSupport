@@ -11,6 +11,8 @@ an entry.
 
 ## [Unreleased]
 
+## [2026.4] - 2026-12-16
+
 ### Fixed
 
 - **All IDEs:** Binding discovery now uses the `reqnroll.json` beside the built test assembly when the project folder has none, so the binding assemblies named in a shared `reqnroll.json` that is copied to the output folder are found. (#1660 by @TJ111TJ, @clrudolphi)
@@ -130,7 +132,8 @@ Visual Studio, VS Code and Rider.
 - **All IDEs:** A Reqnroll output window that shows what the extension is doing. (by @clrudolphi)
 - **Visual Studio:** Run CodeLens shows the last pass/fail result of a scenario, including each Scenario Outline example and the failed step. (by @clrudolphi)
 
-[Unreleased]: https://github.com/reqnroll/Reqnroll.IdeSupport/compare/v2026.3.2090...HEAD
+[Unreleased]: https://github.com/reqnroll/Reqnroll.IdeSupport/compare/v2026.4.2100...HEAD
+[2026.4]: https://github.com/reqnroll/Reqnroll.IdeSupport/compare/v2026.3.2090...v2026.4.2100
 [2026.3]: https://github.com/reqnroll/Reqnroll.IdeSupport/compare/v2026.2.1564...v2026.3.2090
 [2026.2]: https://github.com/reqnroll/Reqnroll.IdeSupport/compare/v2026.1.1494...v2026.2.1564
 [2026.1]: https://github.com/reqnroll/Reqnroll.IdeSupport/releases/tag/v2026.1.1494
