@@ -31,7 +31,12 @@
          server itself is being built/published for (win-x64/linux-x64/osx-x64/osx-arm64);
          it defaults to win-x64 for plain VS/VSIX builds that don't set it. -->
     <_ConnectorServerRid Condition="'$(_ConnectorServerRid)' == ''">win-x64</_ConnectorServerRid>
-    <_OutputCopyLocation>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\Reqnroll.IdeSupport.LSP.Server\bin\$(Configuration)\net10.0\$(_ConnectorServerRid)\Connectors\Reqnroll-Generic-$(TargetFramework)'))</_OutputCopyLocation>
+    <!-- The 32-bit .NET Framework connector is the same net462 project built with Platform=x86
+         (see BuildConnector in Reqnroll.IdeSupport.LSP.Server.csproj). It is staged next to the
+         AnyCPU one as Reqnroll-Generic-net462-x86, because the AnyCPU executable runs as a 64-bit
+         process on 64-bit Windows and cannot load a test assembly built for x86. -->
+    <_ConnectorVariantSuffix Condition="'$(Platform)' == 'x86'">-x86</_ConnectorVariantSuffix>
+    <_OutputCopyLocation>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\Reqnroll.IdeSupport.LSP.Server\bin\$(Configuration)\net10.0\$(_ConnectorServerRid)\Connectors\Reqnroll-Generic-$(TargetFramework)$(_ConnectorVariantSuffix)'))</_OutputCopyLocation>
     <NoWarn>NETSDK1138;NETSDK1233;MSB3277</NoWarn>
     <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
     <!--

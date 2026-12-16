@@ -73,6 +73,15 @@
     <MSBuild Projects="$(MSBuildThisFileDirectory)..\Reqnroll.IdeSupport.LSP.Connector\Connector\Connector.csproj"
              Targets="Build"
              Properties="Configuration=$(Configuration);_ConnectorServerRid=$(RuntimeIdentifier);RuntimeIdentifier=;SelfContained=false" />
+    <!-- A 32-bit .NET Framework connector, for test assemblies built with PlatformTarget=x86 (a
+         64-bit process cannot load them). Platform=x86 gives it its own bin\x86 / obj\x86
+         folders, so it neither overwrites nor is invalidated by the AnyCPU build above, and
+         Connector.csproj stages it as Reqnroll-Generic-net462-x86. Windows only: x86 test
+         assemblies do not exist elsewhere. -->
+    <MSBuild Condition="'$(RuntimeIdentifier)' == '' or $(RuntimeIdentifier.StartsWith('win'))"
+             Projects="$(MSBuildThisFileDirectory)..\Reqnroll.IdeSupport.LSP.Connector\Connector\Connector.csproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration);_ConnectorServerRid=$(RuntimeIdentifier);RuntimeIdentifier=;SelfContained=false;TargetFramework=net462;Platform=x86" />
   </Target>
 
   <!-- Copy Connector binaries into the publish output so reflection-based binding
